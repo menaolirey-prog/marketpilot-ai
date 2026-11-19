@@ -28,6 +28,9 @@ def upgrade() -> None:
         END $$;
         """
     )
+    # En una base nueva, Alembic crea alembic_version con los privilegios por defecto de mp_owner
+    # (DML para mp_app). La API nunca debe poder leer ni alterar el estado de las migraciones.
+    op.execute("REVOKE ALL ON TABLE alembic_version FROM mp_app")
     # Falla cerrada: sin contexto (o vacío) devuelve NULL, y `tenant_id = NULL` nunca es verdadero.
     op.execute(
         """
