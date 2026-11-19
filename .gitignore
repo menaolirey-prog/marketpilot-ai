@@ -1,0 +1,26 @@
+# Secretos y entorno
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node (frontend, entregas posteriores)
+node_modules/
+
+# IDE / SO
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

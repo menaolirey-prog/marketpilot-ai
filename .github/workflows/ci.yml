@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres@sha256:b60e90042aa6b8dbecd58e224b3e36114dbf8ad754465264c2476ad58a86e45c # postgres:17
+        env:
+          # Credenciales efímeras del servicio de CI; no son secretos de ningún entorno real.
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-ephemeral
+          POSTGRES_DB: marketpilot_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci -d marketpilot_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      MARKETPILOT_ENV: test
+      MARKETPILOT_DATABASE_URL: postgresql+psycopg://ci:ci-only-ephemeral@127.0.0.1:5432/marketpilot_test
+      MARKETPILOT_TEST_DATABASE_URL: postgresql+psycopg://ci:ci-only-ephemeral@127.0.0.1:5432/marketpilot_test
+    steps:
+      # Acciones fijadas por SHA de commit (tag verificado vía API de GitHub el 2026-11-19).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.9"
+      - name: Instalar dependencias (lockfile estricto)
+        run: uv sync --locked
+      - name: Escáner de secretos
+        run: git ls-files -z | xargs -0 uv run detect-secrets-hook --baseline .secrets.baseline
+      - name: Lint
+        run: uv run ruff check .
+      - name: Formato
+        run: uv run ruff format --check .
+      - name: Tipos
+        run: uv run mypy
+      - name: Pruebas (incluye integración con PostgreSQL y migraciones)
+        run: uv run pytest
+      - name: Auditoría de dependencias
+        run: uv run pip-audit
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Instalar (lockfile estricto)
+        run: npm ci
+      - name: Tipos y build
+        run: npm run build
+      - name: Auditoría de dependencias
+        run: npm audit --audit-level=high

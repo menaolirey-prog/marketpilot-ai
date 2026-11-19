@@ -1,0 +1,74 @@
+# MarketPilot AI
+
+Plataforma SaaS multiempresa de marketing. **Estado: E1 (esqueleto de plataforma).** Solo incluye API de salud, configuración, PostgreSQL, migraciones y herramientas de calidad. No hay autenticación, multiempresa, base de conocimiento ni agentes todavía (E2 en adelante).
+
+Especificación: documentos de Fase 0 (`AUDITORIA_`, `ARQUITECTURA_`, `PLAN_IMPLEMENTACION_MARKETPILOT.md`) en el repositorio de referencia. Este repositorio no contiene código ni prompts de terceros.
+
+## Requisitos (Windows PowerShell)
+- Python 3.12, Docker Desktop, Git.
+- [uv](https://docs.astral.sh/uv/) para entorno y lockfile (`pip install --user uv`, o su instalador oficial).
+
+## Primera vez
+```powershell
+# 1. Variables de entorno
+Copy-Item .env.example .env
+# Genere una contraseña local aleatoria y sustitúyala (2 lugares + URL de pruebas) en .env:
+$b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+-join ($b | ForEach-Object { $_.ToString('x2') })
+# Reemplace REPLACE_ME por ese valor en POSTGRES_PASSWORD y en ambas URLs.
+
+# 2. Dependencias exactas (desde uv.lock)
+uv sync --locked
+
+# 3. Base de datos local (127.0.0.1:POSTGRES_HOST_PORT; use otro puerto si 5432 está ocupado)
+docker compose up -d db
+docker compose ps        # esperar estado "healthy"
+
+# 4. Migraciones
+uv run alembic upgrade head
+```
+
+## Ejecutar con Docker Compose (db + api + web)
+```powershell
+docker compose up --build -d   # migrate aplica migraciones; api en :8000, web en :5173 (solo 127.0.0.1)
+docker compose ps
+docker compose down            # detiene; NO usar -v salvo que quiera borrar la base de datos local
+```
+
+## Ejecutar la API sin Docker
+```powershell
+uv run uvicorn marketpilot.main:app_factory --factory --reload
+# GET http://127.0.0.1:8000/health   -> {"status":"ok",...}
+# GET http://127.0.0.1:8000/ready    -> comprueba PostgreSQL
+# http://127.0.0.1:8000/docs         -> solo con MARKETPILOT_ENV != production
+```
+
+## Frontend (React + TypeScript)
+```powershell
+cd frontend
+npm ci            # requiere frontend/package-lock.json
+npm run dev       # http://127.0.0.1:5173 (proxy /api -> API local)
+npm run build
+```
+
+## Calidad
+```powershell
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+$files = git ls-files -co --exclude-standard
+uv run detect-secrets-hook --baseline .secrets.baseline $files   # escáner de secretos
+uv run pip-audit
+uv run pytest            # las pruebas de integración se omiten sin MARKETPILOT_TEST_DATABASE_URL
+```
+Las pruebas de integración revierten migraciones: solo corren contra una BD cuyo nombre termina en `_test` (la crea `docker/postgres/init`).
+Si el volumen de Docker ya existía antes de añadir ese script, cree la base manualmente: `docker compose exec db createdb -U <POSTGRES_USER> marketpilot_test`.
+
+## Desarrollo vs. producción
+- La configuración solo se lee de variables `MARKETPILOT_*`; no hay credenciales por defecto y se rechaza el marcador `REPLACE_ME`.
+- `MARKETPILOT_ENV=production` desactiva `/docs` y `/openapi.json`.
+- `docker-compose.yml` es solo para desarrollo (puerto enlazado a 127.0.0.1). No hay configuración de despliegue en E1.
+- Los secretos de producción deben venir de un gestor de secretos (fuera del alcance de E1).
+
+## Dependencias
+Ver `pyproject.toml`; versiones exactas en `uv.lock` (commitear el lockfile).
