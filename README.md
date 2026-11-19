@@ -15,7 +15,8 @@ Copy-Item .env.example .env
 # Genere una contraseña local aleatoria y sustitúyala (2 lugares + URL de pruebas) en .env:
 $b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
 -join ($b | ForEach-Object { $_.ToString('x2') })
-# Reemplace REPLACE_ME por ese valor en POSTGRES_PASSWORD y en ambas URLs.
+# Reemplace REPLACE_ME por un valor DISTINTO generado así en: POSTGRES_PASSWORD, MP_APP_PASSWORD
+# y MP_MIGRATOR_PASSWORD, y use cada contraseña en su URL (mp_app, mp_migrator, administrador).
 
 # 2. Dependencias exactas (desde uv.lock)
 uv sync --locked
@@ -24,13 +25,14 @@ uv sync --locked
 docker compose up -d db
 docker compose ps        # esperar estado "healthy"
 
-# 4. Migraciones
-uv run alembic upgrade head
+# 4. Roles (idempotente; también sobre bases ya inicializadas) y migraciones
+uv run python -m marketpilot.db.bootstrap   # usa MARKETPILOT_ADMIN_DATABASE_URL, MP_*_PASSWORD
+uv run alembic upgrade head                 # usa MARKETPILOT_MIGRATION_DATABASE_URL (mp_migrator)
 ```
 
 ## Ejecutar con Docker Compose (db + api + web)
 ```powershell
-docker compose up --build -d   # migrate aplica migraciones; api en :8000, web en :5173 (solo 127.0.0.1)
+docker compose up --build -d   # bootstrap (roles) -> migrate (mp_migrator) -> api (mp_app); api en :8000, web en :5173 (solo 127.0.0.1)
 docker compose ps
 docker compose down            # detiene; NO usar -v salvo que quiera borrar la base de datos local
 ```
@@ -59,10 +61,10 @@ uv run mypy
 $files = git ls-files -co --exclude-standard
 uv run detect-secrets-hook --baseline .secrets.baseline $files   # escáner de secretos
 uv run pip-audit
-uv run pytest            # las pruebas de integración se omiten sin MARKETPILOT_TEST_DATABASE_URL
+uv run pytest            # integración (PostgreSQL real): requiere MARKETPILOT_TEST_ADMIN_DATABASE_URL, MP_APP_PASSWORD y MP_MIGRATOR_PASSWORD; si no, se omiten
 ```
-Las pruebas de integración revierten migraciones: solo corren contra una BD cuyo nombre termina en `_test` (la crea `docker/postgres/init`).
-Si el volumen de Docker ya existía antes de añadir ese script, cree la base manualmente: `docker compose exec db createdb -U <POSTGRES_USER> marketpilot_test`.
+Las pruebas de integración revierten migraciones: solo corren contra una BD cuyo nombre termina en `_test` (la crea `docker/postgres/init`; en volúmenes anteriores, créela con `docker compose exec db createdb -U <POSTGRES_USER> marketpilot_test`).
+La API se conecta como `mp_app` (sin superusuario ni BYPASSRLS) y `/ready` responde 503 si detecta un rol privilegiado. Diseño de roles: `docs/adr/0002-roles-postgres-rls.md`.
 
 ## Desarrollo vs. producción
 - La configuración solo se lee de variables `MARKETPILOT_*`; no hay credenciales por defecto y se rechaza el marcador `REPLACE_ME`.

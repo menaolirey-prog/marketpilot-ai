@@ -1,4 +1,8 @@
 # Solo desarrollo local. No usar en producción. Todos los puertos enlazan a 127.0.0.1.
+# Credenciales por servicio (mínimo privilegio):
+#   bootstrap -> administrador de PostgreSQL (POSTGRES_USER); solo crea roles y privilegios
+#   migrate   -> mp_migrator (DDL como mp_owner)
+#   api       -> mp_app (DML sujeto a RLS). No recibe credenciales de admin ni de migrador.
 x-hardened: &hardened
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -23,23 +27,39 @@ services:
       timeout: 3s
       retries: 10
 
-  # Conveniencia de desarrollo: aplica migraciones antes de arrancar la API.
-  migrate:
+  # Idempotente: funciona también sobre volúmenes ya inicializados.
+  bootstrap:
     build: .
     <<: *hardened
-    environment: &appenv
-      MARKETPILOT_ENV: development
-      MARKETPILOT_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-    command: ["alembic", "upgrade", "head"]
+    command: ["python", "-m", "marketpilot.db.bootstrap"]
+    environment:
+      MARKETPILOT_ADMIN_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      MP_APP_PASSWORD: ${MP_APP_PASSWORD:?defina MP_APP_PASSWORD en .env}
+      MP_MIGRATOR_PASSWORD: ${MP_MIGRATOR_PASSWORD:?defina MP_MIGRATOR_PASSWORD en .env}
     depends_on:
       db:
         condition: service_healthy
     restart: "no"
 
+  # Conveniencia de desarrollo: aplica migraciones antes de arrancar la API.
+  migrate:
+    build: .
+    <<: *hardened
+    environment:
+      MARKETPILOT_ENV: development
+      MARKETPILOT_MIGRATION_DATABASE_URL: postgresql+psycopg://mp_migrator:${MP_MIGRATOR_PASSWORD:?}@db:5432/${POSTGRES_DB}
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    restart: "no"
+
   api:
     build: .
     <<: *hardened
-    environment: *appenv
+    environment:
+      MARKETPILOT_ENV: development
+      MARKETPILOT_DATABASE_URL: postgresql+psycopg://mp_app:${MP_APP_PASSWORD:?}@db:5432/${POSTGRES_DB}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
     depends_on:
