@@ -61,3 +61,25 @@ jobs:
         run: npm run build
       - name: Auditoría de dependencias
         run: npm audit --audit-level=high
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    env:
+      # Credenciales efímeras del runner; no son secretos de ningún entorno real.
+      POSTGRES_USER: ci
+      POSTGRES_PASSWORD: ci-only-ephemeral
+      POSTGRES_DB: marketpilot_dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Construir imágenes y levantar la plataforma (espera healthchecks)
+        run: docker compose up --build -d --wait --wait-timeout 180
+      - name: Prueba de humo (PostgreSQL, /health, /ready, frontend y proxy)
+        run: bash scripts/smoke.sh
+      - name: Estado y logs si falla
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail=80
+      - name: Limpieza
+        if: always()
+        run: docker compose down --volumes --remove-orphans
