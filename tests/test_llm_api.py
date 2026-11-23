@@ -122,14 +122,18 @@ def test_budget_probe_runs_usage_and_audit_without_exposing_prompts_or_secrets(
     assert first["cost_actual"] is None and float(first["cost_estimate"]) > 0
     assert "text" not in first and "prompt" not in str(first)
     runs = call("GET", "/v1/llm/runs", "approver1", cast.t1).json()
+    assert [r["status"] for r in runs] == [
+        "ok",
+        "budget_rejected",
+    ]  # el rechazo previo también queda registrado
     assert (
-        [r["agent"] for r in runs] == ["probe"]
+        {r["agent"] for r in runs} == {"probe"}
         and runs[0]["model"] == model
         and runs[0]["tokens_out"] == 16
     )
     assert "input_hash" not in runs[0] and "idempotency_key" not in runs[0]
     usage = call("GET", "/v1/llm/usage", "owner1", cast.t1).json()
-    assert usage[0]["agent"] == "probe" and usage[0]["ok"] == 1
+    assert usage[0]["agent"] == "probe" and usage[0]["ok"] == 1 and usage[0]["runs"] == 2
     budget = call("GET", "/v1/llm/budget", "approver1", cast.t1).json()
     assert (
         budget["used_tokens"] == first["tokens_in"] + first["tokens_out"]
