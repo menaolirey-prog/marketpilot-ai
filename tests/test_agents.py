@@ -173,3 +173,90 @@ def test_content_structural_rules(mutate: Any, reason: str) -> None:
 def test_content_schema_never_has_a_publish_field() -> None:
     text = json.dumps(content.SCHEMA)
     assert "publish" not in text and "scheduled" not in text
+
+
+# ------------------------------- strategy@2: cifras autorizadas, propuestas e inventadas
+def _ctx_with_objective(objective: str) -> AgentContext:
+    brief = CampaignBrief("c1", "Campaña ficticia", objective, "Adultos", ("email", "instagram", "linkedin"),
+                          Decimal("300.00"), "USD", ())  # fmt: skip
+    return AgentContext(brief, FACTS, 1)
+
+
+def _first_amount(d: dict[str, Any]) -> str:
+    return str(d["budget_allocation"][0]["amount"])
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        # (1) Cantidades y precios aprobados de la KB.
+        lambda d: d.update(summary="El curso cuesta 111.11 USD y dura 8 semanas."),
+        lambda d: d["verified_facts"].append({"statement": "Precio de 111.11 USD.", "kb_version_id": COURSE}),
+        # (2) Presupuesto del brief.
+        lambda d: d["recommendations"].append("Repartir los 300.00 USD del brief entre los canales."),
+        # (3) Recomendación cuantitativa identificada como PROPUESTA: importes de budget_allocation.
+        lambda d: d["budget_allocation"][0].update(
+            rationale=f"Propuesta inicial de {_first_amount(d)} USD para este canal; revisar con datos reales."),
+        # (4) KPI medible sin inventar resultados.
+        lambda d: d["kpis"][0].update(measurement="Conteo semanal de inscripciones registradas en el formulario."),
+        # (5) Hipótesis y recomendación sin cifras propias.
+        lambda d: d["hypotheses"].append({"statement": "Los adultos que trabajan prefieren clases nocturnas.",
+                                          "how_to_validate": "Encuesta breve a interesados."}),
+    ],
+)  # fmt: skip
+def test_strategy_accepts_authorized_and_proposed_figures(mutate: Any) -> None:
+    c = ctx()
+    data = json.loads(plan_json(c))
+    mutate(data)
+    plan = strategy.parse(json.dumps(data), c)
+    assert strategy.unsupported_numbers(plan, c) == []
+
+
+def test_strategy_accepts_a_kpi_target_and_deadline_given_in_the_brief() -> None:
+    c = _ctx_with_objective("Conseguir 40 inscripciones antes del 2027-01-15")
+    data = json.loads(plan_json(c))
+    data["kpis"][0]["measurement"] = "Meta del brief: 40 inscripciones antes del 2027-01-15."
+    strategy.parse(json.dumps(data), c)  # no lanza: meta y plazo vienen del usuario
+
+
+@pytest.mark.parametrize(
+    ("mutate", "numbers"),
+    [
+        # Afirmaciones comerciales inventadas, aunque se presenten como hecho, hipótesis o propuesta.
+        (lambda d: d["verified_facts"].append({"statement": "Más de 500 egresados.", "kb_version_id": COURSE}), ["500"]),
+        (lambda d: d["hypotheses"].append({"statement": "El 30 % llega por Instagram.", "how_to_validate": "Encuesta."}), ["30"]),
+        (lambda d: d["kpis"][0].update(measurement="Alcanzar una conversión del 5 %."), ["5"]),
+        (lambda d: d["recommendations"].append("Proponemos publicar 3 veces por semana."), ["3"]),
+        (lambda d: d["budget_allocation"][0].update(rationale="Instagram rinde 2.5 veces más que email."), ["2.5"]),
+        # Limitación conocida: un porcentaje derivado del reparto tampoco está sustentado; usar importes.
+        (lambda d: d["budget_allocation"][0].update(rationale="Un 40 % del presupuesto."), ["40"]),
+        # Una meta del brief no autoriza otra distinta.
+        (lambda d: d["kpis"][0].update(measurement="Lograr 250 inscripciones."), ["250"]),
+    ],
+)  # fmt: skip
+def test_strategy_rejects_invented_figures_and_reports_exactly_them(
+    mutate: Any, numbers: list[str]
+) -> None:
+    c = ctx()
+    data = json.loads(plan_json(c))
+    mutate(data)
+    with pytest.raises(InvalidOutputError) as exc:
+        strategy.parse(json.dumps(data), c)
+    assert exc.value.reasons == ["cifra_no_sustentada"]  # type: ignore[attr-defined]
+    assert exc.value.unsupported_numbers == numbers  # type: ignore[attr-defined]
+
+
+def test_budget_lines_are_always_labelled_as_a_proposal() -> None:
+    c = ctx()
+    data = json.loads(plan_json(c))
+    data["budget_basis"] = "historico"
+    with pytest.raises(InvalidOutputError):
+        strategy.parse(json.dumps(data), c)
+
+
+def test_strategy_prompt_lists_permitted_sources_and_forbids_the_rest() -> None:
+    system, _ = strategy.build_prompt(ctx())
+    assert "Cifras PERMITIDAS" in system and "DATOS_KB" in system and "BRIEF" in system
+    assert "budget_allocation (son PROPUESTAS" in system
+    assert "Cualquier OTRA cifra está prohibida en TODOS los campos de texto" in system
+    assert "meta numérica solo si el BRIEF la indica" in system

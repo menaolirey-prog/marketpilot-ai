@@ -28,6 +28,7 @@ por minuto, hallazgos del verificador y una evaluación básica del español; la
 
 import argparse
 import json
+import math
 import os
 import re
 import time
@@ -72,8 +73,9 @@ class Profile:
 
 
 PROFILES: dict[str, Profile] = {
-    "groq": Profile("openai/gpt-oss-120b", 1_500, 3_500, 60, 8_000),  # 8K TPM: referencia publicada
-    "gemini": Profile("gemini-3.8-flash", 1_500, 6_000, 90, None),  # límites solo en AI Studio
+    # Entrada máx. 2 500: el intento 3 con Groq midió 1 823 tokens reales (prompt + esquema JSON).
+    "groq": Profile("openai/gpt-oss-120b", 2_500, 3_500, 60, 8_000),  # 8K TPM: referencia publicada
+    "gemini": Profile("gemini-3.8-flash", 2_500, 6_000, 90, None),  # límites solo en AI Studio
 }
 
 _ES = {"de", "la", "que", "el", "en", "y", "los", "para", "con", "por", "una", "las", "del", "su", "se", "es"}  # fmt: skip
@@ -160,8 +162,14 @@ def effective_tpm(profile: Profile, policy: ProviderPolicy | None) -> int | None
     return min(limits) if limits else None
 
 
-def _estimate(system: str, prompt: str) -> int:
-    return (len(system) + len(prompt) + 3) // 4  # misma estimación conservadora que E3
+INPUT_OVERHEAD = 1.15  # plantilla de chat y tokenización; el intento 3 (Groq) midió ~1.10 x la base
+
+
+def _estimate(system: str, prompt: str, schema: Any = None) -> int:
+    """Tokens de entrada estimados: ~4 caracteres por token sobre el prompt Y el esquema JSON que se
+    envía en `response_format` / `responseJsonSchema` (el proveedor también lo cuenta), con margen."""
+    chars = len(system) + len(prompt) + (len(json.dumps(schema)) if schema is not None else 0)
+    return math.ceil((chars + 3) // 4 * INPUT_OVERHEAD)
 
 
 def run_provider(
@@ -193,7 +201,7 @@ def run_provider(
         module = strategy_agent if agent == "strategy" else content_agent
         actx = ctx if agent == "strategy" else AgentContext(ctx.brief, ctx.facts, 1, strategy_body or {}, {"content_attempt": 1})  # fmt: skip
         system, prompt = module.build_prompt(actx)
-        need_in = _estimate(system, prompt)
+        need_in = _estimate(system, prompt, module.SCHEMA)
         need = need_in + profile.max_output_tokens
         if need_in > profile.max_input_tokens:
             results.append(CallResult(provider, agent, "presupuesto_excedido", f"entrada ~{need_in} > tope {profile.max_input_tokens}"))  # fmt: skip
@@ -241,6 +249,9 @@ def run_provider(
                 "estructura_invalida",
                 ", ".join(getattr(exc, "reasons", [])) or "esquema",
             )
+            numbers = getattr(exc, "unsupported_numbers", None)
+            if numbers:  # solo números (datos ficticios), nunca el texto de la respuesta
+                r.detail += " [cifras: " + ", ".join(numbers) + "]"
             results.append(r)
             continue
         r.spanish = spanish_check(_texts(parsed))
@@ -265,7 +276,8 @@ def dry_run(policies: dict[str, ProviderPolicy]) -> list[str]:
                      f"{profile.max_output_tokens}, timeout {profile.timeout_seconds:.0f} s, tope por minuto {tpm or 'solo consola'}")  # fmt: skip
         for agent, module in (("strategy", strategy_agent), ("content", content_agent)):
             actx = ctx if agent == "strategy" else AgentContext(ctx.brief, ctx.facts, 1, {}, {})
-            est = _estimate(*module.build_prompt(actx))
+            system, prompt = module.build_prompt(actx)
+            est = _estimate(system, prompt, module.SCHEMA)
             fits = "cabe" if tpm is None or est + profile.max_output_tokens <= tpm else "NO cabe"
             lines.append(f"  - {agent}: entrada ~{est} tokens; {fits} en el tope por minuto")
     return lines
