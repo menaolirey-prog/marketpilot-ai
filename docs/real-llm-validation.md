@@ -20,6 +20,7 @@ Documentación oficial revisada y reconfirmada el 2026-11-23. Las páginas de Ge
 ## 2. Ajustes hechos a los adaptadores (sin llamadas reales)
 - Gemini: ya no envía `temperature` (desaconsejado en Gemini 3.x); cuenta `thoughtsTokenCount` como salida; `maxOutputTokens` incluye el razonamiento.
 - Errores HTTP clasificados sin propagar el cuerpo: 429 → cuota; 401 / clave inválida → autenticación; 404, `model_not_found`, `model_permission…` → modelo no autorizado; `json_validate_failed` → estructura inválida; 5xx → `UNAVAILABLE`. Se registra el código HTTP exacto (p. ej. 503) como entero; nunca el cuerpo, las cabeceras, el prompt ni la clave. Un timeout al conectar se clasifica como `TIMEOUT`.
+- Código tipificado del proveedor: del cuerpo de error solo se extrae un valor de una **lista explícita** (`PROVIDER_ERROR_CODES` en `llm/http.py`): en Groq `error.code` (`model_permission_blocked_org`, `model_permission_blocked_project`, `model_terms_required`, …) o `error.type` (`permissions_error`, …); en Gemini `error.status` (`UNAVAILABLE`, `PERMISSION_DENIED`, …). Si no hay ninguno se usa una etiqueta fija (`respuesta_no_json`, `respuesta_vacia`, `json_sin_error`, `codigo_no_reconocido`). Aparece en el detalle, p. ej. `AUTH (HTTP 403, permissions_error)`, y en `provider_code` del JSON. Un 403 `respuesta_no_json` suele indicar un bloqueo de red o región, no de la cuenta.
 - Groq: `max_completion_tokens` (el parámetro vigente; incluye razonamiento de gpt-oss).
 
 ## 3. Configuración (sin pegar claves en ninguna conversación ni en la terminal visible)

@@ -93,6 +93,9 @@ class CallResult:
     spanish: dict[str, Any] = field(default_factory=dict)
     waited_seconds: float = 0.0
     http_status: int | None = None  # código HTTP exacto del proveedor en errores (p. ej. 503)
+    provider_code: str | None = (
+        None  # código tipificado de la lista permitida (p. ej. permissions_error)
+    )
 
 
 def spanish_check(texts: list[str]) -> dict[str, Any]:
@@ -216,12 +219,14 @@ def run_provider(
                 request, api_key=key, timeout_seconds=profile.timeout_seconds
             )
         except LlmError as exc:
-            # Del error solo se usan `code` y `http_status`: nunca cuerpo, cabeceras, prompt ni clave.
+            # Del error solo se usan `code`, `http_status` y `provider_code` (lista permitida):
+            # nunca cuerpo, cabeceras, prompt ni clave.
             elapsed = int((clock() - started) * 1000)
-            status = exc.http_status
-            detail = exc.code + (f" (HTTP {status})" if status else "")
-            results.append(CallResult(provider, agent, _classify(exc), detail, elapsed,
-                                      waited_seconds=waited, http_status=status))  # fmt: skip
+            status, pcode = exc.http_status, exc.provider_code
+            extra = ", ".join(x for x in (f"HTTP {status}" if status else "", pcode or "") if x)
+            detail = exc.code + (f" ({extra})" if extra else "")
+            results.append(CallResult(provider, agent, _classify(exc), detail, elapsed, waited_seconds=waited,
+                                      http_status=status, provider_code=pcode))  # fmt: skip
             continue  # sin reintentos ni otros modelos; si fue la estrategia, el contenido se omite
         r = CallResult(provider, agent, "disponible_valido", "", int((clock() - started) * 1000),
                        response.tokens_in, response.tokens_out, waited_seconds=waited)  # fmt: skip

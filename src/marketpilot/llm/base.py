@@ -13,6 +13,8 @@ class LlmError(Exception):
     code = "LLM_ERROR"
     retryable = False
     http_status: int | None = None  # código HTTP exacto del proveedor (p. ej. 503), si lo hubo
+    # Código tipificado del proveedor, SOLO de la lista permitida de `llm.http` o una etiqueta fija.
+    provider_code: str | None = None
 
     def __init__(
         self,

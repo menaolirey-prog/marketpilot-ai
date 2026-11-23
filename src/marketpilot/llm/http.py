@@ -1,7 +1,8 @@
 """Transporte HTTP mínimo para proveedores (solo biblioteca estándar, sin dependencias nuevas).
 
 - Solo https, sin redirecciones, tiempo límite y tamaño máximo de respuesta.
-- Los errores se traducen a errores tipados SIN cuerpo ni cabeceras (pueden contener eco de la clave).
+- Los errores se traducen a errores tipados SIN cuerpo ni cabeceras (pueden contener eco de la clave);
+  del cuerpo solo se extrae un código tipificado si pertenece a `PROVIDER_ERROR_CODES`.
 """
 
 import json
@@ -23,9 +24,25 @@ _ERROR_BODY_BYTES = 8 * 1024
 # Marcadores documentados en los errores de Groq/Gemini. Solo se compara contra ellos: el cuerpo
 # (que podría contener eco de la petición) nunca se propaga ni se registra.
 _AUTH_MARKERS = ("invalid_api_key", "api_key_invalid", "api key not valid", "invalid api key")
-_MODEL_MARKERS = ("model_not_found", "model_decommissioned", "model_permission", "does not exist",
-                  "is not found for api version", "not supported for generatecontent", "do not have access to model")  # fmt: skip
+_MODEL_MARKERS = ("model_not_found", "model_decommissioned", "model_permission", "model_terms_required",
+                  "does not exist", "is not found for api version", "not supported for generatecontent",
+                  "do not have access to model")  # fmt: skip
 _SCHEMA_MARKERS = ("json_validate_failed", "does not match the expected schema")
+# Lista EXPLÍCITA de códigos tipificados que pueden registrarse (en minúsculas). Fuentes:
+# Groq console.groq.com/docs/errors y /docs/model-permissions (403 `permissions_error` con
+# `model_permission_blocked_org|project`); `model_terms_required` no está documentado, pero se admite
+# por si aparece. Gemini: `error.status` de google.rpc (PERMISSION_DENIED, UNAVAILABLE, ...).
+PROVIDER_ERROR_CODES = frozenset({
+    # Groq: error.code
+    "model_permission_blocked_org", "model_permission_blocked_project", "model_terms_required",
+    "invalid_api_key", "model_not_found", "model_decommissioned", "json_validate_failed",
+    "rate_limit_exceeded",
+    # Groq: error.type
+    "permissions_error", "invalid_request_error",
+    # Gemini: error.status
+    "permission_denied", "unauthenticated", "not_found", "failed_precondition",
+    "resource_exhausted", "unavailable", "invalid_argument", "internal", "deadline_exceeded",
+})  # fmt: skip
 
 Transport = Callable[[str, Mapping[str, str], Mapping[str, Any], float], Mapping[str, Any]]
 
@@ -50,21 +67,45 @@ def _error_text(exc: urllib.error.HTTPError) -> str:
         return ""
 
 
+def provider_error_code(body: str) -> str:
+    """Código tipificado del proveedor tomado SOLO de una lista explícita de valores permitidos.
+
+    Groq: `error.code` (o, si no está en la lista, `error.type`); Gemini: `error.status`. Cualquier otro
+    valor se reduce a una etiqueta fija: nunca se devuelve texto libre del proveedor (mensaje, eco de
+    la petición o de la clave).
+    """
+    if not body.strip():
+        return "respuesta_vacia"
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return "respuesta_no_json"  # p. ej. una página HTML de un intermediario de red
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        return "json_sin_error"
+    for field in ("code", "type", "status"):
+        value = error.get(field)
+        if isinstance(value, str) and value.lower() in PROVIDER_ERROR_CODES:
+            return value.lower()
+    return "codigo_no_reconocido"
+
+
 def _classify(exc: urllib.error.HTTPError) -> LlmError:
     """Error tipado y SIN texto del proveedor: distingue cuota, autenticación, modelo y esquema.
-    Conserva solo el código HTTP exacto (entero) para el diagnóstico."""
+    Conserva solo el código HTTP exacto (entero) y el código tipificado de la lista permitida."""
     status = exc.code if isinstance(exc.code, int) else None
-    error = _classify_kind(exc)
+    body = _error_text(exc)
+    error = _classify_kind(exc, body)
     error.http_status = status
+    error.provider_code = provider_error_code(body)
     return error
 
 
-def _classify_kind(exc: urllib.error.HTTPError) -> LlmError:
+def _classify_kind(exc: urllib.error.HTTPError, body: str) -> LlmError:
     if exc.code == 429:
         return RateLimitError(_retry_after(exc.headers))
     if exc.code >= 500:
         return ProviderCallError("UNAVAILABLE", retryable=True)
-    body = _error_text(exc)
     if exc.code == 401 or any(m in body for m in _AUTH_MARKERS):
         return ProviderCallError("AUTH")
     if exc.code == 404 or any(m in body for m in _MODEL_MARKERS):
