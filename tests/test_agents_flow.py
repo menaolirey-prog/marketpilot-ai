@@ -41,7 +41,9 @@ def blocked_campaign(call: Caller, tenant: uuid.UUID) -> dict[str, Any]:
     ok = cmd(call, "approver1", tenant, c["id"], "APPROVE_STRATEGY", c["row_version"]).json()[
         "campaign"
     ]
-    d = cmd(call, "editor1", tenant, c["id"], "START_CONTENT", ok["row_version"]).json()["campaign"]
+    d: dict[str, Any] = cmd(
+        call, "editor1", tenant, c["id"], "START_CONTENT", ok["row_version"]
+    ).json()["campaign"]
     assert d["state"] == "CONTENIDO_BLOQUEADO"
     return d
 

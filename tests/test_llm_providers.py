@@ -62,7 +62,7 @@ class Transport:
                 time.sleep(self.delay)
             if isinstance(outcome, BaseException):
                 raise outcome
-            return outcome  # type: ignore[no-any-return]
+            return outcome
         finally:
             with self._lock:
                 self.active -= 1

@@ -163,7 +163,7 @@ def _post(
     monkeypatch: pytest.MonkeyPatch, outcome: Any, url: str = "https://api.example.invalid/v1"
 ) -> Any:
     opener = _Opener(outcome)
-    monkeypatch.setattr(http.urllib.request, "build_opener", lambda *a: opener)
+    monkeypatch.setattr("marketpilot.llm.http.urllib.request.build_opener", lambda *a: opener)
     return http.post_json(url, {"Authorization": f"Bearer {KEY}"}, {"a": 1}, 3), opener
 
 
