@@ -108,6 +108,10 @@ class Seeder:
                 {"t": self.tenants},
             ).scalars()
             users = list({*self.users, *extra})
+            for kb_table in ("kb_events", "kb_evidence", "kb_entry_versions", "kb_entries"):
+                conn.execute(
+                    text(f"DELETE FROM {kb_table} WHERE tenant_id = ANY(:t)"), {"t": self.tenants}
+                )
             conn.execute(
                 text("DELETE FROM audit_log WHERE tenant_id = ANY(:t)"), {"t": self.tenants}
             )

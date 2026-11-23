@@ -55,6 +55,10 @@ extend-immutable-calls = ["fastapi.Depends"]
 
 [tool.ruff.lint.per-file-ignores]
 # S105/S106: tokens y URLs de prueba literales (no son secretos). S608: las pruebas interpolan solo nombres de tabla constantes (nunca datos externos).
+# kb.py arma SQL solo con fragmentos constantes definidos en el propio módulo (nunca datos externos).
+"src/marketpilot/api/kb.py" = ["S608"]
+# La migración 0006 interpola solo constantes del propio módulo en el DDL.
+"migrations/versions/0006_business_knowledge_base.py" = ["S608"]
 "tests/**" = ["S101", "S105", "S106", "S608"]
 
 [tool.mypy]
