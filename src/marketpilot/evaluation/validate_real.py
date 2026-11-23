@@ -93,9 +93,10 @@ class CallResult:
     spanish: dict[str, Any] = field(default_factory=dict)
     waited_seconds: float = 0.0
     http_status: int | None = None  # código HTTP exacto del proveedor en errores (p. ej. 503)
-    provider_code: str | None = (
-        None  # código tipificado de la lista permitida (p. ej. permissions_error)
-    )
+    # Código tipificado de la lista permitida (p. ej. permissions_error).
+    provider_code: str | None = None
+    # Metadatos HTTP seguros del error (content-type, cf-ray, id de solicitud, campos JSON permitidos).
+    http_meta: dict[str, Any] | None = None
 
 
 def spanish_check(texts: list[str]) -> dict[str, Any]:
@@ -219,14 +220,15 @@ def run_provider(
                 request, api_key=key, timeout_seconds=profile.timeout_seconds
             )
         except LlmError as exc:
-            # Del error solo se usan `code`, `http_status` y `provider_code` (lista permitida):
-            # nunca cuerpo, cabeceras, prompt ni clave.
+            # Del error solo se usan `code`, `http_status`, `provider_code` y `http_meta` (listas
+            # permitidas): nunca cuerpo, cabeceras completas, prompt ni clave.
             elapsed = int((clock() - started) * 1000)
             status, pcode = exc.http_status, exc.provider_code
             extra = ", ".join(x for x in (f"HTTP {status}" if status else "", pcode or "") if x)
             detail = exc.code + (f" ({extra})" if extra else "")
+            meta = dict(exc.http_meta) if exc.http_meta else None
             results.append(CallResult(provider, agent, _classify(exc), detail, elapsed, waited_seconds=waited,
-                                      http_status=status, provider_code=pcode))  # fmt: skip
+                                      http_status=status, provider_code=pcode, http_meta=meta))  # fmt: skip
             continue  # sin reintentos ni otros modelos; si fue la estrategia, el contenido se omite
         r = CallResult(provider, agent, "disponible_valido", "", int((clock() - started) * 1000),
                        response.tokens_in, response.tokens_out, waited_seconds=waited)  # fmt: skip
@@ -291,6 +293,17 @@ def report(results: list[CallResult], skipped: dict[str, str], dry: list[str]) -
         if stops:
             out += ["", "## Interrupciones", "",
                     *(f"- **{r.provider}**: Content Agent no se ejecutó (0 solicitudes): {r.detail}." for r in stops)]  # fmt: skip
+        metas = [r for r in results if r.http_meta]
+        if metas:
+            out += ["", "## Metadatos HTTP del error (solo listas permitidas)", "",
+                    "| Proveedor | Agente | Content-Type | Server | cf-ray | Id. solicitud | Campos JSON | Otros campos | Código Cloudflare |",
+                    "|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+            for r in metas:
+                m = r.http_meta or {}
+                rid = m.get("request_id") or ("presente" if m.get("request_id_presente") else "no")
+                out.append(f"| {r.provider} | {r.agent} | {m.get('content_type') or '—'} | {m.get('server') or '—'} | "
+                           f"{'sí' if m.get('cf_ray') else 'no'} | {rid} | {', '.join(m.get('json_campos') or []) or '—'} | "
+                           f"{m.get('json_otros_campos', 0)} | {m.get('cloudflare_error_code') or '—'} |")  # fmt: skip
         out += ["", "Revisión humana pendiente: calidad de la estrategia, naturalidad del español y respeto del tono de marca.", ""]  # fmt: skip
     return "\n".join(out)
 

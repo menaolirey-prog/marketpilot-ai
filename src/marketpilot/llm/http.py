@@ -6,11 +6,13 @@
 """
 
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from marketpilot import __version__
 from marketpilot.llm.base import (
     InvalidOutputError,
     LlmError,
@@ -43,6 +45,17 @@ PROVIDER_ERROR_CODES = frozenset({
     "permission_denied", "unauthenticated", "not_found", "failed_precondition",
     "resource_exhausted", "unavailable", "invalid_argument", "internal", "deadline_exceeded",
 })  # fmt: skip
+
+# Identificación del cliente (buena práctica; sustituye al genérico "Python-urllib/3.x"). Sin datos
+# del usuario, del equipo ni del entorno.
+USER_AGENT = f"MarketPilot/{__version__}"
+# Listas permitidas para los metadatos de diagnóstico (`http_metadata`).
+_CONTENT_TYPES = frozenset(
+    {"application/json", "application/problem+json", "text/html", "text/plain"}
+)
+_JSON_FIELDS = frozenset({"error", "errors", "message", "detail", "title", "type", "status", "code",
+                          "error_code", "error_name", "request_id", "ray_id", "instance"})  # fmt: skip
+_REQUEST_ID = re.compile(r"req_[A-Za-z0-9]{8,64}")
 
 Transport = Callable[[str, Mapping[str, str], Mapping[str, Any], float], Mapping[str, Any]]
 
@@ -90,14 +103,55 @@ def provider_error_code(body: str) -> str:
     return "codigo_no_reconocido"
 
 
+def http_metadata(headers: Any, body: str) -> dict[str, Any]:
+    """Metadatos de diagnóstico SEGUROS de una respuesta de error: solo valores de listas permitidas,
+    booleanos o formatos validados. Nunca cabeceras completas, cuerpo, mensajes ni la clave."""
+
+    def header(name: str) -> str | None:
+        try:
+            value = headers.get(name) if headers is not None else None
+        except Exception:
+            return None
+        return value.strip() if isinstance(value, str) else None
+
+    ctype = (header("content-type") or "").split(";")[0].strip().lower()
+    server = (header("server") or "").lower()
+    request_id = header("x-request-id")
+    meta: dict[str, Any] = {
+        "content_type": (ctype if ctype in _CONTENT_TYPES else "otro") if ctype else None,
+        "server": ("cloudflare" if server == "cloudflare" else "otro") if server else None,
+        "cf_ray": header("cf-ray") is not None,  # solo presencia
+        "request_id_presente": request_id is not None,
+        # El identificador de solicitud no es un secreto; se guarda solo si tiene el formato esperado.
+        "request_id": request_id if request_id and _REQUEST_ID.fullmatch(request_id) else None,
+        "json_campos": [],
+        "json_otros_campos": 0,
+        "cloudflare_error_code": None,
+    }
+    try:
+        data = json.loads(body) if body.strip() else None
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        keys = [k for k in data if isinstance(k, str)]
+        meta["json_campos"] = sorted(k for k in keys if k in _JSON_FIELDS)
+        meta["json_otros_campos"] = len(data) - len(meta["json_campos"])
+        code = data.get("error_code")
+        if isinstance(code, int) and not isinstance(code, bool) and 1000 <= code <= 1999:
+            meta["cloudflare_error_code"] = code  # p. ej. 1010 / 1020: reglas de Cloudflare
+    return meta
+
+
 def _classify(exc: urllib.error.HTTPError) -> LlmError:
     """Error tipado y SIN texto del proveedor: distingue cuota, autenticación, modelo y esquema.
-    Conserva solo el código HTTP exacto (entero) y el código tipificado de la lista permitida."""
+    Conserva solo el código HTTP exacto (entero), el código tipificado de la lista permitida y
+    metadatos seguros (`http_metadata`)."""
     status = exc.code if isinstance(exc.code, int) else None
     body = _error_text(exc)
     error = _classify_kind(exc, body)
     error.http_status = status
     error.provider_code = provider_error_code(body)
+    error.http_meta = http_metadata(exc.headers, body)
     return error
 
 
@@ -129,7 +183,12 @@ def post_json(
         url,
         data=data,
         method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json", **headers},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+            **headers,
+        },
     )
     opener = urllib.request.build_opener(_NoRedirect)
     try:

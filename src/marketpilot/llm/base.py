@@ -15,6 +15,8 @@ class LlmError(Exception):
     http_status: int | None = None  # código HTTP exacto del proveedor (p. ej. 503), si lo hubo
     # Código tipificado del proveedor, SOLO de la lista permitida de `llm.http` o una etiqueta fija.
     provider_code: str | None = None
+    # Metadatos HTTP seguros (listas permitidas / booleanos) de `llm.http.http_metadata`.
+    http_meta: Mapping[str, Any] | None = None
 
     def __init__(
         self,
