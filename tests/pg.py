@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ADMIN_ENV = "MARKETPILOT_TEST_ADMIN_DATABASE_URL"
 APP_PW_ENV = "MP_APP_PASSWORD"
 MIGRATOR_PW_ENV = "MP_MIGRATOR_PASSWORD"
+AUTH_PW_ENV = "MP_AUTH_PASSWORD"
+PROVISIONER_PW_ENV = "MP_PROVISIONER_PASSWORD"
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,10 @@ class PgUrls:
     database: str
     app_password: str
     migrator_password: str
+    auth: str
+    provisioner: str
+    auth_password: str
+    provisioner_password: str
 
     def with_database(self, database: str) -> "PgUrls":
         def swap(url: str) -> str:
@@ -39,6 +45,19 @@ class PgUrls:
             database,
             self.app_password,
             self.migrator_password,
+            swap(self.auth),
+            swap(self.provisioner),
+            self.auth_password,
+            self.provisioner_password,
+        )
+
+    def bootstrap_args(self) -> tuple[str, str, str, str, str]:
+        return (
+            self.admin,
+            self.app_password,
+            self.migrator_password,
+            self.auth_password,
+            self.provisioner_password,
         )
 
 
@@ -52,8 +71,12 @@ def load_pg_urls() -> PgUrls:
     admin = os.environ.get(ADMIN_ENV)
     app_pw = os.environ.get(APP_PW_ENV)
     migrator_pw = os.environ.get(MIGRATOR_PW_ENV)
-    if not (admin and app_pw and migrator_pw):
-        pytest.skip(f"Requiere {ADMIN_ENV}, {APP_PW_ENV} y {MIGRATOR_PW_ENV}")
+    auth_pw = os.environ.get(AUTH_PW_ENV)
+    prov_pw = os.environ.get(PROVISIONER_PW_ENV)
+    if not (admin and app_pw and migrator_pw and auth_pw and prov_pw):
+        pytest.skip(
+            f"Requiere {ADMIN_ENV}, {APP_PW_ENV}, {MIGRATOR_PW_ENV}, {AUTH_PW_ENV} y {PROVISIONER_PW_ENV}"
+        )
     url = make_url(admin)
     require_test_database_name(url.database)
 
@@ -67,6 +90,10 @@ def load_pg_urls() -> PgUrls:
         database=str(url.database),
         app_password=app_pw,
         migrator_password=migrator_pw,
+        auth=build("mp_auth", auth_pw),
+        provisioner=build("mp_provisioner", prov_pw),
+        auth_password=auth_pw,
+        provisioner_password=prov_pw,
     )
 
 

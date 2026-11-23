@@ -5,6 +5,8 @@ from sqlalchemy import Connection, text
 OWNER_ROLE = "mp_owner"
 MIGRATOR_ROLE = "mp_migrator"
 APP_ROLE = "mp_app"
+AUTH_ROLE = "mp_auth"
+PROVISIONER_ROLE = "mp_provisioner"
 
 _ATTRIBUTES_SQL = text(
     "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication "
@@ -14,6 +16,8 @@ _MEMBERSHIP_SQL = text(
     "SELECT coalesce(bool_or(pg_has_role(current_user, oid, 'member')), false) "
     "FROM pg_roles WHERE rolname IN (:owner, :migrator)"
 )
+# Roles de confianza con su propia credencial: la conexión principal de la API nunca debe usarlos.
+_NON_API_ROLES = (AUTH_ROLE, PROVISIONER_ROLE)
 
 
 def runtime_role_problems(conn: Connection) -> list[str]:
@@ -36,4 +40,6 @@ def runtime_role_problems(conn: Connection) -> list[str]:
         problems.append("rol con REPLICATION")
     if conn.execute(_MEMBERSHIP_SQL, {"owner": OWNER_ROLE, "migrator": MIGRATOR_ROLE}).scalar_one():
         problems.append("rol miembro de mp_owner o mp_migrator")
+    if conn.execute(text("SELECT current_user")).scalar_one() in _NON_API_ROLES:
+        problems.append("rol de autenticación o aprovisionamiento usado como rol de la API")
     return problems

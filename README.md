@@ -16,7 +16,7 @@ Copy-Item .env.example .env
 $b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
 -join ($b | ForEach-Object { $_.ToString('x2') })
 # Reemplace REPLACE_ME por un valor DISTINTO generado así en: POSTGRES_PASSWORD, MP_APP_PASSWORD
-# y MP_MIGRATOR_PASSWORD, y use cada contraseña en su URL (mp_app, mp_migrator, administrador).
+# MP_MIGRATOR_PASSWORD, MP_AUTH_PASSWORD y MP_PROVISIONER_PASSWORD, y use cada contraseña en su URL (mp_app, mp_migrator, administrador).
 
 # 2. Dependencias exactas (desde uv.lock)
 uv sync --locked
@@ -61,10 +61,19 @@ uv run mypy
 $files = git ls-files -co --exclude-standard
 uv run detect-secrets-hook --baseline .secrets.baseline $files   # escáner de secretos
 uv run pip-audit
-uv run pytest            # integración (PostgreSQL real): requiere MARKETPILOT_TEST_ADMIN_DATABASE_URL, MP_APP_PASSWORD y MP_MIGRATOR_PASSWORD; si no, se omiten
+uv run pytest            # integración (PostgreSQL real): requiere MARKETPILOT_TEST_ADMIN_DATABASE_URL, MP_APP_PASSWORD, MP_MIGRATOR_PASSWORD, MP_AUTH_PASSWORD y MP_PROVISIONER_PASSWORD; si no, se omiten
 ```
 Las pruebas de integración revierten migraciones: solo corren contra una BD cuyo nombre termina en `_test` (la crea `docker/postgres/init`; en volúmenes anteriores, créela con `docker compose exec db createdb -U <POSTGRES_USER> marketpilot_test`).
 La API se conecta como `mp_app` (sin superusuario ni BYPASSRLS) y `/ready` responde 503 si detecta un rol privilegiado. Diseño de roles: `docs/adr/0002-roles-postgres-rls.md`.
+
+## Aprovisionar una empresa (CLI administrativa local)
+Crea tenant + usuario inicial + membresía `owner` en una sola transacción (rol `mp_provisioner`, nunca la API). La URL va solo en el entorno de la sesión; la CLI no acepta credenciales por argumentos:
+```powershell
+$env:MARKETPILOT_PROVISIONER_DATABASE_URL = "postgresql+psycopg://mp_provisioner:<MP_PROVISIONER_PASSWORD>@127.0.0.1:55432/<db>"
+uv run python -m marketpilot.db.provision --name "Empresa" --slug empresa --owner-issuer https://issuer.example --owner-subject <sub-verificado> --owner-email persona@example.com
+Remove-Item Env:MARKETPILOT_PROVISIONER_DATABASE_URL
+```
+El par `(issuer, subject)` debe haberlo verificado el operador por un canal propio; ver `docs/e2/E2.2b-identidad-aprovisionamiento.md`.
 
 ## Desarrollo vs. producción
 - La configuración solo se lee de variables `MARKETPILOT_*`; no hay credenciales por defecto y se rechaza el marcador `REPLACE_ME`.

@@ -1,11 +1,11 @@
-"""Auditoría de catálogo de RLS (T-ISO-5). Devuelve las violaciones encontradas; vacío = conforme."""
+"""Auditoría de catálogo de RLS y privilegios (T-ISO-5/6). Devuelve violaciones; vacío = conforme."""
 
 from collections.abc import Collection, Mapping
 from typing import Any
 
 from sqlalchemy import Connection, Row, text
 
-from marketpilot.db.roles import APP_ROLE
+from marketpilot.db.roles import APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE
 
 # Tablas SIN tenant_id permitidas explícitamente (globales). Cualquier otra tabla sin
 # tenant_id es una violación hasta que se añada aquí con una decisión consciente.
@@ -16,20 +16,49 @@ DEFAULT_GLOBAL_TABLES: frozenset[str] = frozenset({"alembic_version"})
 SPECIAL_RLS_TABLES: frozenset[str] = frozenset({"tenants", "users"})
 
 # Tablas con tenant_id y políticas por orden en lugar de una única política FOR ALL.
-# Valor = conjunto EXACTO de órdenes con política (r=SELECT, a=INSERT, w=UPDATE, d=DELETE).
+# Valor = conjunto EXACTO de órdenes con política para mp_app (r=SELECT, a=INSERT, w=UPDATE, d=DELETE).
 SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "memberships": frozenset({"r"}),
     "audit_log": frozenset({"r", "a"}),
 }
 
-# Privilegios EXACTOS de mp_app por tabla (mínimo privilegio). Las tablas no listadas no se
-# comprueban aquí, salvo la prohibición general de TRUNCATE/REFERENCES/TRIGGER.
+# Roles de confianza con políticas propias (nunca mezcladas con las de mp_app).
+TRUSTED_ROLES: frozenset[str] = frozenset({AUTH_ROLE, PROVISIONER_ROLE})
+
+# Políticas EXACTAS por tabla y rol de confianza (órdenes permitidas).
+EXPECTED_ROLE_POLICIES: Mapping[str, Mapping[str, frozenset[str]]] = {
+    "tenants": {AUTH_ROLE: frozenset({"r"}), PROVISIONER_ROLE: frozenset({"a"})},
+    "users": {AUTH_ROLE: frozenset({"r"}), PROVISIONER_ROLE: frozenset({"a"})},
+    "memberships": {AUTH_ROLE: frozenset({"r"}), PROVISIONER_ROLE: frozenset({"a"})},
+    "audit_log": {PROVISIONER_ROLE: frozenset({"a"})},
+}
+
+# Privilegios EXACTOS por rol y tabla (mínimo privilegio).
 EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),
     "users": frozenset({"SELECT"}),
     "memberships": frozenset({"SELECT"}),
     "audit_log": frozenset({"SELECT", "INSERT"}),
 }
+EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
+    "tenants": frozenset({"SELECT"}),
+    "users": frozenset({"SELECT"}),
+    "memberships": frozenset({"SELECT"}),
+}
+EXPECTED_PROVISIONER_PRIVILEGES: Mapping[str, frozenset[str]] = {
+    "tenants": frozenset({"INSERT"}),
+    "users": frozenset({"INSERT"}),
+    "memberships": frozenset({"INSERT"}),
+    "audit_log": frozenset({"INSERT"}),
+}
+
+# Funciones de public ejecutables por cada rol (todo lo demás: nada).
+EXPECTED_EXECUTE: Mapping[str, frozenset[str]] = {
+    APP_ROLE: frozenset({"app_current_tenant"}),
+    AUTH_ROLE: frozenset({"app_auth_issuer", "app_auth_subject"}),
+    PROVISIONER_ROLE: frozenset(),
+}
+_AUTH_CONTEXT_FUNCTIONS = frozenset({"app_auth_issuer", "app_auth_subject"})
 
 _TABLES_SQL = text(
     """
@@ -50,7 +79,10 @@ _POLICIES_SQL = text(
     """
     SELECT polcmd AS cmd, polpermissive AS permissive,
            coalesce(pg_get_expr(polqual, polrelid), '') AS using_expr,
-           coalesce(pg_get_expr(polwithcheck, polrelid), '') AS check_expr
+           coalesce(pg_get_expr(polwithcheck, polrelid), '') AS check_expr,
+           ARRAY(SELECT CASE WHEN r = 0 THEN 'public'
+                             ELSE (SELECT rolname FROM pg_roles WHERE oid = r) END
+                 FROM unnest(polroles) AS r) AS roles
     FROM pg_policy WHERE polrelid = :oid
     """
 )
@@ -61,11 +93,17 @@ def audit_tenant_tables(
     global_tables: Collection[str] = DEFAULT_GLOBAL_TABLES,
     special_tables: Collection[str] = SPECIAL_RLS_TABLES,
     scoped_policies: Mapping[str, frozenset[str]] = SCOPED_POLICY_TABLES,
+    role_policies: Mapping[str, Mapping[str, frozenset[str]]] = EXPECTED_ROLE_POLICIES,
 ) -> list[str]:
     violations: list[str] = []
     for table in conn.execute(_TABLES_SQL).all():
+        all_policies = conn.execute(_POLICIES_SQL, {"oid": table.oid}).all()
+        trusted = [p for p in all_policies if TRUSTED_ROLES & set(p.roles)]
+        policies = [p for p in all_policies if not TRUSTED_ROLES & set(p.roles)]
+        violations.extend(_audit_trusted_policies(table.name, trusted, role_policies))
+
         if table.name in special_tables:
-            violations.extend(_audit_special(conn, table))
+            violations.extend(_audit_special(table, policies))
             continue
         if not table.has_tenant:
             if table.name not in global_tables:
@@ -77,7 +115,6 @@ def audit_tenant_tables(
             violations.append(f"{table.name}: RLS no habilitada")
         if not table.forced:
             violations.append(f"{table.name}: RLS no forzada (FORCE)")
-        policies = conn.execute(_POLICIES_SQL, {"oid": table.oid}).all()
         if not policies:
             violations.append(f"{table.name}: sin políticas")
         for pol in policies:
@@ -93,27 +130,62 @@ def audit_tenant_tables(
                     f"{table.name}: falta una política permisiva para todas las órdenes"
                 )
         else:
-            actual = frozenset(p.cmd for p in policies if p.permissive)
-            if actual != expected:
+            # Exactamente UNA política permisiva por orden: una segunda (p. ej. abierta) se suma
+            # con OR y anularía el aislamiento sin cambiar el conjunto de órdenes.
+            actual = sorted(p.cmd for p in policies if p.permissive)
+            if actual != sorted(expected):
                 violations.append(
-                    f"{table.name}: órdenes con política {sorted(actual)}, se esperaban "
-                    f"{sorted(expected)}"
+                    f"{table.name}: órdenes con política {actual}, se esperaban {sorted(expected)}"
                 )
+            violations.extend(_audit_only_app_role(table.name, policies))
     return violations
 
 
-def _audit_special(conn: Connection, table: Row[Any]) -> list[str]:
+def _audit_only_app_role(name: str, policies: list[Row[Any]]) -> list[str]:
+    return [
+        f"{name}: política de aislamiento no restringida a {APP_ROLE}"
+        for p in policies
+        if list(p.roles) != [APP_ROLE]
+    ]
+
+
+def _audit_special(table: Row[Any], policies: list[Row[Any]]) -> list[str]:
     violations: list[str] = []
     if not table.rls:
         violations.append(f"{table.name}: RLS no habilitada")
     if not table.forced:
         violations.append(f"{table.name}: RLS no forzada (FORCE)")
-    policies = conn.execute(_POLICIES_SQL, {"oid": table.oid}).all()
     if not policies:
         violations.append(f"{table.name}: sin políticas")
     for pol in policies:
-        if "app_current_tenant()" not in pol.using_expr:
+        if pol.cmd != "a" and "app_current_tenant()" not in pol.using_expr:
             violations.append(f"{table.name}: política sin app_current_tenant() en USING")
+    violations.extend(_audit_only_app_role(table.name, policies))
+    return violations
+
+
+def _audit_trusted_policies(
+    table: str,
+    trusted: list[Row[Any]],
+    expected: Mapping[str, Mapping[str, frozenset[str]]],
+) -> list[str]:
+    violations: list[str] = []
+    actual: dict[str, list[str]] = {}
+    for pol in trusted:
+        roles = set(pol.roles)
+        if roles - TRUSTED_ROLES or len(roles) != 1:
+            violations.append(f"{table}: política mezcla roles de confianza con otros roles")
+            continue
+        (role,) = roles
+        actual.setdefault(role, []).append(pol.cmd)
+        if not pol.permissive:
+            violations.append(f"{table}: política restrictiva inesperada para {role}")
+    wanted = expected.get(table, {})
+    for role in TRUSTED_ROLES | set(wanted):
+        have = sorted(actual.get(role, []))  # una única política por orden (con multiplicidad)
+        need = sorted(wanted.get(role, frozenset()))
+        if have != need:
+            violations.append(f"{table}: políticas de {role} {have}, se esperaban {need}")
     return violations
 
 
@@ -121,12 +193,22 @@ _PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRI
 _COLUMN_PRIVS = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
 
 
-def audit_app_privileges(
-    conn: Connection, expected: Mapping[str, frozenset[str]] = EXPECTED_APP_PRIVILEGES
+def audit_role_privileges(
+    conn: Connection,
+    role: str,
+    expected: Mapping[str, frozenset[str]],
+    *,
+    strict: bool = False,
+    check_public: bool = False,
 ) -> list[str]:
-    """Privilegios de mp_app por tabla: exactos, sin PUBLIC y sin concesiones por columna."""
+    """Privilegios de `role` por tabla: exactos y sin concesiones por columna.
+
+    strict=True revisa TODAS las tablas de public (las no listadas deben quedar sin privilegios).
+    """
+    tables = [r.name for r in conn.execute(_TABLES_SQL).all()] if strict else list(expected)
     violations: list[str] = []
-    for table, allowed in expected.items():
+    for table in tables:
+        allowed = expected.get(table, frozenset())
         exists = conn.execute(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}).scalar_one()
         if not exists:
             violations.append(f"{table}: no existe")
@@ -135,39 +217,53 @@ def audit_app_privileges(
             p
             for p in _PRIVS
             if conn.execute(
-                text("SELECT has_table_privilege(:r, :t, :p)"),
-                {"r": APP_ROLE, "t": table, "p": p},
+                text("SELECT has_table_privilege(:r, :t, :p)"), {"r": role, "t": table, "p": p}
             ).scalar_one()
         }
         if granted != allowed:
             violations.append(
-                f"{table}: mp_app tiene {sorted(granted)}, se esperaba {sorted(allowed)}"
+                f"{table}: {role} tiene {sorted(granted)}, se esperaba {sorted(allowed)}"
             )
         for p in _COLUMN_PRIVS:
             any_col = conn.execute(
-                text("SELECT has_any_column_privilege(:r, :t, :p)"),
-                {"r": APP_ROLE, "t": table, "p": p},
+                text("SELECT has_any_column_privilege(:r, :t, :p)"), {"r": role, "t": table, "p": p}
             ).scalar_one()
             if any_col and p not in allowed:
-                violations.append(f"{table}: mp_app tiene {p} por columna")
-        public = conn.execute(
-            text(
-                "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a "
-                "WHERE c.oid = to_regclass(:t) AND a.grantee = 0"
-            ),
-            {"t": table},
-        ).scalar_one()
-        if public:
-            violations.append(f"{table}: privilegios concedidos a PUBLIC")
+                violations.append(f"{table}: {role} tiene {p} por columna")
+        if check_public:
+            public = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a "
+                    "WHERE c.oid = to_regclass(:t) AND a.grantee = 0"
+                ),
+                {"t": table},
+            ).scalar_one()
+            if public:
+                violations.append(f"{table}: privilegios concedidos a PUBLIC")
     return violations
 
 
+def audit_app_privileges(
+    conn: Connection, expected: Mapping[str, frozenset[str]] = EXPECTED_APP_PRIVILEGES
+) -> list[str]:
+    """Privilegios de mp_app por tabla: exactos, sin PUBLIC y sin concesiones por columna."""
+    return audit_role_privileges(conn, APP_ROLE, expected, check_public=True)
+
+
+def audit_trusted_role_privileges(conn: Connection) -> list[str]:
+    """mp_auth (solo lectura) y mp_provisioner (solo INSERT): exactos en TODAS las tablas."""
+    return audit_role_privileges(
+        conn, AUTH_ROLE, EXPECTED_AUTH_PRIVILEGES, strict=True
+    ) + audit_role_privileges(conn, PROVISIONER_ROLE, EXPECTED_PROVISIONER_PRIVILEGES, strict=True)
+
+
 def audit_privileged_functions(conn: Connection) -> list[str]:
-    """Ninguna función SECURITY DEFINER, y solo app_current_tenant() puede leer app.tenant_id."""
+    """Sin SECURITY DEFINER; solo app_current_tenant() lee app.tenant_id y solo app_auth_* app.auth_*;
+    cada rol ejecuta únicamente las funciones previstas."""
     violations: list[str] = []
     rows = conn.execute(
         text(
-            "SELECT p.proname AS name, p.prosecdef AS definer, p.prosrc AS src "
+            "SELECT p.oid AS oid, p.proname AS name, p.prosecdef AS definer, p.prosrc AS src "
             "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
             "WHERE n.nspname = 'public' ORDER BY p.proname"
         )
@@ -177,4 +273,24 @@ def audit_privileged_functions(conn: Connection) -> list[str]:
             violations.append(f"{fn.name}: es SECURITY DEFINER")
         if "app.tenant_id" in fn.src and fn.name != "app_current_tenant":
             violations.append(f"{fn.name}: referencia app.tenant_id")
+        if "app.auth_" in fn.src and fn.name not in _AUTH_CONTEXT_FUNCTIONS:
+            violations.append(f"{fn.name}: referencia app.auth_*")
+        for role, allowed in EXPECTED_EXECUTE.items():
+            can = conn.execute(
+                text("SELECT has_function_privilege(:r, :o, 'EXECUTE')"), {"r": role, "o": fn.oid}
+            ).scalar_one()
+            if can and fn.name not in allowed:
+                violations.append(f"{fn.name}: {role} puede ejecutarla")
+            if not can and fn.name in allowed:
+                violations.append(f"{fn.name}: {role} no puede ejecutarla")
     return violations
+
+
+def audit_all(conn: Connection) -> list[str]:
+    """Todas las auditorías de catálogo juntas."""
+    return (
+        audit_tenant_tables(conn)
+        + audit_app_privileges(conn)
+        + audit_trusted_role_privileges(conn)
+        + audit_privileged_functions(conn)
+    )

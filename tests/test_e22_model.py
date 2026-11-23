@@ -15,13 +15,13 @@ from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError
 
 from marketpilot.db.rls_audit import (
+    audit_all,
     audit_app_privileges,
     audit_privileged_functions,
-    audit_tenant_tables,
 )
 from marketpilot.db.tenancy import tenant_transaction
 
-from .conftest import World
+from .conftest import ISSUER_A, World
 from .pg import PgUrls, app_engine, owner_engine
 
 pytestmark = pytest.mark.integration
@@ -91,7 +91,7 @@ def as_app(conn: Connection, tenant: uuid.UUID | None) -> None:
 
 
 def full_audit(conn: Connection) -> list[str]:
-    return audit_tenant_tables(conn) + audit_app_privileges(conn) + audit_privileged_functions(conn)
+    return audit_all(conn)
 
 
 def run_expect_error(engine: Engine, sql: str, params: dict[str, Any] | None = None) -> DBAPIError:
@@ -109,10 +109,22 @@ def run_expect_error(engine: Engine, sql: str, params: dict[str, Any] | None = N
         ("INSERT INTO tenants (name, slug) VALUES ('x', '-empieza-con-guion')", "23514"),
         ("INSERT INTO tenants (name, slug) VALUES ('x', 'a b')", "23514"),
         ("INSERT INTO tenants (name, slug, status) VALUES ('x', 'st-ok', 'borrado')", "23514"),
-        ("INSERT INTO users (idp_subject, email) VALUES ('', 'a@example.invalid')", "23514"),
-        ("INSERT INTO users (idp_subject, email) VALUES ('s-1', 'sin-arroba')", "23514"),
-        ("INSERT INTO users (idp_subject, email) VALUES ('s-2', 'MAYUS@example.invalid')", "23514"),
-        ("INSERT INTO users (idp_subject, email, status) VALUES ('s-3', 'a@b.c', 'x')", "23514"),
+        (
+            "INSERT INTO users (idp_issuer, idp_subject, email) VALUES ('https://i.example.invalid', '', 'a@example.invalid')",
+            "23514",
+        ),
+        (
+            "INSERT INTO users (idp_issuer, idp_subject, email) VALUES ('https://i.example.invalid', 's-1', 'sin-arroba')",
+            "23514",
+        ),
+        (
+            "INSERT INTO users (idp_issuer, idp_subject, email) VALUES ('https://i.example.invalid', 's-2', 'MAYUS@example.invalid')",
+            "23514",
+        ),
+        (
+            "INSERT INTO users (idp_issuer, idp_subject, email, status) VALUES ('https://i.example.invalid', 's-3', 'a@b.c', 'x')",
+            "23514",
+        ),
     ],
 )
 def test_constraints_reject_invalid_rows(admin: Engine, sql: str, code: str) -> None:
@@ -134,8 +146,8 @@ def test_constraints_uniqueness_foreign_keys_and_roles(admin: Engine, world: Wor
 
     dup_sub = run_expect_error(
         admin,
-        "INSERT INTO users (idp_subject, email) VALUES (:s, 'otro@example.invalid')",
-        {"s": f"synthetic|{world.owner_a}"},
+        "INSERT INTO users (idp_issuer, idp_subject, email) VALUES (:i, :s, 'otro@example.invalid')",
+        {"i": ISSUER_A, "s": f"synthetic|{world.owner_a}"},
     )
     assert _code(dup_sub) == "23505"
 
@@ -183,6 +195,11 @@ def test_is_demo_is_immutable_for_every_privileged_path(
     # trigger sigue impidiendo cambiar is_demo o id, incluso al dueño.
     for change in ("is_demo = NOT is_demo", "id = gen_random_uuid()"):
         with rolled_back(admin) as conn:
+            conn.execute(
+                text(
+                    "CREATE POLICY mut_select ON tenants FOR SELECT USING (id = app_current_tenant())"
+                )
+            )
             conn.execute(
                 text(
                     "CREATE POLICY mut_update ON tenants FOR UPDATE "
@@ -310,7 +327,7 @@ _WRITES: dict[str, str] = {
     "tenants.update_demo": "UPDATE tenants SET is_demo = true",
     "tenants.delete": "DELETE FROM tenants",
     "tenants.truncate": "TRUNCATE tenants",
-    "users.insert": "INSERT INTO users (idp_subject, email) VALUES ('x', 'x@example.invalid')",
+    "users.insert": "INSERT INTO users (idp_issuer, idp_subject, email) VALUES ('https://i.example.invalid', 'x', 'x@example.invalid')",
     "users.update": "UPDATE users SET status = 'disabled'",
     "users.update_subject": "UPDATE users SET idp_subject = 'secuestro'",
     "users.delete": "DELETE FROM users",
@@ -647,9 +664,7 @@ def test_migrations_from_fresh_database_and_downgrade(empty_db: PgUrls) -> None:
 
     from .pg import alembic_config
 
-    bootstrap_roles(
-        empty_db.admin, empty_db.app_password, empty_db.migrator_password, [empty_db.database]
-    )
+    bootstrap_roles(*empty_db.bootstrap_args(), [empty_db.database])
     cfg = alembic_config(empty_db.migrator)
     command.upgrade(cfg, "head")
     _audit_clean(empty_db.admin)
@@ -682,9 +697,7 @@ def test_migration_from_e21_state_preserves_existing_objects(empty_db: PgUrls) -
 
     from .pg import alembic_config
 
-    bootstrap_roles(
-        empty_db.admin, empty_db.app_password, empty_db.migrator_password, [empty_db.database]
-    )
+    bootstrap_roles(*empty_db.bootstrap_args(), [empty_db.database])
     cfg = alembic_config(empty_db.migrator)
     command.upgrade(cfg, "0002_rls_primitives")
     tenant = uuid.uuid4()
