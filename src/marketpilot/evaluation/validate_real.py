@@ -17,7 +17,11 @@ incluyen herramientas (`tools`, búsqueda, ejecución de código): nada con fact
 Sin autorización (o con `--dry-run`), solo muestra perfiles y tamaños estimados: cero red.
 
 Resultados por llamada: disponible_valido | afirmacion_bloqueada | estructura_invalida |
-cuota_agotada | modelo_no_autorizado | autenticacion | no_habilitado | presupuesto_excedido | error.
+cuota_agotada | modelo_no_autorizado | autenticacion | no_habilitado | presupuesto_excedido | error |
+omitido. El ContentBundle SOLO se solicita si el StrategyPlan es válido; ante cualquier fallo de la
+estrategia (HTTP 5xx, timeout, red, JSON inválido o incompleto, topes) el proveedor se detiene y el
+contenido queda `omitido` con el motivo, sin consumir otra solicitud. En errores HTTP se registra el
+código exacto (p. ej. 503), nunca el cuerpo, las cabeceras, el prompt ni la clave.
 El informe (Markdown) incluye tokens reales informados por el proveedor, latencia, esperas por límite
 por minuto, hallazgos del verificador y una evaluación básica del español; la calidad la decide una persona.
 """
@@ -88,6 +92,7 @@ class CallResult:
     findings: list[dict[str, Any]] = field(default_factory=list)
     spanish: dict[str, Any] = field(default_factory=dict)
     waited_seconds: float = 0.0
+    http_status: int | None = None  # código HTTP exacto del proveedor en errores (p. ej. 503)
 
 
 def spanish_check(texts: list[str]) -> dict[str, Any]:
@@ -173,6 +178,14 @@ def run_provider(
     results: list[CallResult] = []
     strategy_body: dict[str, Any] | None = None
     for agent in ("strategy", "content")[:MAX_CALLS_PER_PROVIDER]:
+        if agent == "content" and strategy_body is None:
+            # Sin StrategyPlan válido (error, JSON inválido, timeout, tope...) NO se llama al contenido:
+            # no se gasta otra solicitud de la cuota y queda registrado el motivo.
+            s = results[-1]  # la estrategia siempre deja una fila antes de llegar aquí
+            why = s.outcome + (f": {s.detail}" if s.detail else "")
+            results.append(CallResult(provider, "content", "omitido",
+                                      f"sin StrategyPlan válido (strategy {why})"))  # fmt: skip
+            break
         module = strategy_agent if agent == "strategy" else content_agent
         actx = ctx if agent == "strategy" else AgentContext(ctx.brief, ctx.facts, 1, strategy_body or {}, {"content_attempt": 1})  # fmt: skip
         system, prompt = module.build_prompt(actx)
@@ -180,13 +193,13 @@ def run_provider(
         need = need_in + profile.max_output_tokens
         if need_in > profile.max_input_tokens:
             results.append(CallResult(provider, agent, "presupuesto_excedido", f"entrada ~{need_in} > tope {profile.max_input_tokens}"))  # fmt: skip
-            break
+            continue  # sin llamada; si era la estrategia, el contenido queda omitido arriba
         if tpm is not None and need > tpm:
             results.append(CallResult(provider, agent, "presupuesto_excedido", f"solicitud ~{need} > {tpm} tokens/min"))  # fmt: skip
-            break
+            continue
         if spent + need > budget:
             results.append(CallResult(provider, agent, "presupuesto_excedido", f"tope interno {budget} tokens"))  # fmt: skip
-            break
+            continue
         waited = 0.0
         if tpm is not None:
             window = [(t, n) for t, n in window if clock() - t < WINDOW_SECONDS]
@@ -203,25 +216,20 @@ def run_provider(
                 request, api_key=key, timeout_seconds=profile.timeout_seconds
             )
         except LlmError as exc:
-            outcome = _classify(exc)
+            # Del error solo se usan `code` y `http_status`: nunca cuerpo, cabeceras, prompt ni clave.
             elapsed = int((clock() - started) * 1000)
-            results.append(
-                CallResult(provider, agent, outcome, exc.code, elapsed, waited_seconds=waited)
-            )
-            if outcome in (
-                "cuota_agotada",
-                "autenticacion",
-                "modelo_no_autorizado",
-                "no_habilitado",
-            ):
-                break  # no insistir: ni reintentos ni otros modelos
-            continue
+            status = exc.http_status
+            detail = exc.code + (f" (HTTP {status})" if status else "")
+            results.append(CallResult(provider, agent, _classify(exc), detail, elapsed,
+                                      waited_seconds=waited, http_status=status))  # fmt: skip
+            continue  # sin reintentos ni otros modelos; si fue la estrategia, el contenido se omite
         r = CallResult(provider, agent, "disponible_valido", "", int((clock() - started) * 1000),
                        response.tokens_in, response.tokens_out, waited_seconds=waited)  # fmt: skip
         spent += response.tokens_in + response.tokens_out
         try:
             parsed: StrategyPlan | ContentBundle = module.parse(response.text, actx)
-        except InvalidOutputError as exc:
+        except (InvalidOutputError, IncompleteOutputError) as exc:
+            # Rechazada por esquema o reglas: sin StrategyPlan válido, el contenido se omite.
             r.outcome, r.detail = (
                 "estructura_invalida",
                 ", ".join(getattr(exc, "reasons", [])) or "esquema",
@@ -264,16 +272,20 @@ def report(results: list[CallResult], skipped: dict[str, str], dry: list[str]) -
         out += ["## No ejecutados", "", *(f"- **{p}**: {why}" for p, why in skipped.items()), ""]
     if results:
         out += ["## Resultados", "",
-                "| Proveedor | Agente | Resultado | Detalle | Espera TPM (s) | Latencia (ms) | Tokens entrada | Tokens salida | Español | Hallazgos |",
-                "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+                "| Proveedor | Agente | Resultado | HTTP | Detalle | Espera TPM (s) | Latencia (ms) | Tokens entrada | Tokens salida | Español | Hallazgos |",
+                "|---|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
         for r in results:
             sp = (
                 f"{r.spanish.get('veredicto', '—')} ({r.spanish.get('ratio_es', '—')})"
                 if r.spanish
                 else "—"
             )
-            out.append(f"| {r.provider} | {r.agent} | {r.outcome} | {r.detail or '—'} | {r.waited_seconds:.0f} | "
-                       f"{r.latency_ms} | {r.tokens_in} | {r.tokens_out} | {sp} | {len(r.findings)} |")  # fmt: skip
+            out.append(f"| {r.provider} | {r.agent} | {r.outcome} | {r.http_status or '—'} | {r.detail or '—'} | "
+                       f"{r.waited_seconds:.0f} | {r.latency_ms} | {r.tokens_in} | {r.tokens_out} | {sp} | {len(r.findings)} |")  # fmt: skip
+        stops = [r for r in results if r.outcome == "omitido"]
+        if stops:
+            out += ["", "## Interrupciones", "",
+                    *(f"- **{r.provider}**: Content Agent no se ejecutó (0 solicitudes): {r.detail}." for r in stops)]  # fmt: skip
         out += ["", "Revisión humana pendiente: calidad de la estrategia, naturalidad del español y respeto del tono de marca.", ""]  # fmt: skip
     return "\n".join(out)
 

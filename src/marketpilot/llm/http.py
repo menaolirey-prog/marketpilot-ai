@@ -12,6 +12,7 @@ from typing import Any
 
 from marketpilot.llm.base import (
     InvalidOutputError,
+    LlmError,
     LlmTimeoutError,
     ProviderCallError,
     RateLimitError,
@@ -49,8 +50,16 @@ def _error_text(exc: urllib.error.HTTPError) -> str:
         return ""
 
 
-def _classify(exc: urllib.error.HTTPError) -> Exception:
-    """Error tipado y SIN texto del proveedor: distingue cuota, autenticación, modelo y esquema."""
+def _classify(exc: urllib.error.HTTPError) -> LlmError:
+    """Error tipado y SIN texto del proveedor: distingue cuota, autenticación, modelo y esquema.
+    Conserva solo el código HTTP exacto (entero) para el diagnóstico."""
+    status = exc.code if isinstance(exc.code, int) else None
+    error = _classify_kind(exc)
+    error.http_status = status
+    return error
+
+
+def _classify_kind(exc: urllib.error.HTTPError) -> LlmError:
     if exc.code == 429:
         return RateLimitError(_retry_after(exc.headers))
     if exc.code >= 500:
@@ -89,7 +98,11 @@ def post_json(
         raise _classify(exc) from None
     except TimeoutError:
         raise LlmTimeoutError() from None
-    except (urllib.error.URLError, OSError):
+    except urllib.error.URLError as exc:  # sin el motivo textual: solo el tipo
+        if isinstance(exc.reason, TimeoutError):
+            raise LlmTimeoutError() from None
+        raise ProviderCallError("NETWORK", retryable=True) from None
+    except OSError:
         raise ProviderCallError("NETWORK", retryable=True) from None
     if len(raw) > MAX_RESPONSE_BYTES:
         raise ProviderCallError("RESPONSE_TOO_LARGE")
