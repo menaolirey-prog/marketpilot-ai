@@ -1,0 +1,162 @@
+"""Esquemas versionados de salida de los agentes (`StrategyPlan` v1, `ContentPiece` v1).
+
+Distinguen HECHOS (siempre con la versión de KB que los respalda), HIPÓTESIS y RECOMENDACIONES.
+La validación estructural es de Pydantic; las reglas de negocio (canales, presupuesto, cifras
+inventadas, referencias a KB) se aplican en cada agente.
+"""
+
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Channel = Literal["email", "instagram", "facebook", "linkedin", "whatsapp", "sitio_web", "anuncios"]
+Text = Annotated[str, Field(min_length=1, max_length=600)]
+Short = Annotated[str, Field(min_length=1, max_length=160)]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ------------------------------------------------------------------ StrategyPlan v1
+class VerifiedFact(_Model):
+    statement: Text
+    kb_version_id: str = Field(min_length=36, max_length=36)
+
+
+class Hypothesis(_Model):
+    statement: Text
+    how_to_validate: Text
+
+
+class Segment(_Model):
+    name: Short
+    description: Text
+    needs: list[Short] = Field(min_length=1, max_length=6)
+
+
+class Positioning(_Model):
+    statement: Text
+    differentiators: list[Short] = Field(min_length=1, max_length=6)
+
+
+class ValueMessage(_Model):
+    segment: Short
+    message: Text
+    kb_version_ids: list[str] = Field(default_factory=list, max_length=6)
+
+
+class ChannelPlan(_Model):
+    channel: Channel
+    role: Short
+    rationale: Text
+
+
+class BudgetLine(_Model):
+    channel: Channel
+    amount: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    rationale: Text
+
+
+class Kpi(_Model):
+    name: Short
+    description: Text
+    measurement: Text  # cómo medirlo; SIN cifras objetivo inventadas
+
+
+class Risk(_Model):
+    risk: Text
+    mitigation: Text
+
+
+class StrategyPlan(_Model):
+    schema_version: Literal["strategy.v1"]
+    summary: Text
+    verified_facts: list[VerifiedFact] = Field(max_length=20)
+    hypotheses: list[Hypothesis] = Field(max_length=10)
+    segments: list[Segment] = Field(min_length=1, max_length=5)
+    positioning: Positioning
+    value_messages: list[ValueMessage] = Field(min_length=1, max_length=10)
+    channels: list[ChannelPlan] = Field(min_length=1, max_length=7)
+    budget_allocation: list[BudgetLine] = Field(max_length=7)
+    budget_basis: Literal["propuesta"]  # siempre una PROPUESTA, nunca una estadística verificada
+    kpis: list[Kpi] = Field(min_length=1, max_length=8)
+    risks: list[Risk] = Field(max_length=8)
+    assumptions: list[Text] = Field(max_length=8)
+    recommendations: list[Text] = Field(min_length=1, max_length=8)
+    missing_information: list[Text] = Field(max_length=10)
+
+
+# ------------------------------------------------------------------ ContentPiece v1
+ClaimType = Literal[
+    "precio",
+    "descuento",
+    "promocion",
+    "fecha",
+    "garantia",
+    "certificacion",
+    "condicion",
+    "caracteristica",
+    "otro",
+]
+
+
+class DeclaredClaim(_Model):
+    """Afirmación comercial DECLARADA por el agente. No se confía en ella: el verificador la comprueba."""
+
+    claim_type: ClaimType
+    text: Text  # fragmento literal del contenido
+    kb_version_id: str = Field(min_length=36, max_length=36)
+
+
+class ContentPiece(_Model):
+    schema_version: Literal["content.v1"]
+    id: str = Field(pattern=r"^[a-z0-9_-]{1,40}$")
+    channel: Channel
+    format: Literal["post", "anuncio", "correo", "mensaje", "pagina"]
+    variant: int = Field(ge=1, le=3)
+    headline: str | None = Field(default=None, max_length=160)
+    subject: str | None = Field(default=None, max_length=160)  # solo correo
+    body: str = Field(min_length=1, max_length=3000)
+    cta: str = Field(min_length=1, max_length=160)
+    hashtags: list[Annotated[str, Field(pattern=r"^#[\wÀ-ÿ]{1,40}$")]] = Field(
+        default_factory=list, max_length=10
+    )
+    claims: list[DeclaredClaim] = Field(default_factory=list, max_length=20)
+    kb_refs: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ContentBundle(_Model):
+    schema_version: Literal["content_bundle.v1"]
+    pieces: list[ContentPiece] = Field(min_length=1, max_length=21)
+
+
+def piece_texts(piece: ContentPiece) -> dict[str, str]:
+    """Campos de texto visibles de una pieza (lo que verá el público)."""
+    out = {"body": piece.body, "cta": piece.cta}
+    if piece.headline:
+        out["headline"] = piece.headline
+    if piece.subject:
+        out["subject"] = piece.subject
+    if piece.hashtags:
+        out["hashtags"] = " ".join(piece.hashtags)
+    return out
+
+
+def provider_schema(model: type[BaseModel]) -> dict[str, Any]:
+    """Esquema JSON sin $ref (los proveedores admiten subconjuntos de JSON Schema)."""
+    schema = model.model_json_schema()
+    defs = schema.pop("$defs", {})
+
+    def inline(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                return inline(defs[node["$ref"].split("/")[-1]])
+            return {k: inline(v) for k, v in node.items() if k not in ("title", "default")}
+        if isinstance(node, list):
+            return [inline(v) for v in node]
+        return node
+
+    result: dict[str, Any] = inline(schema)
+    return result

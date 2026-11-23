@@ -11,24 +11,36 @@ from dataclasses import dataclass
 from typing import Literal
 
 from marketpilot.llm.base import (
+    IncompleteOutputError,
     LlmRequest,
     LlmResponse,
     LlmTimeoutError,
     ProviderCallError,
+    RateLimitError,
     estimate_tokens,
 )
 
 
 @dataclass(frozen=True)
 class MockStep:
-    kind: Literal["ok", "error", "transient", "timeout", "echo_error", "slow"] = "ok"
+    kind: Literal[
+        "ok", "error", "transient", "timeout", "echo_error", "slow", "rate_limited", "incomplete",
+        "invalid_json", "injected_output",
+    ] = "ok"  # fmt: skip
     delay: float = 0.0
+    payload: str | None = (
+        None  # solo `injected_output`: salida literal (pruebas de salidas maliciosas)
+    )
 
 
 class MockProvider:
-    def __init__(self, script: Sequence[MockStep] = (), *, required_key: str | None = None) -> None:
+    def __init__(
+        self, script: Sequence[MockStep] = (), *, required_key: str | None = None,
+        inject_unsupported_claim: bool = True,
+    ) -> None:  # fmt: skip
         self._script = list(script)
         self._required_key = required_key
+        self._inject_unsupported_claim = inject_unsupported_claim
         self.calls = 0  # solo contador de pruebas: cuántas veces "salió a la red"
 
     def complete(
@@ -46,12 +58,33 @@ class MockProvider:
             raise ProviderCallError("UNAVAILABLE", retryable=True)
         if step.kind == "error":
             raise ProviderCallError()
+        if step.kind == "rate_limited":
+            raise RateLimitError(retry_after=1.0)
+        if step.kind == "incomplete":
+            raise IncompleteOutputError()
         if step.kind == "echo_error":  # el proveedor "devuelve" cabeceras con la clave
             raise RuntimeError(f"401 Unauthorized headers={{'Authorization': 'Bearer {api_key}'}}")
-        digest = hashlib.sha256(request.prompt.encode()).hexdigest()
+        agent = request.context.get("agent")
+        agent_ctx = request.context.get("agent_context")
+        if step.kind == "invalid_json" and agent:
+            text_out = '{"schema_version": "strategy.v1", "summary": '  # JSON truncado
+        elif step.kind == "injected_output" and agent:
+            text_out = step.payload or "{}"
+        elif agent in ("strategy", "content") and agent_ctx is not None:
+            from marketpilot.agents.simulated import (
+                render,
+            )  # import diferido: evita ciclo de módulos
+
+            text_out = render(
+                agent, agent_ctx, inject_unsupported_claim=self._inject_unsupported_claim
+            )
+        else:
+            text_out = (
+                f"[respuesta simulada {hashlib.sha256(request.prompt.encode()).hexdigest()[:12]}]"
+            )
         return LlmResponse(
-            text=f"[respuesta simulada {digest[:12]}]",
+            text=text_out,
             tokens_in=estimate_tokens(request.prompt),
-            tokens_out=min(request.max_tokens, 16),
+            tokens_out=min(request.max_tokens, estimate_tokens(text_out) if agent else 16),
             cost_actual=None,
         )

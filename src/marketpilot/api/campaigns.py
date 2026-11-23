@@ -1,4 +1,6 @@
-"""API de campañas (plan E5). Solo comandos tipados cambian estados; los eventos de sistema no se exponen."""
+"""API de campañas (E5-E7). Solo comandos tipados cambian estados; los eventos de sistema no se exponen.
+
+Los artefactos (estrategia y contenido) se leen aquí; nada se publica automáticamente."""
 
 import re
 import uuid
@@ -12,7 +14,7 @@ from sqlalchemy import Connection, text
 
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
-from marketpilot.auth.permissions import Action
+from marketpilot.auth.permissions import Action, can
 from marketpilot.campaigns.machine import MAX_RETRIES, Command, State, user_commands_for
 from marketpilot.campaigns.service import BriefFields, CampaignError, CampaignService
 from marketpilot.db.tenancy import tenant_transaction
@@ -137,7 +139,10 @@ class CampaignDetail(CampaignOut):
     allowed_commands: list[str]
     kb_refs: list[KbRefOut]
     events: list[EventOut]
-    simulated_generation: bool = True
+    simulated_generation: bool = (
+        True  # True si lo último generado vino del proveedor simulado (o nada aún)
+    )
+    generation_provider: str | None = None
 
 
 class CommandResult(BaseModel):
@@ -213,8 +218,17 @@ def _detail(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) -> 
         allowed = [c for c in allowed if c not in ("APPROVE_STRATEGY", "APPROVE_CONTENT")]
     if state == State.FALLIDA and base["retry_count"] >= MAX_RETRIES:
         allowed = [c for c in allowed if c != "RETRY"]
+    provider = conn.execute(
+        text(
+            "SELECT provider FROM campaign_artifacts WHERE campaign_id = :i AND source = 'agent' "
+            "ORDER BY created_at DESC LIMIT 1"
+        ),
+        {"i": campaign_id},
+    ).scalar_one_or_none()
     return CampaignDetail(
         **base,
+        simulated_generation=provider in (None, "mock"),
+        generation_provider=provider,
         allowed_commands=allowed,
         kb_refs=[KbRefOut(**r._asdict()) for r in refs],
         events=[EventOut(**e._asdict()) for e in events],
@@ -296,3 +310,137 @@ def run_command(
                 conn, access, request, f"campaign.{command.value.lower()}", "campaign", campaign_id
             )
         return CommandResult(replay=replay, campaign=_detail(conn, campaign_id, access))
+
+
+# ------------------------------------------------------------------ artefactos (E6/E7)
+class CheckOut(BaseModel):
+    result: str
+    reason: str
+    findings: list[dict[str, Any]]
+    verifier_version: str
+    checked_at: datetime
+
+
+class RunOut(BaseModel):
+    status: str
+    tokens_in: int | None
+    tokens_out: int | None
+    cost_estimate: str | None
+    cost_actual: str | None
+    currency: str | None
+    latency_ms: int | None
+
+
+class ArtifactOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    version_no: int
+    status: str
+    source: str
+    schema_version: str
+    body: dict[str, Any]
+    provider: str | None
+    model: str | None
+    simulated: bool
+    kb_snapshot_no: int
+    created_by: uuid.UUID | None
+    approved_by: uuid.UUID | None
+    approved_at: datetime | None
+    created_at: datetime
+    stale_reasons: list[str]
+    needs_revalidation: bool
+    latest_check: CheckOut | None
+    run: RunOut | None  # solo para roles con permiso de ver consumo
+
+
+class ArtifactsOut(BaseModel):
+    campaign_id: uuid.UUID
+    auto_publish: bool = False  # nunca: todo es borrador para revisión humana
+    artifacts: list[ArtifactOut]
+
+
+class ContentEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0)
+    body: dict[str, Any]
+
+
+def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) -> ArtifactsOut:
+    if (
+        conn.execute(
+            text("SELECT 1 FROM campaigns WHERE id = :i"), {"i": campaign_id}
+        ).scalar_one_or_none()
+        is None
+    ):
+        raise fail(404, "campaign_not_found")
+    rows = conn.execute(
+        text(
+            "SELECT a.id, a.kind, a.version_no, a.status, a.source, a.schema_version, a.body, a.provider, a.model, "
+            "a.kb_snapshot_no, a.created_by, a.approved_by, a.approved_at, a.created_at, a.llm_run_id, "
+            "COALESCE((SELECT array_agg(DISTINCT s.reason) FROM artifact_stale_refs s WHERE s.artifact_id = a.id "
+            "AND s.reason IS NOT NULL), ARRAY[]::text[]) AS stale_reasons "
+            "FROM campaign_artifacts a WHERE a.campaign_id = :i ORDER BY a.kind, a.version_no DESC"
+        ),
+        {"i": campaign_id},
+    ).all()
+    show_runs = can(access.role, Action.RUNS_VIEW)
+    out: list[ArtifactOut] = []
+    for r in rows:
+        check = conn.execute(
+            text(
+                "SELECT result, reason, findings, verifier_version, checked_at FROM claim_checks "
+                "WHERE artifact_id = :a ORDER BY checked_at DESC, id LIMIT 1"
+            ),
+            {"a": r.id},
+        ).one_or_none()
+        run = None
+        if show_runs and r.llm_run_id is not None:
+            run_row = conn.execute(
+                text(
+                    "SELECT status, tokens_in, tokens_out, cost_estimate, cost_actual, currency, latency_ms "
+                    "FROM llm_runs WHERE id = :i"
+                ),
+                {"i": r.llm_run_id},
+            ).one_or_none()
+            if run_row is not None:
+                d = run_row._asdict()
+                d["cost_estimate"] = None if d["cost_estimate"] is None else str(d["cost_estimate"])
+                d["cost_actual"] = None if d["cost_actual"] is None else str(d["cost_actual"])
+                run = RunOut(**d)
+        data = r._asdict()
+        data.pop("llm_run_id")
+        reasons = sorted(data.pop("stale_reasons"))
+        out.append(
+            ArtifactOut(
+                **data,
+                simulated=r.provider == "mock",
+                stale_reasons=reasons,
+                needs_revalidation=bool(reasons),
+                latest_check=CheckOut(**check._asdict()) if check is not None else None,
+                run=run,
+            )
+        )
+    return ArtifactsOut(campaign_id=campaign_id, artifacts=out)
+
+
+@router.get("/{campaign_id}/artifacts", response_model=ArtifactsOut)
+def list_artifacts(campaign_id: uuid.UUID, request: Request, access: Reader) -> ArtifactsOut:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        return _artifacts(conn, campaign_id, access)
+
+
+@router.put("/{campaign_id}/content", response_model=ArtifactsOut)
+def edit_content(
+    campaign_id: uuid.UUID, body: ContentEditIn, request: Request, access: Writer
+) -> ArtifactsOut:
+    """Corrección humana del contenido bloqueado. Queda como borrador; hay que REVALIDAR y aprobar."""
+    try:
+        artifact_id = _service(request).edit_content(
+            access.tenant_id, access.actor, campaign_id, body.body, body.expected_version
+        )
+    except CampaignError as exc:
+        raise _http(exc) from exc
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        audit(conn, access, request, "campaign.content_edited", "campaign_artifact", artifact_id)
+        return _artifacts(conn, campaign_id, access)

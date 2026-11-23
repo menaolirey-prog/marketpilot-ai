@@ -10,7 +10,7 @@ from marketpilot import __version__
 from marketpilot.api import campaigns, health, kb, llm, v1
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
-from marketpilot.campaigns.service import CampaignService, ClaimValidator
+from marketpilot.campaigns.service import CampaignService
 from marketpilot.core.config import Settings
 from marketpilot.db.session import create_db_engine
 from marketpilot.llm.registry import PROVIDER_FACTORIES, ProviderFactory
@@ -36,11 +36,11 @@ def create_app(
     jwks_fetcher: Fetcher | None = None,
     llm_factories: Mapping[str, ProviderFactory] | None = None,
     llm_resolver: SecretResolver | None = None,
-    claim_validator: ClaimValidator | None = None,
 ) -> FastAPI:
     """`jwks_fetcher` solo existe para pruebas (JWKS locales); en ejecución real siempre se usa
-    la descarga HTTPS acotada y las claves salen de los emisores configurados. `llm_*` y `claim_validator`
-    existen para pruebas (proveedor simulado con comportamientos programados, validador de prueba)."""
+    la descarga HTTPS acotada y las claves salen de los emisores configurados. `llm_*` existen para
+    pruebas (proveedor simulado con comportamientos programados). El verificador de afirmaciones no es
+    sustituible."""
     resolved = settings if settings is not None else Settings()
 
     @asynccontextmanager
@@ -48,10 +48,13 @@ def create_app(
         engine = create_db_engine(resolved)
         app.state.engine = engine
         llm_service = LlmService(
-            engine, resolver=llm_resolver, factories=llm_factories or PROVIDER_FACTORIES
+            engine,
+            resolver=llm_resolver,
+            factories=llm_factories or PROVIDER_FACTORIES,
+            policies={str(k): v for k, v in resolved.llm_providers.items()},
         )
         app.state.llm_service = llm_service
-        app.state.campaign_service = CampaignService(engine, llm_service, claim_validator)
+        app.state.campaign_service = CampaignService(engine, llm_service)
         auth_engine = _auth_engine(resolved)
         app.state.auth_engine = auth_engine
         try:

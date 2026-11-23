@@ -1,4 +1,4 @@
-"""Servicio de campañas: creación, brief, comandos tipados, orquestador simulado y reaper.
+"""Servicio de campañas: creación, brief, comandos tipados, orquestador de agentes, verificación y reaper.
 
 Las reglas viven en la base de datos (migración 0008); aquí se aplican primero para dar errores claros.
 Ningún texto del usuario ni del LLM decide transiciones: solo `Command` tipados. Los eventos de sistema
@@ -9,16 +9,21 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any
 
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import DBAPIError
 
+from marketpilot.agents import content as content_agent
+from marketpilot.agents import strategy as strategy_agent
+from marketpilot.agents.context import AgentContext, CampaignBrief, load_facts
+from marketpilot.agents.schemas import ContentBundle
 from marketpilot.campaigns.machine import (
     GENERATIVE_STATES,
     MAX_RETRIES,
@@ -27,8 +32,9 @@ from marketpilot.campaigns.machine import (
     failure_resume_state,
     rules_for,
 )
+from marketpilot.claims.verifier import VERIFIER_VERSION, Finding, VerificationResult, verify
 from marketpilot.db.tenancy import Actor, tenant_transaction
-from marketpilot.llm.base import LlmError
+from marketpilot.llm.base import InvalidOutputError, LlmError
 from marketpilot.llm.service import LlmService
 
 logger = logging.getLogger("marketpilot.campaigns")
@@ -49,6 +55,12 @@ _ERRORS: Mapping[str, tuple[int, str]] = MappingProxyType(
         "transition_without_event": (409, "invalid_transition"),
         "brief_frozen": (409, "brief_frozen"),
         "not_found": (404, "campaign_not_found"),
+        "no_strategy_artifact": (409, "no_strategy_artifact"),
+        "claims_not_verified": (409, "claims_not_verified"),
+        "artifact_is_immutable": (409, "artifact_is_immutable"),
+        "artifact_invalid_transition": (409, "artifact_invalid_transition"),
+        "approver_mismatch": (403, "approver_mismatch"),
+        "append_only": (409, "append_only"),
     }
 )
 
@@ -79,17 +91,25 @@ def translate_db_error(exc: DBAPIError) -> CampaignError:
     return CampaignError(500, "internal_error")
 
 
-class ClaimValidator(Protocol):
-    """Verificador de afirmaciones (E7). Devuelve True solo si el contenido PASA."""
+_AGENTS: Mapping[State, tuple[str, Command]] = MappingProxyType(
+    {
+        State.GENERANDO_ESTRATEGIA: ("strategy", Command.STRATEGY_READY),
+        State.GENERANDO_CONTENIDO: ("content", Command.CONTENT_READY),
+    }
+)
+_FEEDBACK_FOR = MappingProxyType(
+    {
+        "strategy": Command.REQUEST_STRATEGY_CHANGES.value,
+        "content": Command.REQUEST_CONTENT_CHANGES.value,
+    }
+)
 
-    def validate(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID) -> bool: ...
 
-
-class FailClosedValidator:
-    """Mientras no exista el verificador determinista (E7), TODO contenido se bloquea (falla cerrada)."""
-
-    def validate(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID) -> bool:
-        return False
+class _ClaimsBlocked(Exception):
+    def __init__(self, artifact: Any, result: VerificationResult) -> None:
+        super().__init__("claims_blocked")
+        self.artifact = artifact
+        self.result = result
 
 
 @dataclass(frozen=True)
@@ -114,12 +134,10 @@ def _brief_params(fields: BriefFields) -> dict[str, Any]:
 
 
 class CampaignService:
-    def __init__(
-        self, engine: Engine, llm: LlmService, validator: ClaimValidator | None = None
-    ) -> None:
+    def __init__(self, engine: Engine, llm: LlmService) -> None:
+        # El verificador de afirmaciones es determinista y obligatorio: no se puede sustituir ni omitir.
         self._engine = engine
         self._llm = llm
-        self._validator: ClaimValidator = validator or FailClosedValidator()
 
     # ------------------------------------------------------------------ alta y brief
     def create(
@@ -206,6 +224,10 @@ class CampaignService:
             replay = self._apply(
                 tenant_id, actor, campaign_id, command, expected_version, idempotency_key, feedback
             )
+        except _ClaimsBlocked as blocked:
+            # La transacción de aprobación se revirtió; el bloqueo queda registrado aparte (auditable).
+            self._record_check(tenant_id, actor, blocked.artifact, blocked.result, "approval")
+            raise CampaignError(409, "claims_blocked") from None
         except DBAPIError as exc:
             if (
                 idempotency_key
@@ -215,6 +237,8 @@ class CampaignService:
                 return True
             raise translate_db_error(exc) from exc
         if not replay:
+            if command == Command.REOPEN_STRATEGY:
+                self._reopen_strategy_draft(tenant_id, campaign_id)
             self.advance(tenant_id, campaign_id)
         return replay
 
@@ -276,12 +300,216 @@ class CampaignService:
                 payload["feedback"] = feedback.strip()[:2000]  # DATO: nunca se interpreta
             if rule.to_state in GENERATIVE_STATES:
                 self._snapshot_kb(conn, tenant_id, campaign_id)
+            approving: Any = None
+            if command == Command.APPROVE_CONTENT:
+                approving = self._latest_artifact(conn, campaign_id, "content", "borrador")
+                if approving is None:
+                    raise CampaignError(409, "claims_not_verified")
+                if approving.created_by is not None and approving.created_by == actor.user_id:
+                    raise CampaignError(403, "author_cannot_approve")
+                result = self._verify_artifact(
+                    conn, approving
+                )  # re-verificación obligatoria al aprobar
+                if not result.passed:
+                    raise _ClaimsBlocked(approving, result)
+                self._insert_check(conn, approving, result, "approval")
+            elif command == Command.APPROVE_STRATEGY:
+                approving = self._latest_artifact(conn, campaign_id, "strategy", "borrador")
             self._transition(
                 conn, c, rule.to_state, command, f"user:{actor.user_id}", key, payload,
                 submitted_by=actor.user_id if command == Command.SUBMIT_BRIEF else None,
                 retry=command == Command.RETRY,
             )  # fmt: skip
+            if approving is not None:
+                conn.execute(
+                    text(
+                        "UPDATE campaign_artifacts SET status = 'aprobado', approved_by = :u WHERE id = :i"
+                    ),
+                    {"u": actor.user_id, "i": approving.id},
+                )
+            if command == Command.REOPEN_STRATEGY:
+                conn.execute(
+                    text(
+                        "UPDATE campaign_artifacts SET status = 'reemplazado' "
+                        "WHERE campaign_id = :c AND status <> 'reemplazado'"
+                    ),
+                    {"c": campaign_id},
+                )
             return False
+
+    # ------------------------------------------------------------------ artefactos y verificación
+    @staticmethod
+    def _latest_artifact(
+        conn: Connection, campaign_id: uuid.UUID, kind: str, status: str | None = None
+    ) -> Any:
+        return conn.execute(
+            text(
+                "SELECT id, tenant_id, campaign_id, kind, version_no, status, source, body, llm_run_id, "
+                "kb_snapshot_no, created_by FROM campaign_artifacts WHERE campaign_id = :c AND kind = :k "
+                "AND (CAST(:s AS text) IS NULL OR status = :s) ORDER BY version_no DESC LIMIT 1"
+            ),
+            {"c": campaign_id, "k": kind, "s": status},
+        ).one_or_none()
+
+    @staticmethod
+    def _verify_artifact(conn: Connection, artifact: Any) -> VerificationResult:
+        """Verificación determinista contra las versiones de KB que SIGUEN autorizadas ahora."""
+        try:
+            bundle = ContentBundle.model_validate(artifact.body)
+        except ValidationError:
+            return VerificationResult(
+                False, [Finding("*", "*", "*", "estructura", "", "contenido con formato inválido")]
+            )
+        facts = load_facts(conn, artifact.campaign_id, artifact.kb_snapshot_no)
+        stale = conn.execute(
+            text(
+                "SELECT version_id FROM artifact_stale_refs WHERE artifact_id = :a AND reason IS NOT NULL"
+            ),
+            {"a": artifact.id},
+        ).scalars()
+        return verify(bundle, facts, [str(v) for v in stale])
+
+    @staticmethod
+    def _insert_check(
+        conn: Connection, artifact: Any, result: VerificationResult, reason: str
+    ) -> None:
+        conn.execute(
+            text(
+                "INSERT INTO claim_checks (tenant_id, campaign_id, artifact_id, result, reason, findings, verifier_version) "
+                "VALUES (:t, :c, :a, :r, :reason, CAST(:f AS jsonb), :v)"
+            ),
+            {"t": artifact.tenant_id, "c": artifact.campaign_id, "a": artifact.id, "r": "PASA" if result.passed else "BLOQUEA",
+             "reason": reason, "f": json.dumps(result.findings_json(), ensure_ascii=False), "v": VERIFIER_VERSION},
+        )  # fmt: skip
+
+    def _record_check(
+        self,
+        tenant_id: uuid.UUID,
+        actor: Actor,
+        artifact: Any,
+        result: VerificationResult,
+        reason: str,
+    ) -> None:
+        with tenant_transaction(self._engine, tenant_id, actor) as conn:
+            self._insert_check(conn, artifact, result, reason)
+
+    def _reopen_strategy_draft(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID) -> None:
+        """Tras REOPEN_STRATEGY, la última estrategia vuelve a revisión como un borrador NUEVO (mismo cuerpo)."""
+        with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
+            last = self._latest_artifact(conn, campaign_id, "strategy")
+            if last is None or last.source != "agent" or last.status != "reemplazado":
+                return
+            conn.execute(
+                text(
+                    "INSERT INTO campaign_artifacts (tenant_id, campaign_id, kind, version_no, source, schema_version, body, "
+                    "llm_run_id, provider, model, kb_snapshot_no) SELECT tenant_id, campaign_id, kind, version_no + 1, source, "
+                    "schema_version, body, llm_run_id, provider, model, kb_snapshot_no FROM campaign_artifacts WHERE id = :i"
+                ),
+                {"i": last.id},
+            )
+
+    def edit_content(
+        self,
+        tenant_id: uuid.UUID,
+        actor: Actor,
+        campaign_id: uuid.UUID,
+        body: dict[str, Any],
+        expected_version: int,
+    ) -> uuid.UUID:
+        """Corrección humana del contenido BLOQUEADO: nueva versión `human_edit` que debe volver a verificarse."""
+        try:
+            with tenant_transaction(self._engine, tenant_id, actor) as conn:
+                if actor.role == "viewer":
+                    raise CampaignError(403, "insufficient_role")
+                c = self._lock(conn, campaign_id)
+                if c.state != State.CONTENIDO_BLOQUEADO:
+                    raise CampaignError(409, "content_not_editable")
+                if c.row_version != expected_version:
+                    raise CampaignError(409, "stale_version")
+                try:
+                    bundle = ContentBundle.model_validate(body)
+                except ValidationError:
+                    raise CampaignError(422, "invalid_content") from None
+                snapshot = self._current_snapshot(conn, campaign_id)
+                ctx = self._context(conn, c, snapshot, "content")
+                if content_agent.check(bundle, ctx):
+                    raise CampaignError(422, "invalid_content")
+                return self._store_artifact(
+                    conn, c, "content", bundle, None, snapshot, created_by=actor.user_id
+                )
+        except DBAPIError as exc:
+            raise translate_db_error(exc) from exc
+
+    @staticmethod
+    def _current_snapshot(conn: Connection, campaign_id: uuid.UUID) -> int:
+        number: int = conn.execute(
+            text(
+                "SELECT COALESCE(max(snapshot_no), 0) FROM campaign_kb_refs WHERE campaign_id = :c"
+            ),
+            {"c": campaign_id},
+        ).scalar_one()
+        return number
+
+    @staticmethod
+    def _context(conn: Connection, c: Any, snapshot: int, agent: str) -> AgentContext:
+        feedback = conn.execute(
+            text(
+                "SELECT payload->>'feedback' FROM campaign_events WHERE campaign_id = :c AND command = :cmd "
+                "AND payload ? 'feedback' ORDER BY row_version DESC LIMIT 3"
+            ),
+            {"c": c.id, "cmd": _FEEDBACK_FOR[agent]},
+        ).scalars()
+        brief = CampaignBrief(
+            campaign_id=str(c.id), name=c.name, objective=c.objective, audience=c.audience,
+            channels=tuple(c.channels), budget_amount=c.budget_amount, budget_currency=c.budget_currency,
+            feedback=tuple(f for f in feedback if f),
+        )  # fmt: skip
+        strategy = None
+        extra: dict[str, Any] = {}
+        if agent == "content":
+            approved = conn.execute(
+                text(
+                    "SELECT body FROM campaign_artifacts WHERE campaign_id = :c AND kind = 'strategy' "
+                    "AND status = 'aprobado' ORDER BY version_no DESC LIMIT 1"
+                ),
+                {"c": c.id},
+            ).scalar_one_or_none()
+            strategy = approved
+            done = conn.execute(
+                text(
+                    "SELECT count(*) FROM campaign_artifacts WHERE campaign_id = :c AND kind = 'content' AND source = 'agent'"
+                ),
+                {"c": c.id},
+            ).scalar_one()
+            extra["content_attempt"] = int(done) + 1
+        return AgentContext(brief, load_facts(conn, c.id, snapshot), snapshot, strategy, extra)
+
+    @staticmethod
+    def _store_artifact(
+        conn: Connection, c: Any, kind: str, output: BaseModel, run_id: uuid.UUID | None, snapshot: int,
+        *, created_by: uuid.UUID | None = None,
+    ) -> uuid.UUID:  # fmt: skip
+        conn.execute(
+            text(
+                "UPDATE campaign_artifacts SET status = 'reemplazado' WHERE campaign_id = :c AND kind = :k AND status = 'borrador'"
+            ),
+            {"c": c.id, "k": kind},
+        )
+        artifact_id = uuid.uuid4()
+        body = output.model_dump(mode="json")
+        conn.execute(
+            text(
+                "INSERT INTO campaign_artifacts (id, tenant_id, campaign_id, kind, version_no, source, schema_version, body, "
+                "llm_run_id, provider, model, kb_snapshot_no, created_by) "
+                "SELECT :id, :t, :c, :k, COALESCE((SELECT max(version_no) FROM campaign_artifacts WHERE campaign_id = :c "
+                "AND kind = :k), 0) + 1, :src, :sv, CAST(:b AS jsonb), :run, "
+                "(SELECT provider FROM llm_runs WHERE id = :run), (SELECT model FROM llm_runs WHERE id = :run), :n, :u"
+            ),
+            {"id": artifact_id, "t": c.tenant_id, "c": c.id, "k": kind, "src": "agent" if run_id else "human_edit",
+             "sv": body["schema_version"], "b": json.dumps(body, ensure_ascii=False), "run": run_id, "n": snapshot,
+             "u": created_by},
+        )  # fmt: skip
+        return artifact_id
 
     def _snapshot_kb(self, conn: Connection, tenant_id: uuid.UUID, campaign_id: uuid.UUID) -> None:
         rows = conn.execute(
@@ -342,9 +570,9 @@ class CampaignService:
             raise CampaignError(404, "campaign_not_found")
         return row
 
-    # ------------------------------------------------------------------ orquestador simulado
+    # ------------------------------------------------------------------ orquestador
     def advance(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID) -> None:
-        """Avanza los estados generativos con el LLM SIMULADO y el validador (falla cerrada hasta E7)."""
+        """Avanza los estados generativos: agentes (E6/E7) y verificador determinista de afirmaciones."""
         for _ in range(8):
             with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
                 row = conn.execute(
@@ -358,44 +586,96 @@ class CampaignService:
             state = State(row.state)
             try:
                 if state == State.VALIDANDO_AFIRMACIONES:
-                    passed = self._validator.validate(tenant_id, campaign_id)
-                    self._emit(tenant_id, campaign_id, row.row_version,
-                               Command.VALIDATION_PASSED if passed else Command.VALIDATION_BLOCKED,
-                               {} if passed else {"reason": "VALIDATOR_NOT_AVAILABLE_OR_BLOCKED"})  # fmt: skip
+                    self._validate(tenant_id, campaign_id, row.row_version)
                     continue
-                agent = (
-                    "strategy_simulated"
-                    if state == State.GENERANDO_ESTRATEGIA
-                    else "content_simulated"
-                )
-                try:
-                    self._llm.run(
-                        tenant_id, row.submitted_by or row.created_by, agent=agent, prompt_template=f"{agent}@1",
-                        prompt=f"simulated:{agent}:{campaign_id}", idempotency_key=f"campaign:{campaign_id}:{row.row_version}:{agent}",
-                        campaign_id=campaign_id,
-                    )  # fmt: skip
-                except LlmError as exc:
-                    self._emit(
-                        tenant_id,
-                        campaign_id,
-                        row.row_version,
-                        Command.GENERATION_FAILED,
-                        {"code": exc.code},
-                        error_code=exc.code,
-                    )
+                if not self._generate(tenant_id, campaign_id, state, row):
                     return
-                ready = (
-                    Command.STRATEGY_READY
-                    if state == State.GENERANDO_ESTRATEGIA
-                    else Command.CONTENT_READY
-                )
-                self._emit(tenant_id, campaign_id, row.row_version, ready, {"simulated": True})
             except CampaignError:
                 return  # otra operación (p. ej. CANCEL) ganó la carrera
+
+    def _generate(
+        self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, state: State, row: Any
+    ) -> bool:
+        agent, ready = _AGENTS[state]
+        with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
+            c = self._lock(conn, campaign_id)
+            snapshot = self._current_snapshot(conn, campaign_id)
+            ctx = self._context(conn, c, snapshot, agent)
+        module = strategy_agent if agent == "strategy" else content_agent
+        system, prompt = module.build_prompt(ctx)
+        output: BaseModel | None = None
+        run_id: uuid.UUID | None = None
+        failure: dict[str, Any] = {}
+        for attempt in (1, 2):  # un reintento si la salida no cumple el esquema o las reglas
+            try:
+                result = self._llm.run(
+                    tenant_id, row.submitted_by or row.created_by, agent=agent, prompt_template=module.PROMPT_VERSION,
+                    prompt=prompt, system=system, json_schema=module.SCHEMA, schema_name=agent,
+                    idempotency_key=f"campaign:{campaign_id}:{row.row_version}:{agent}:{attempt}",
+                    campaign_id=campaign_id, context={"agent": agent, "agent_context": ctx},
+                )  # fmt: skip
+            except LlmError as exc:
+                failure = {"code": exc.code}
+                break
+            if result.replay:
+                return False  # otra ejecución del orquestador atiende esta versión
+            try:
+                output = module.parse(result.text or "", ctx)
+                run_id = result.run_id
+                break
+            except InvalidOutputError as exc:
+                failure = {"code": exc.code, "reasons": list(getattr(exc, "reasons", []))[:10]}
+        if output is None or run_id is None:
+            code = str(failure.get("code", "INVALID_OUTPUT"))
+            self._emit(
+                tenant_id,
+                campaign_id,
+                row.row_version,
+                Command.GENERATION_FAILED,
+                failure,
+                error_code=code,
+            )
+            return False
+        produced, produced_run = output, run_id
+
+        def store(conn: Connection, c: Any) -> dict[str, Any]:
+            artifact = self._store_artifact(conn, c, agent, produced, produced_run, snapshot)
+            return {"artifact_id": str(artifact)}
+
+        self._emit(
+            tenant_id, campaign_id, row.row_version, ready, {"agent": agent}, on_transition=store
+        )
+        return True
+
+    def _validate(
+        self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, expected_version: int
+    ) -> None:
+        """Verificación determinista; el resultado y la transición van en la MISMA transacción."""
+        try:
+            with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
+                c = self._lock(conn, campaign_id)
+                if c.row_version != expected_version or c.state != State.VALIDANDO_AFIRMACIONES:
+                    raise CampaignError(409, "stale_version")
+                artifact = self._latest_artifact(conn, campaign_id, "content", "borrador")
+                if artifact is None:
+                    self._transition(conn, c, State.CONTENIDO_BLOQUEADO, Command.VALIDATION_BLOCKED, SYSTEM_ACTOR,
+                                     None, {"reason": "NO_CONTENT"})  # fmt: skip
+                    return
+                result = self._verify_artifact(conn, artifact)
+                self._insert_check(conn, artifact, result, "validation")
+                command = Command.VALIDATION_PASSED if result.passed else Command.VALIDATION_BLOCKED
+                to_state = (
+                    State.CONTENIDO_EN_REVISION if result.passed else State.CONTENIDO_BLOQUEADO
+                )
+                self._transition(conn, c, to_state, command, SYSTEM_ACTOR, None,
+                                 {"artifact_id": str(artifact.id), "findings": len(result.findings)})  # fmt: skip
+        except DBAPIError as exc:
+            raise translate_db_error(exc) from exc
 
     def _emit(
         self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, expected_version: int, command: Command,
         payload: dict[str, Any], *, error_code: str | None = None,
+        on_transition: "Callable[[Connection, Any], dict[str, Any]] | None" = None,
     ) -> None:  # fmt: skip
         try:
             with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
@@ -405,6 +685,8 @@ class CampaignService:
                 rules = rules_for(State(c.state), command)
                 if not rules:
                     raise CampaignError(409, "invalid_transition")
+                if on_transition is not None:
+                    payload = {**payload, **on_transition(conn, c)}
                 self._transition(
                     conn,
                     c,
