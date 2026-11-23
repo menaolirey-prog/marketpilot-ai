@@ -122,7 +122,7 @@ def _ensure_llm(conn: Connection, tenant: uuid.UUID, subject_prefix: str) -> Non
     conn.execute(
         text(
             "INSERT INTO tenant_llm_settings (tenant_id, provider, model, max_tokens, timeout_seconds, max_retries, updated_by) "
-            "VALUES (:t, 'mock', :m, 256, 10, 1, :u) ON CONFLICT (tenant_id) DO NOTHING"
+            "VALUES (:t, 'mock', :m, 4096, 30, 1, :u) ON CONFLICT (tenant_id) DO NOTHING"
         ),
         {"t": tenant, "m": DEMO_MODEL, "u": owner},
     )

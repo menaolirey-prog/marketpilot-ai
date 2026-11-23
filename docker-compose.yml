@@ -65,6 +65,10 @@ services:
       # Capa de autenticación (rol mp_auth, pool propio). Sin emisores configurados, /v1 responde 503.
       MARKETPILOT_AUTH_DATABASE_URL: postgresql+psycopg://mp_auth:${MP_AUTH_PASSWORD:?}@db:5432/${POSTGRES_DB}
       MARKETPILOT_OIDC_ISSUERS: ${MARKETPILOT_OIDC_ISSUERS:-[]}
+      # Proveedores LLM reales: deshabilitados salvo política explícita del operador (ver README).
+      MARKETPILOT_LLM_PROVIDERS: ${MARKETPILOT_LLM_PROVIDERS:-{}}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
     depends_on:

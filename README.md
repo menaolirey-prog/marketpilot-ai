@@ -81,8 +81,11 @@ La API valida JWT (RS256/ES256) de una lista permitida de emisores; sin emisor c
 ## Business Knowledge Base
 Perfil empresarial, productos y servicios con evidencia, vigencia y aprobación por una persona distinta del autor (reglas en la base de datos). API `/v1/kb/*` y pantallas "Información empresarial", "Productos y servicios" y "Aprobaciones". Decisiones: `docs/e4-business-knowledge-base.md`. Demostración con datos ficticios: `python -m marketpilot.db.seed_demo --issuer https://<emisor>` (credencial administrativa en `MARKETPILOT_ADMIN_DATABASE_URL`).
 
-## Registro LLM y campañas (proveedor simulado)
-Configuración de IA por empresa, presupuestos con cuota atómica, registro de ejecuciones (tokens, costo estimado y real) y campañas con máquina de estados tipada y aprobación humana. La generación es **simulada** (sin proveedores reales ni agentes). API `/v1/llm/*` y `/v1/campaigns/*`; pantallas "Campañas" y "Uso de IA". Decisiones: `docs/e3-e5-llm-campaigns.md`.
+## Registro LLM y campañas
+Configuración de IA por empresa, presupuestos con cuota atómica, registro de ejecuciones (tokens, costo estimado y real) y campañas con máquina de estados tipada y aprobación humana. API `/v1/llm/*` y `/v1/campaigns/*`; pantallas "Campañas" y "Uso de IA". Decisiones: `docs/e3-e5-llm-campaigns.md`.
+
+## Agentes de estrategia y contenido (E6/E7)
+Strategy Agent y Content Agent sobre el orquestador propio, con verificador **determinista** de afirmaciones comerciales que bloquea lo que no respalda la base de conocimiento y vuelve a verificar al aprobar. Nada se publica automáticamente. Por defecto se usa el proveedor **simulado**; Groq y Gemini solo se usan si el operador define `MARKETPILOT_LLM_PROVIDERS` con `enabled` y `free_tier_confirmed` y existe `GROQ_API_KEY`/`GEMINI_API_KEY` en el entorno del servidor (ver `.env.example`; nunca en Git ni en el frontend). Evaluación: `python -m marketpilot.evaluation.run --providers mock`. Decisiones: `docs/e6-e7-agents.md`.
 
 ## Desarrollo vs. producción
 - La configuración solo se lee de variables `MARKETPILOT_*`; no hay credenciales por defecto y se rechaza el marcador `REPLACE_ME`.
