@@ -337,27 +337,34 @@ def test_identity_transaction_only_accepts_verified_identity(auth: Engine) -> No
         pass
 
 
-def test_no_http_surface_accepts_or_imports_identity(pg: PgUrls) -> None:
+def test_http_surface_never_builds_a_verified_identity_from_client_input(pg: PgUrls) -> None:
     app = create_app(make_settings(Environment.TEST, pg.app))
-    openapi = app.openapi()
+    spec = app.openapi()
     names = {
         p["name"].lower()
-        for path in openapi["paths"].values()
+        for path in spec["paths"].values()
         for op in path.values()
         for p in op.get("parameters", [])
     }
+    # Ningún parámetro (consulta, cabecera, ruta) puede aportar la identidad.
     assert not names & {"issuer", "subject", "sub", "iss", "idp_issuer", "idp_subject", "claims"}
-    assert set(openapi["paths"]) <= {"/health", "/ready"}  # sin endpoints de identidad
-    api_dir = pathlib.Path(inspect.getfile(api_package)).parent
-    for source in api_dir.rglob("*.py"):
-        code = source.read_text(encoding="utf-8")
-        assert "db.identity" not in code and "db.provision" not in code, source
+    # Solo el verificador de tokens construye VerifiedIdentity.
+    src_dir = pathlib.Path(inspect.getfile(api_package)).parent.parent
+    for source in src_dir.rglob("*.py"):
+        if source.name in ("tokens.py", "identity.py"):
+            continue
+        assert "VerifiedIdentity(" not in source.read_text(encoding="utf-8"), source
     with TestClient(app) as client:
         for path in ("/auth", "/identity", "/login", "/users/me"):
             assert (
                 client.get(path, headers={"X-Issuer": ISSUER_1, "X-Subject": "s"}).status_code
                 == 404
             )
+        # Sin proveedor configurado, las rutas protegidas no aceptan nada.
+        assert (
+            client.get("/v1/me", headers={"X-Issuer": ISSUER_1, "X-Subject": "s"}).status_code
+            == 503
+        )
 
 
 def test_ready_rejects_trusted_role_credentials(pg: PgUrls) -> None:

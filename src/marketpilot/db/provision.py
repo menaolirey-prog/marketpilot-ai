@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from marketpilot.db.identity import VerifiedIdentity
+from marketpilot.db.identity import IdentityRef
 
 logger = logging.getLogger("marketpilot.provision")
 
@@ -47,7 +47,7 @@ def provision_tenant(
     *,
     name: str,
     slug: str,
-    owner: VerifiedIdentity,
+    owner: IdentityRef,
     owner_email: str,
     operator: str,
     is_demo: bool = False,
@@ -114,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Falta la variable de entorno %s", URL_ENV)
         return 2
     try:
-        owner = VerifiedIdentity(args.owner_issuer, args.owner_subject)
+        owner = IdentityRef(args.owner_issuer, args.owner_subject)
         engine = create_engine(url)
         try:
             result = provision_tenant(
