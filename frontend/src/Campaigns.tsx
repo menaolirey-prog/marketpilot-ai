@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, campaigns, describeError, type Campaign, type CampaignDetail, type CampaignInput } from "./api";
+import { ArtifactsPanel } from "./Artifacts";
 import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
 import { useSession } from "./session";
@@ -222,10 +223,14 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
           {notice.text}
         </p>
       ) : null}
-      <p className="notice notice-info">
-        Generación <strong>simulada</strong>: el flujo, los registros y los costos son reales, pero todavía no se produce contenido con IA. El verificador de afirmaciones
-        llega más adelante: hasta entonces el contenido queda bloqueado por seguridad.
-      </p>
+      {c.simulated_generation ? (
+        <p className="notice notice-info">
+          Generación con el proveedor <strong>simulado</strong> (sin IA externa): estrategia y contenido son de demostración, construidos solo con la base de
+          conocimiento aprobada. Registros, costos, verificación de afirmaciones y aprobaciones son reales.
+        </p>
+      ) : (
+        <p className="notice notice-info">Generado con el proveedor «{c.generation_provider}». Toda afirmación comercial se verifica de forma determinista antes de aprobar.</p>
+      )}
       {c.needs_revalidation ? (
         <p className="notice notice-error" role="alert">
           Alguna fuente usada cambió ({c.stale_reasons.map((r) => REASON_LABEL[r] ?? r).join(", ")}). No se puede aprobar hasta regenerar con información vigente.
@@ -308,8 +313,10 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
         </form>
       ) : null}
 
+      <ArtifactsPanel campaign={c} onChanged={() => void load()} />
+
       <article className="panel">
-        <h3>Información de la base de conocimiento usada</h3>
+        <h3>Evidencias y fuentes: información de la base de conocimiento usada</h3>
         {c.kb_refs.length === 0 ? (
           <p className="muted">Se registrará al enviar el brief.</p>
         ) : (
@@ -337,6 +344,7 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
               </span>
               {typeof e.payload["feedback"] === "string" ? <div>{e.payload["feedback"]}</div> : null}
               {typeof e.payload["code"] === "string" ? <div className="muted">Código: {e.payload["code"]}</div> : null}
+              {typeof e.payload["findings"] === "number" && e.payload["findings"] > 0 ? <div className="muted">Afirmaciones bloqueadas: {e.payload["findings"]}</div> : null}
             </li>
           ))}
           {c.events.length === 0 ? <li className="muted">Sin movimientos todavía.</li> : null}

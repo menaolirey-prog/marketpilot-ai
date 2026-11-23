@@ -1,0 +1,460 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  campaigns,
+  describeError,
+  type Artifact,
+  type CampaignDetail,
+  type ContentBundle,
+  type ContentPiece,
+  type Finding,
+  type StrategyPlan,
+} from "./api";
+import { Loading } from "./components";
+import { useSession } from "./session";
+
+const CHANNEL_LABEL: Record<string, string> = {
+  email: "Correo",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  linkedin: "LinkedIn",
+  whatsapp: "WhatsApp",
+  sitio_web: "Sitio web",
+  anuncios: "Anuncios",
+};
+const FORMAT_LABEL: Record<string, string> = { post: "Publicación", anuncio: "Anuncio", correo: "Correo", mensaje: "Mensaje", pagina: "Página" };
+const STATUS_LABEL: Record<string, string> = { borrador: "Borrador", aprobado: "Aprobado", reemplazado: "Reemplazado" };
+const CATEGORY_LABEL: Record<string, string> = {
+  precio: "Precio",
+  porcentaje: "Porcentaje",
+  descuento: "Descuento",
+  promocion: "Promoción",
+  gratuidad: "Gratuidad / regalo",
+  garantia: "Garantía",
+  certificacion: "Certificación",
+  urgencia: "Urgencia",
+  superlativo: "Superlativo",
+  comparativo: "Comparación",
+  resultado: "Resultado prometido",
+  fecha: "Fecha",
+  cifra: "Cifra",
+  enlace: "Enlace",
+  restriccion: "Restricción de marca",
+  fuentes: "Fuentes",
+  estructura: "Estructura",
+};
+const REASON_LABEL: Record<string, string> = {
+  revoked: "fuente revocada",
+  expired: "fuente vencida",
+  superseded: "fuente sustituida",
+  unavailable: "fuente no disponible",
+  not_yet_valid: "fuente aún no vigente",
+};
+
+type Refs = CampaignDetail["kb_refs"];
+
+function sourceLabel(refs: Refs, versionId: string): string {
+  const r = refs.find((x) => x.version_id === versionId);
+  if (!r) return `fuente ${versionId.slice(0, 8)}`;
+  const kind = r.kind === "business_profile" ? "Perfil" : r.kind === "service" ? "Servicio" : "Producto";
+  return `${kind} «${r.key}» v${r.version_no}`;
+}
+
+function Sources({ refs, ids }: { refs: Refs; ids: string[] }) {
+  if (ids.length === 0) return null;
+  return <span className="muted small"> · Fuente: {ids.map((id) => sourceLabel(refs, id)).join(", ")}</span>;
+}
+
+function GenerationInfo({ a }: { a: Artifact }) {
+  return (
+    <p className="muted small">
+      Versión {a.version_no} · <span className={`badge state-${a.status === "aprobado" ? "vigente" : a.status === "reemplazado" ? "sustituida" : "borrador"}`}>{STATUS_LABEL[a.status]}</span>{" "}
+      · {a.source === "human_edit" ? "corrección humana" : `generado por ${a.provider ?? "—"} / ${a.model ?? "—"}`}
+      {a.simulated ? <span className="badge state-demo"> Simulado</span> : null}
+      {a.run ? ` · ${((a.run.tokens_in ?? 0) + (a.run.tokens_out ?? 0)).toLocaleString("es")} tokens · costo estimado ${a.run.cost_estimate ?? "—"} ${a.run.currency ?? ""}` : null}
+      {a.needs_revalidation ? <span className="badge state-vencida"> Requiere revalidación ({a.stale_reasons.map((r) => REASON_LABEL[r] ?? r).join(", ")})</span> : null}
+    </p>
+  );
+}
+
+// ------------------------------------------------------------------ estrategia
+function StrategyView({ a, refs, currency }: { a: Artifact; refs: Refs; currency: string | null }) {
+  const p = a.body as StrategyPlan;
+  const total = p.budget_allocation.reduce((sum, b) => sum + Number(b.amount), 0);
+  return (
+    <article className="panel" aria-labelledby={`st-${a.id}`}>
+      <h3 id={`st-${a.id}`}>Estrategia propuesta</h3>
+      <GenerationInfo a={a} />
+      <p>{p.summary}</p>
+      <div className="grid">
+        <section>
+          <h4>Hechos verificados</h4>
+          <p className="muted small">Solo información aprobada y vigente de la base de conocimiento.</p>
+          <ul className="plain">
+            {p.verified_facts.map((f, i) => (
+              <li key={i}>
+                {f.statement}
+                <Sources refs={refs} ids={[f.kb_version_id]} />
+              </li>
+            ))}
+            {p.verified_facts.length === 0 ? <li className="muted">Sin hechos registrados.</li> : null}
+          </ul>
+        </section>
+        <section>
+          <h4>Hipótesis por validar</h4>
+          <ul className="plain">
+            {p.hypotheses.map((h, i) => (
+              <li key={i}>
+                {h.statement} <span className="muted small">— cómo validarla: {h.how_to_validate}</span>
+              </li>
+            ))}
+            {p.hypotheses.length === 0 ? <li className="muted">Sin hipótesis.</li> : null}
+          </ul>
+        </section>
+      </div>
+      <h4>Segmentación y posicionamiento</h4>
+      <div className="grid">
+        {p.segments.map((s) => (
+          <section key={s.name} className="subpanel">
+            <strong>{s.name}</strong>
+            <p>{s.description}</p>
+            <p className="muted small">Necesidades: {s.needs.join(" · ")}</p>
+          </section>
+        ))}
+      </div>
+      <p>
+        <strong>Posicionamiento:</strong> {p.positioning.statement}
+      </p>
+      <p className="muted small">Diferenciadores: {p.positioning.differentiators.join(" · ")}</p>
+      <h4>Mensajes de valor</h4>
+      <ul className="plain">
+        {p.value_messages.map((m, i) => (
+          <li key={i}>
+            <strong>{m.segment}:</strong> {m.message}
+            <Sources refs={refs} ids={m.kb_version_ids} />
+          </li>
+        ))}
+      </ul>
+      <h4>Canales recomendados</h4>
+      <ul className="plain">
+        {p.channels.map((c) => (
+          <li key={c.channel}>
+            <strong>{CHANNEL_LABEL[c.channel] ?? c.channel}</strong> — {c.role}. <span className="muted small">{c.rationale}</span>
+          </li>
+        ))}
+      </ul>
+      <h4>
+        Distribución del presupuesto <span className="badge state-en_revision">Propuesta, no estadística verificada</span>
+      </h4>
+      {p.budget_allocation.length === 0 ? (
+        <p className="muted">El brief no tiene presupuesto: no se propone reparto.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Canal</th>
+                <th scope="col">Importe</th>
+                <th scope="col">%</th>
+                <th scope="col">Razonamiento</th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.budget_allocation.map((b) => (
+                <tr key={b.channel}>
+                  <td>{CHANNEL_LABEL[b.channel] ?? b.channel}</td>
+                  <td>
+                    {b.amount} {currency ?? ""}
+                  </td>
+                  <td>{total > 0 ? Math.round((Number(b.amount) / total) * 100) : 0}%</td>
+                  <td>{b.rationale}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="grid">
+        <section>
+          <h4>Indicadores (KPI)</h4>
+          <ul className="plain">
+            {p.kpis.map((k) => (
+              <li key={k.name}>
+                <strong>{k.name}:</strong> {k.description} <span className="muted small">Medición: {k.measurement}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section>
+          <h4>Riesgos y supuestos</h4>
+          <ul className="plain">
+            {p.risks.map((r, i) => (
+              <li key={i}>
+                {r.risk} <span className="muted small">Mitigación: {r.mitigation}</span>
+              </li>
+            ))}
+            {p.assumptions.map((s, i) => (
+              <li key={`a${i}`} className="muted">
+                Supuesto: {s}
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+      <h4>Recomendaciones</h4>
+      <ul className="plain">
+        {p.recommendations.map((r, i) => (
+          <li key={i}>{r}</li>
+        ))}
+      </ul>
+      {p.missing_information.length ? (
+        <p className="notice notice-info">Información que falta para afinar la estrategia: {p.missing_information.join(" · ")}</p>
+      ) : null}
+    </article>
+  );
+}
+
+// ------------------------------------------------------------------ contenido
+function FindingsList({ findings }: { findings: Finding[] }) {
+  if (findings.length === 0) return null;
+  return (
+    <ul className="findings" aria-label="Afirmaciones bloqueadas">
+      {findings.map((f, i) => (
+        <li key={i}>
+          <span className="badge state-vencida">{CATEGORY_LABEL[f.category] ?? f.category}</span> «{f.excerpt}» — {f.reason}
+          {f.field !== "*" ? <span className="muted small"> (campo: {f.field})</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: Finding[]; refs: Refs }) {
+  return (
+    <section className={`subpanel piece ${findings.length ? "piece-blocked" : ""}`} aria-label={`${CHANNEL_LABEL[piece.channel] ?? piece.channel} variante ${piece.variant}`}>
+      <p className="muted small">
+        {FORMAT_LABEL[piece.format] ?? piece.format} · variante {piece.variant} · id {piece.id}{" "}
+        {findings.length ? <span className="badge state-vencida">Bloqueada</span> : <span className="badge state-vigente">Sin hallazgos</span>}
+      </p>
+      {piece.subject ? (
+        <p>
+          <strong>Asunto:</strong> {piece.subject}
+        </p>
+      ) : null}
+      {piece.headline ? <p className="piece-headline">{piece.headline}</p> : null}
+      <p className="piece-body">{piece.body}</p>
+      <p>
+        <strong>Llamada a la acción:</strong> {piece.cta}
+      </p>
+      {piece.hashtags?.length ? <p className="muted">{piece.hashtags.join(" ")}</p> : null}
+      {piece.claims.length ? (
+        <ul className="plain small">
+          {piece.claims.map((c, i) => (
+            <li key={i}>
+              Afirmación declarada ({c.claim_type}): «{c.text}»
+              <Sources refs={refs} ids={[c.kb_version_id]} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {piece.kb_refs.length ? <p className="muted small">Fuentes de la pieza: {piece.kb_refs.map((id) => sourceLabel(refs, id)).join(", ")}</p> : null}
+      <FindingsList findings={findings} />
+    </section>
+  );
+}
+
+function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
+  const bundle = a.body as ContentBundle;
+  const check = a.latest_check;
+  const byPiece = (id: string) => (check?.findings ?? []).filter((f) => f.piece_id === id);
+  const general = (check?.findings ?? []).filter((f) => f.piece_id === "*");
+  const channels = [...new Set(bundle.pieces.map((p) => p.channel))];
+  return (
+    <article className="panel" aria-labelledby={`ct-${a.id}`}>
+      <h3 id={`ct-${a.id}`}>Contenido por canal</h3>
+      <GenerationInfo a={a} />
+      {check ? (
+        <p className={`notice ${check.result === "PASA" ? "notice-ok" : "notice-error"}`} role={check.result === "PASA" ? "status" : "alert"}>
+          Verificación de afirmaciones ({check.verifier_version}, {check.reason === "approval" ? "al aprobar" : "al generar"}, {new Date(check.checked_at).toLocaleString("es")}):{" "}
+          {check.result === "PASA" ? "todas las afirmaciones comerciales tienen respaldo vigente." : `${check.findings.length} afirmaciones bloqueadas por no tener respaldo en la base de conocimiento.`}
+        </p>
+      ) : (
+        <p className="notice notice-info">Pendiente de verificación.</p>
+      )}
+      <FindingsList findings={general} />
+      <p className="muted small">Nada se publica automáticamente: el contenido aprobado se copia y publica manualmente.</p>
+      {channels.map((ch) => (
+        <section key={ch}>
+          <h4>{CHANNEL_LABEL[ch] ?? ch}</h4>
+          <div className="grid">
+            {bundle.pieces
+              .filter((p) => p.channel === ch)
+              .map((p) => (
+                <PieceCard key={p.id} piece={p} findings={byPiece(p.id)} refs={refs} />
+              ))}
+          </div>
+        </section>
+      ))}
+    </article>
+  );
+}
+
+// ------------------------------------------------------------------ corrección humana
+function EditContent({ campaign, a, onSaved }: { campaign: CampaignDetail; a: Artifact; onSaved: (msg: string) => void }) {
+  const { run } = useSession();
+  const original = a.body as ContentBundle;
+  const blocked = new Set((a.latest_check?.findings ?? []).map((f) => f.piece_id));
+  const [pieces, setPieces] = useState<ContentPiece[]>(() => original.pieces.filter((p) => !blocked.has(p.id)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const update = (id: string, field: "headline" | "subject" | "body" | "cta", value: string) =>
+    setPieces((prev) => prev.map((p) => (p.id === id ? { ...p, [field]: value } : p)));
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await run((s) => campaigns.editContent(s, campaign.id, { schema_version: "content_bundle.v1", pieces }, campaign.row_version));
+      onSaved("Corrección guardada como nueva versión. Pulsa «Revalidar» para verificarla de nuevo.");
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <article className="panel form" aria-labelledby="edit-title">
+      <h3 id="edit-title">Corregir contenido bloqueado</h3>
+      <p className="muted">
+        Se proponen sin las piezas bloqueadas ({[...blocked].filter((x) => x !== "*").join(", ") || "ninguna"}). Usa solo datos aprobados de la base de conocimiento; la
+        corrección se verifica de nuevo y debe aprobarla otra persona.
+      </p>
+      {error ? (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {pieces.map((p) => (
+        <fieldset key={p.id} className="subpanel">
+          <legend>
+            {CHANNEL_LABEL[p.channel] ?? p.channel} · variante {p.variant}
+          </legend>
+          {p.channel === "email" ? (
+            <label>
+              Asunto
+              <input value={p.subject ?? ""} maxLength={160} onChange={(e) => update(p.id, "subject", e.target.value)} />
+            </label>
+          ) : null}
+          <label>
+            Titular
+            <input value={p.headline ?? ""} maxLength={160} onChange={(e) => update(p.id, "headline", e.target.value)} />
+          </label>
+          <label>
+            Texto
+            <textarea value={p.body} rows={4} maxLength={3000} onChange={(e) => update(p.id, "body", e.target.value)} />
+          </label>
+          <label>
+            Llamada a la acción
+            <input value={p.cta} maxLength={160} onChange={(e) => update(p.id, "cta", e.target.value)} />
+          </label>
+          <button type="button" className="btn btn-quiet" onClick={() => setPieces((prev) => prev.filter((x) => x.id !== p.id))}>
+            Quitar esta pieza
+          </button>
+        </fieldset>
+      ))}
+      <div className="row">
+        <button type="button" className="btn btn-primary" disabled={busy || pieces.length === 0} onClick={() => void save()}>
+          {busy ? "Guardando…" : "Guardar corrección"}
+        </button>
+      </div>
+    </article>
+  );
+}
+
+// ------------------------------------------------------------------ panel
+export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDetail; onChanged: () => void }) {
+  const { run, tenant } = useSession();
+  const canWrite = ["editor", "approver", "admin", "owner"].includes(tenant?.role ?? "viewer");
+  const [items, setItems] = useState<Artifact[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setItems((await run((s) => campaigns.artifacts(s, campaign.id))).artifacts);
+      setError(null);
+    } catch (e) {
+      setError(describeError(e));
+    }
+  }, [run, campaign.id]);
+  useEffect(() => {
+    void load();
+  }, [load, campaign.row_version]);
+
+  if (error) return <p className="notice notice-error">{error}</p>;
+  if (!items) return <Loading label="Cargando estrategia y contenido…" />;
+  const strategy = items.find((a) => a.kind === "strategy" && a.status !== "reemplazado") ?? items.find((a) => a.kind === "strategy");
+  const content = items.find((a) => a.kind === "content" && a.status !== "reemplazado");
+  const blocked = campaign.state === "CONTENIDO_BLOQUEADO";
+
+  return (
+    <>
+      {notice ? (
+        <p className="notice notice-ok" role="status">
+          {notice}
+        </p>
+      ) : null}
+      {strategy ? (
+        <StrategyView a={strategy} refs={campaign.kb_refs} currency={campaign.budget_currency} />
+      ) : (
+        <p className="muted">La estrategia se generará al enviar el brief.</p>
+      )}
+      {content ? <ContentView a={content} refs={campaign.kb_refs} /> : null}
+      {content && blocked && canWrite ? (
+        editing ? (
+          <EditContent
+            key={content.id}
+            campaign={campaign}
+            a={content}
+            onSaved={(msg) => {
+              setEditing(false);
+              setNotice(msg);
+              void load();
+              onChanged();
+            }}
+          />
+        ) : (
+          <div className="row">
+            <button type="button" className="btn" onClick={() => setEditing(true)}>
+              Corregir contenido
+            </button>
+          </div>
+        )
+      ) : null}
+      {items.length > 0 ? (
+        <article className="panel">
+          <h3>
+            Versiones{" "}
+            <button type="button" className="btn btn-quiet" onClick={() => setShowHistory((v) => !v)} aria-expanded={showHistory}>
+              {showHistory ? "Ocultar" : "Mostrar"}
+            </button>
+          </h3>
+          {showHistory ? (
+            <ul className="plain">
+              {items.map((a) => (
+                <li key={a.id}>
+                  {a.kind === "strategy" ? "Estrategia" : "Contenido"} v{a.version_no} · {STATUS_LABEL[a.status]} ·{" "}
+                  {a.source === "human_edit" ? "corrección humana" : `${a.provider}/${a.model}`} · {new Date(a.created_at).toLocaleString("es")}
+                  {a.latest_check ? <span className={`badge ${a.latest_check.result === "PASA" ? "state-vigente" : "state-vencida"}`}> {a.latest_check.result}</span> : null}
+                  {a.needs_revalidation ? <span className="badge state-vencida"> Revalidar</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </article>
+      ) : null}
+    </>
+  );
+}

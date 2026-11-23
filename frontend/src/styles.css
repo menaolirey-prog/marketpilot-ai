@@ -520,3 +520,37 @@ label.check {
 .bar-hot {
   background: var(--danger);
 }
+
+/* ------------------------------------------------------------------ agentes (E6/E7) */
+.small {
+  font-size: 0.85rem;
+}
+.subpanel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  min-width: 0;
+}
+.piece-blocked {
+  border-color: var(--danger);
+  border-left-width: 4px;
+}
+.piece-headline {
+  font-weight: 600;
+}
+.piece-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.findings {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+  display: grid;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+h4 {
+  margin: 1rem 0 0.4rem;
+}
