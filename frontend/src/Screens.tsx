@@ -77,7 +77,7 @@ export function WorkspaceView({ onOpenMembers }: { onOpenMembers: () => void }) 
         </article>
         <article className="panel">
           <h3>Base de conocimiento de negocio</h3>
-          <p className="muted">Aún no disponible. Es el siguiente bloque de desarrollo.</p>
+          <p className="muted">Perfil de la empresa, productos y servicios con evidencia y aprobación.</p>
         </article>
         {canManage ? (
           <article className="panel">

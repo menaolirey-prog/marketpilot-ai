@@ -172,6 +172,7 @@ class VersionOut(BaseModel):
     created_by: uuid.UUID
     last_edited_by: uuid.UUID
     submitted_at: datetime | None
+    submitted_by: uuid.UUID | None
     approved_by: uuid.UUID | None
     approved_at: datetime | None
     review_note: str | None
@@ -307,7 +308,7 @@ def _fields(row: Any) -> dict[str, Any]:
 _VERSION_COLS = (
     "id, entry_id, version_no, status, title, description, content, price_amount, price_currency, "
     "key_dates, valid_from, valid_until, review_due_at, created_by, last_edited_by, created_at, "
-    "submitted_at, approved_by, approved_at, review_note, superseded_at, rev"
+    "submitted_at, submitted_by, approved_by, approved_at, review_note, superseded_at, rev"
 )
 
 
@@ -322,6 +323,7 @@ def _version_out(row: Any, now: datetime, evidence: Sequence[Any] | None = None)
         created_by=row.created_by,
         last_edited_by=row.last_edited_by,
         submitted_at=row.submitted_at,
+        submitted_by=row.submitted_by,
         approved_by=row.approved_by,
         approved_at=row.approved_at,
         review_note=row.review_note,

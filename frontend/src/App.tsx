@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Loading, StateMessage } from "./components";
+import { ApprovalsView, CatalogView, ProfileView } from "./Kb";
 import { MembersView, TenantPicker, WorkspaceView } from "./Screens";
 import { SessionProvider, useSession } from "./session";
 import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
 
-type View = "workspace" | "members";
+type View = "workspace" | "profile" | "catalog" | "approvals" | "members";
 
 function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
   const { phase, me, tenant, selectTenant, logout } = useSession();
@@ -116,16 +117,33 @@ function Body() {
       return (
         <>
           <nav className="tabs" aria-label="Secciones">
-            <button type="button" aria-current={view === "workspace" ? "page" : undefined} onClick={() => setView("workspace")}>
-              Espacio de trabajo
-            </button>
-            {tenant.role === "owner" || tenant.role === "admin" ? (
-              <button type="button" aria-current={view === "members" ? "page" : undefined} onClick={() => setView("members")}>
-                Miembros
-              </button>
-            ) : null}
+            {(
+              [
+                ["workspace", "Espacio de trabajo", true],
+                ["profile", "Información empresarial", true],
+                ["catalog", "Productos y servicios", true],
+                ["approvals", "Aprobaciones", tenant.role === "owner" || tenant.role === "approver"],
+                ["members", "Miembros", tenant.role === "owner" || tenant.role === "admin"],
+              ] as [View, string, boolean][]
+            )
+              .filter(([, , visible]) => visible)
+              .map(([key, label]) => (
+                <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => setView(key)}>
+                  {label}
+                </button>
+              ))}
           </nav>
-          {view === "members" ? <MembersView /> : <WorkspaceView onOpenMembers={() => setView("members")} />}
+          {view === "members" ? (
+            <MembersView />
+          ) : view === "profile" ? (
+            <ProfileView />
+          ) : view === "catalog" ? (
+            <CatalogView />
+          ) : view === "approvals" ? (
+            <ApprovalsView />
+          ) : (
+            <WorkspaceView onOpenMembers={() => setView("members")} />
+          )}
         </>
       );
   }
