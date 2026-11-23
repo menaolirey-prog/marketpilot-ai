@@ -49,6 +49,7 @@ class Seeder:
     admin: Engine
     tenants: list[uuid.UUID] = field(default_factory=list)
     users: list[uuid.UUID] = field(default_factory=list)
+    models: list[str] = field(default_factory=list)
 
     def tenant(self, conn: Connection | None = None, *, status: str = "active") -> uuid.UUID:
         tid = uuid.uuid4()
@@ -82,6 +83,22 @@ class Seeder:
             )
         return uid
 
+    def price_model(
+        self, price_in: str = "0.5", price_out: str = "1.5", currency: str = "USD"
+    ) -> str:
+        """Modelo ficticio con tarifa (price_book es global e inmutable: se limpia al terminar)."""
+        model = f"mock-{uuid.uuid4().hex[:10]}"
+        self.models.append(model)
+        with self.admin.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO price_book (model, version, currency, unit_price_in, unit_price_out, effective_from) "
+                    "VALUES (:m, 1, :c, :pi, :po, now() - interval '1 day')"
+                ),
+                {"m": model, "c": currency, "pi": price_in, "po": price_out},
+            )
+        return model
+
     def member(self, tenant: uuid.UUID, user: uuid.UUID, role: str) -> None:
         with self.admin.begin() as conn:
             conn.execute(
@@ -108,6 +125,11 @@ class Seeder:
                 {"t": self.tenants},
             ).scalars()
             users = list({*self.users, *extra})
+            for llm_table in ("llm_runs", "usage_budgets", "tenant_llm_settings"):
+                conn.execute(
+                    text(f"DELETE FROM {llm_table} WHERE tenant_id = ANY(:t)"), {"t": self.tenants}
+                )
+            conn.execute(text("DELETE FROM price_book WHERE model = ANY(:m)"), {"m": self.models})
             for kb_table in ("kb_events", "kb_evidence", "kb_entry_versions", "kb_entries"):
                 conn.execute(
                     text(f"DELETE FROM {kb_table} WHERE tenant_id = ANY(:t)"), {"t": self.tenants}
