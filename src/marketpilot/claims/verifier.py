@@ -376,7 +376,8 @@ class _Checker:
                 continue
             value = parse_amount(m.group(0))
             follow = norm[m.end() : m.end() + 20].split()
-            phrase = (m.group(0) + " " + follow[0]) if follow else m.group(0)
+            word = re.sub(r"\W+$", "", follow[0]) if follow else ""
+            phrase = f"{m.group(0)} {word}" if word else m.group(0)
             if value is not None and phrase in corpus:
                 self._ok(piece, "cifra", phrase, [f.version_id for f in candidates])
             else:

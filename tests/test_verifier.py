@@ -68,6 +68,7 @@ def categories(text: str, facts: tuple[KbFact, ...] = FACTS, **kw: Any) -> set[s
         "Curso ficticio de Python: 111,11 USD.",  # coma decimal
         "Curso ficticio de Python: 111.11 dólares.",
         "Dura 8 semanas ficticias e incluye un proyecto final inventado.",
+        "Curso ficticio de Python: dura 8 semanas.",  # cifra de la KB al final de la frase
         "Empieza el 7 de diciembre.",
         "Empieza el 2026-12-07.",
         "Más información en https://aurora.example.invalid/curso",
