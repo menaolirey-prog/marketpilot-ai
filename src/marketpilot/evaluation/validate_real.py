@@ -3,19 +3,23 @@
 NO se ejecuta en CI ni por defecto. Llama a la red solo si se cumplen TODAS las condiciones:
   1. `--authorize-real-calls` en la línea de comandos (decisión explícita del operador);
   2. MARKETPILOT_RUN_EXTERNAL_LLM_TESTS=1 en el entorno;
-  3. política del proveedor en MARKETPILOT_LLM_PROVIDERS con enabled=true y free_tier_confirmed=true;
+  3. política del proveedor en MARKETPILOT_LLM_PROVIDERS con enabled=true y free_tier_confirmed=true,
+     y con `default_model` igual al modelo gratuito del perfil;
   4. la clave en la variable indicada por la política (nunca en Git, en el frontend ni en la terminal).
 
-Por proveedor: como máximo 1 StrategyPlan + 1 ContentBundle (2 llamadas), sin reintentos, tiempo
-límite acotado y presupuesto interno de tokens; si una llamada lo supera, se detiene. Sin fallback a
-otro modelo ni a planes de pago: un 429 o cuota agotada termina la prueba de ese proveedor.
+Perfil FIJO por proveedor (`PROFILES`): modelo gratuito, tope de entrada y de salida, tiempo límite y
+límite de tokens por minuto de referencia. Por proveedor, como máximo 1 StrategyPlan + 1 ContentBundle
+(2 llamadas), en secuencia, sin reintentos y con presupuesto interno; si la siguiente llamada no cabe
+en el límite por minuto, se espera a que se libere la ventana. Un 429 DETIENE TODA la prueba (también
+los proveedores pendientes). Sin fallback a otro modelo, proveedor ni plan de pago. Las solicitudes no
+incluyen herramientas (`tools`, búsqueda, ejecución de código): nada con facturación adicional.
 
-Sin autorización (o con `--dry-run`), solo construye los prompts y muestra tamaños: cero red.
+Sin autorización (o con `--dry-run`), solo muestra perfiles y tamaños estimados: cero red.
 
 Resultados por llamada: disponible_valido | afirmacion_bloqueada | estructura_invalida |
 cuota_agotada | modelo_no_autorizado | autenticacion | no_habilitado | presupuesto_excedido | error.
-El informe (Markdown) incluye tokens reales informados por el proveedor, latencia, hallazgos del
-verificador y una evaluación básica del español; la calidad final la decide una persona.
+El informe (Markdown) incluye tokens reales informados por el proveedor, latencia, esperas por límite
+por minuto, hallazgos del verificador y una evaluación básica del español; la calidad la decide una persona.
 """
 
 import argparse
@@ -23,6 +27,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -46,28 +51,28 @@ from marketpilot.llm.base import (
 from marketpilot.llm.registry import PROVIDER_FACTORIES
 
 MAX_CALLS_PER_PROVIDER = 2
-DEFAULT_MAX_OUTPUT_TOKENS = 8192  # incluye razonamiento (gpt-oss) / "thinking" (Gemini)
-DEFAULT_TIMEOUT_SECONDS = 90
-DEFAULT_TOKEN_BUDGET = 40_000  # presupuesto interno de la prueba (entrada + salida, por proveedor)
+DEFAULT_TOKEN_BUDGET = 20_000  # presupuesto interno de la prueba (entrada + salida, por proveedor)
+WINDOW_SECONDS = 60.0
 
-_ES = {
-    "de",
-    "la",
-    "que",
-    "el",
-    "en",
-    "y",
-    "los",
-    "para",
-    "con",
-    "por",
-    "una",
-    "las",
-    "del",
-    "su",
-    "se",
-    "es",
+
+@dataclass(frozen=True)
+class Profile:
+    """Configuración independiente por proveedor. Los límites son TOPES PROPIOS y conservadores, no
+    garantías del proveedor: los reales de la cuenta se consultan en su consola."""
+
+    model: str
+    max_input_tokens: int
+    max_output_tokens: int  # incluye razonamiento (gpt-oss) / "thinking" (Gemini)
+    timeout_seconds: float
+    tokens_per_minute: int | None  # referencia pública usada como tope; None = solo la política
+
+
+PROFILES: dict[str, Profile] = {
+    "groq": Profile("openai/gpt-oss-120b", 1_500, 3_500, 60, 8_000),  # 8K TPM: referencia publicada
+    "gemini": Profile("gemini-3.8-flash", 1_500, 6_000, 90, None),  # límites solo en AI Studio
 }
+
+_ES = {"de", "la", "que", "el", "en", "y", "los", "para", "con", "por", "una", "las", "del", "su", "se", "es"}  # fmt: skip
 _EN = {"the", "and", "of", "to", "for", "with", "your", "you", "is", "are", "this", "our"}
 
 
@@ -82,6 +87,7 @@ class CallResult:
     tokens_out: int = 0
     findings: list[dict[str, Any]] = field(default_factory=list)
     spanish: dict[str, Any] = field(default_factory=dict)
+    waited_seconds: float = 0.0
 
 
 def spanish_check(texts: list[str]) -> dict[str, Any]:
@@ -138,41 +144,69 @@ def guard(provider: str, policies: dict[str, ProviderPolicy], authorized: bool) 
     return True, "autorizado"
 
 
+def effective_tpm(profile: Profile, policy: ProviderPolicy | None) -> int | None:
+    limits = [
+        v for v in (profile.tokens_per_minute, policy.tokens_per_minute if policy else None) if v
+    ]
+    return min(limits) if limits else None
+
+
+def _estimate(system: str, prompt: str) -> int:
+    return (len(system) + len(prompt) + 3) // 4  # misma estimación conservadora que E3
+
+
 def run_provider(
-    provider: str, policy: ProviderPolicy, *, max_output: int, timeout: float, budget: int
-) -> list[CallResult]:
+    provider: str, policy: ProviderPolicy, profile: Profile, *, budget: int,
+    sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+) -> list[CallResult]:  # fmt: skip
+    if policy.default_model != profile.model:
+        detail = f"modelo {policy.default_model!r} distinto del perfil gratuito {profile.model!r}"
+        return [CallResult(provider, "strategy", "no_habilitado", detail)]
     ctx = next(s.context for s in scenarios() if s.key == "educacion")  # Academia Aurora (ficticia)
     client = PROVIDER_FACTORIES[provider]()
     key = os.environ.get(policy.api_key_env)
+    tpm = effective_tpm(profile, policy)
+    window: list[
+        tuple[float, int]
+    ] = []  # (inicio, tokens reservados) de las llamadas del último minuto
     spent = 0
     results: list[CallResult] = []
     strategy_body: dict[str, Any] | None = None
     for agent in ("strategy", "content")[:MAX_CALLS_PER_PROVIDER]:
         module = strategy_agent if agent == "strategy" else content_agent
-        actx = (
-            ctx
-            if agent == "strategy"
-            else AgentContext(ctx.brief, ctx.facts, 1, strategy_body or {}, {"content_attempt": 1})
-        )
+        actx = ctx if agent == "strategy" else AgentContext(ctx.brief, ctx.facts, 1, strategy_body or {}, {"content_attempt": 1})  # fmt: skip
         system, prompt = module.build_prompt(actx)
-        if spent + len(system + prompt) // 4 + max_output > budget:
-            results.append(
-                CallResult(provider, agent, "presupuesto_excedido", f"tope interno {budget} tokens")
-            )
+        need_in = _estimate(system, prompt)
+        need = need_in + profile.max_output_tokens
+        if need_in > profile.max_input_tokens:
+            results.append(CallResult(provider, agent, "presupuesto_excedido", f"entrada ~{need_in} > tope {profile.max_input_tokens}"))  # fmt: skip
             break
-        request = LlmRequest(prompt, max_output, policy.default_model, None, system=system, json_schema=module.SCHEMA,
-                             schema_name=agent, context={})  # fmt: skip
-        started = time.monotonic()
-        try:
+        if tpm is not None and need > tpm:
+            results.append(CallResult(provider, agent, "presupuesto_excedido", f"solicitud ~{need} > {tpm} tokens/min"))  # fmt: skip
+            break
+        if spent + need > budget:
+            results.append(CallResult(provider, agent, "presupuesto_excedido", f"tope interno {budget} tokens"))  # fmt: skip
+            break
+        waited = 0.0
+        if tpm is not None:
+            window = [(t, n) for t, n in window if clock() - t < WINDOW_SECONDS]
+            if window and sum(n for _, n in window) + need > tpm:
+                waited = max(0.0, WINDOW_SECONDS - (clock() - window[0][0])) + 1.0
+                sleep(waited)  # secuencial: se espera a que se libere el minuto, nunca en paralelo
+                window = []
+        request = LlmRequest(prompt, profile.max_output_tokens, profile.model, None, system=system,
+                             json_schema=module.SCHEMA, schema_name=agent, context={})  # fmt: skip
+        started = clock()
+        window.append((started, need))
+        try:  # sin reintentos
             response = client.complete(
-                request, api_key=key, timeout_seconds=timeout
-            )  # sin reintentos
+                request, api_key=key, timeout_seconds=profile.timeout_seconds
+            )
         except LlmError as exc:
             outcome = _classify(exc)
+            elapsed = int((clock() - started) * 1000)
             results.append(
-                CallResult(
-                    provider, agent, outcome, exc.code, int((time.monotonic() - started) * 1000)
-                )
+                CallResult(provider, agent, outcome, exc.code, elapsed, waited_seconds=waited)
             )
             if outcome in (
                 "cuota_agotada",
@@ -182,8 +216,8 @@ def run_provider(
             ):
                 break  # no insistir: ni reintentos ni otros modelos
             continue
-        r = CallResult(provider, agent, "disponible_valido", "", int((time.monotonic() - started) * 1000),
-                       response.tokens_in, response.tokens_out)  # fmt: skip
+        r = CallResult(provider, agent, "disponible_valido", "", int((clock() - started) * 1000),
+                       response.tokens_in, response.tokens_out, waited_seconds=waited)  # fmt: skip
         spent += response.tokens_in + response.tokens_out
         try:
             parsed: StrategyPlan | ContentBundle = module.parse(response.text, actx)
@@ -206,16 +240,19 @@ def run_provider(
     return results
 
 
-def dry_run(max_output: int) -> list[str]:
+def dry_run(policies: dict[str, ProviderPolicy]) -> list[str]:
+    """Sin red ni claves: perfiles, tamaños estimados y si cada solicitud cabe en el límite por minuto."""
     ctx = next(s.context for s in scenarios() if s.key == "educacion")
     lines = []
-    for agent, module in (("strategy", strategy_agent), ("content", content_agent)):
-        actx = ctx if agent == "strategy" else AgentContext(ctx.brief, ctx.facts, 1, {}, {})
-        system, prompt = module.build_prompt(actx)
-        est = (len(system) + len(prompt)) // 4
-        lines.append(
-            f"- {agent}: entrada estimada ~{est} tokens; salida máxima {max_output}; esquema {len(json.dumps(module.SCHEMA))} caracteres"
-        )
+    for name, profile in PROFILES.items():
+        tpm = effective_tpm(profile, policies.get(name))
+        lines.append(f"- **{name}**: modelo `{profile.model}`, entrada máx. {profile.max_input_tokens}, salida máx. "
+                     f"{profile.max_output_tokens}, timeout {profile.timeout_seconds:.0f} s, tope por minuto {tpm or 'solo consola'}")  # fmt: skip
+        for agent, module in (("strategy", strategy_agent), ("content", content_agent)):
+            actx = ctx if agent == "strategy" else AgentContext(ctx.brief, ctx.facts, 1, {}, {})
+            est = _estimate(*module.build_prompt(actx))
+            fits = "cabe" if tpm is None or est + profile.max_output_tokens <= tpm else "NO cabe"
+            lines.append(f"  - {agent}: entrada ~{est} tokens; {fits} en el tope por minuto")
     return lines
 
 
@@ -226,22 +263,18 @@ def report(results: list[CallResult], skipped: dict[str, str], dry: list[str]) -
     if skipped:
         out += ["## No ejecutados", "", *(f"- **{p}**: {why}" for p, why in skipped.items()), ""]
     if results:
-        out += ["## Resultados", "", "| Proveedor | Agente | Resultado | Detalle | Latencia (ms) | Tokens entrada | Tokens salida | Español | Hallazgos |",
-                "|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        out += ["## Resultados", "",
+                "| Proveedor | Agente | Resultado | Detalle | Espera TPM (s) | Latencia (ms) | Tokens entrada | Tokens salida | Español | Hallazgos |",
+                "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
         for r in results:
             sp = (
                 f"{r.spanish.get('veredicto', '—')} ({r.spanish.get('ratio_es', '—')})"
                 if r.spanish
                 else "—"
             )
-            out.append(
-                f"| {r.provider} | {r.agent} | {r.outcome} | {r.detail or '—'} | {r.latency_ms} | {r.tokens_in} | {r.tokens_out} | {sp} | {len(r.findings)} |"
-            )
-        out += [
-            "",
-            "Revisión humana pendiente: calidad de la estrategia, naturalidad del español y respeto del tono de marca.",
-            "",
-        ]
+            out.append(f"| {r.provider} | {r.agent} | {r.outcome} | {r.detail or '—'} | {r.waited_seconds:.0f} | "
+                       f"{r.latency_ms} | {r.tokens_in} | {r.tokens_out} | {sp} | {len(r.findings)} |")  # fmt: skip
+        out += ["", "Revisión humana pendiente: calidad de la estrategia, naturalidad del español y respeto del tono de marca.", ""]  # fmt: skip
     return "\n".join(out)
 
 
@@ -252,38 +285,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--providers", default="groq,gemini")
     parser.add_argument("--authorize-real-calls", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT_TOKENS)
-    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--token-budget", type=int, default=DEFAULT_TOKEN_BUDGET)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--json-out", type=Path)
     args = parser.parse_args(argv)
-    if not (
-        256 <= args.max_output_tokens <= 16_384
-        and 5 <= args.timeout <= 180
-        and args.token_budget <= 100_000
-    ):
-        parser.error(
-            "límites fuera de rango (salida 256-16384, timeout 5-180 s, presupuesto <= 100000)"
-        )
+    if not 1_000 <= args.token_budget <= DEFAULT_TOKEN_BUDGET:
+        parser.error(f"--token-budget debe estar entre 1000 y {DEFAULT_TOKEN_BUDGET}")
     policies = {str(k): v for k, v in ProviderSettings().llm_providers.items()}
     results: list[CallResult] = []
     skipped: dict[str, str] = {}
-    for provider in [p.strip() for p in args.providers.split(",") if p.strip()]:
-        if provider not in ("groq", "gemini"):
+    stopped_by: str | None = None
+    for provider in [p.strip() for p in args.providers.split(",") if p.strip()]:  # en secuencia
+        if stopped_by:
+            skipped[provider] = f"no ejecutado: la prueba se detuvo por 429 en {stopped_by}"
+            continue
+        if provider not in PROFILES:
             skipped[provider] = "solo groq o gemini"
             continue
         ok, why = guard(provider, policies, args.authorize_real_calls and not args.dry_run)
         if not ok:
             skipped[provider] = why
             continue
-        results += run_provider(provider, policies[provider], max_output=args.max_output_tokens,
-                                timeout=args.timeout, budget=args.token_budget)  # fmt: skip
-    dry = dry_run(args.max_output_tokens) if not results else []
+        batch = run_provider(
+            provider, policies[provider], PROFILES[provider], budget=args.token_budget
+        )
+        results += batch
+        if any(r.outcome == "cuota_agotada" for r in batch):
+            stopped_by = provider  # 429: se detiene TODO; nunca se pasa a otro proveedor
+    dry = dry_run(policies) if not results else []
     text = report(results, skipped, dry)
     if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
     if args.json_out:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(
             json.dumps([asdict(r) for r in results], ensure_ascii=False, indent=1), encoding="utf-8"
         )

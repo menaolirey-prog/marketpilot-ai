@@ -1,10 +1,10 @@
-"""Procedimiento de validación real: guardas y clasificación de resultados con transporte FALSO.
+"""Procedimiento de validación real: guardas, perfiles y clasificación con transporte FALSO.
 
 Ninguna prueba toca la red: `post_json` se sustituye por un transporte que falla si se usa sin querer.
 """
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -14,17 +14,25 @@ from marketpilot.core.config import ProviderPolicy
 from marketpilot.evaluation import validate_real as vr
 from marketpilot.evaluation.scenarios import scenarios
 from marketpilot.llm.base import InvalidOutputError, ProviderCallError, RateLimitError
-from marketpilot.llm.providers import GroqProvider
+from marketpilot.llm.providers import GeminiProvider, GroqProvider
 
 KEY = "FAKE-KEY-validacion-0000"
 POLICY = ProviderPolicy(enabled=True, free_tier_confirmed=True, api_key_env="GROQ_API_KEY",  # pragma: allowlist secret
                         default_model="openai/gpt-oss-120b", verified_source="prueba")  # fmt: skip
+GEMINI_POLICY = ProviderPolicy(enabled=True, free_tier_confirmed=True, api_key_env="GEMINI_API_KEY",  # pragma: allowlist secret
+                               default_model="gemini-3.8-flash", verified_source="prueba")  # fmt: skip
 CTX = next(s.context for s in scenarios() if s.key == "educacion")
+GROQ = vr.PROFILES["groq"]
 
 
 def _ok(text: str) -> dict[str, Any]:
     return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 900, "completion_tokens": 400}}  # fmt: skip
+
+
+def _gemini_ok(text: str) -> dict[str, Any]:
+    return {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 800, "candidatesTokenCount": 500, "thoughtsTokenCount": 200}}  # fmt: skip
 
 
 def _strategy_json() -> str:
@@ -37,19 +45,42 @@ def _content_json(inject: bool) -> str:
 
 
 class Script:
-    def __init__(self, *outcomes: Any) -> None:
+    """Transporte falso: comprueba cada solicitud (modelo, topes, sin herramientas) y responde lo programado."""
+
+    def __init__(self, *outcomes: Any, model: str = "openai/gpt-oss-120b") -> None:
         self.outcomes = list(outcomes)
         self.calls = 0
+        self.model = model
 
     def __call__(
         self, url: str, headers: Mapping[str, str], body: Mapping[str, Any], timeout: float
     ) -> Any:
         self.calls += 1
-        assert timeout == 90 and "temperature" not in body.get("generationConfig", {})
+        text = str(body).lower()
+        assert "tools" not in body and "googlesearch" not in text and "code_execution" not in text
+        assert self.model in url or body.get("model") == self.model
+        limit = body.get(
+            "max_completion_tokens", body.get("generationConfig", {}).get("maxOutputTokens")
+        )
+        assert limit in (3_500, 6_000)
+        assert "temperature" not in body.get("generationConfig", {})
         out = self.outcomes.pop(0)
         if isinstance(out, BaseException):
             raise out
         return out
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
 
 
 @pytest.fixture(autouse=True)
@@ -59,17 +90,23 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("marketpilot.llm.http.post_json", forbidden)
     monkeypatch.setenv("GROQ_API_KEY", KEY)
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
 
 
-def run_with(
-    monkeypatch: pytest.MonkeyPatch, script: Script, budget: int = vr.DEFAULT_TOKEN_BUDGET
-) -> list[vr.CallResult]:
-    monkeypatch.setattr(vr, "PROVIDER_FACTORIES", {"groq": lambda: GroqProvider(script)})
-    return vr.run_provider(
-        "groq", POLICY, max_output=vr.DEFAULT_MAX_OUTPUT_TOKENS, timeout=90, budget=budget
+def run_with(monkeypatch: pytest.MonkeyPatch, script: Script, budget: int = vr.DEFAULT_TOKEN_BUDGET,
+             profile: vr.Profile = GROQ, policy: ProviderPolicy = POLICY,
+             clock: FakeClock | None = None) -> list[vr.CallResult]:  # fmt: skip
+    clock = clock or FakeClock()
+    monkeypatch.setattr(
+        vr,
+        "PROVIDER_FACTORIES",
+        {"groq": lambda: GroqProvider(script), "gemini": lambda: GeminiProvider(script)},
     )
+    provider = "groq" if profile is GROQ else "gemini"
+    return vr.run_provider(provider, policy, profile, budget=budget, sleep=clock.sleep, clock=clock)
 
 
+# ------------------------------------------------------------------ guardas
 @pytest.mark.parametrize(
     ("authorized", "env", "policy", "key", "reason"),
     [
@@ -104,34 +141,79 @@ def test_guards_block_real_calls_unless_every_condition_holds(
     assert not ok and reason in why and KEY not in why
 
 
-def test_cli_without_authorization_is_a_dry_run(
+def test_everything_works_without_keys_as_a_dry_run(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("MARKETPILOT_RUN_EXTERNAL_LLM_TESTS", "1")
-    assert vr.main(["--providers", "groq,gemini"]) == 0
+
+    class NoPolicies:
+        llm_providers: ClassVar[dict[str, ProviderPolicy]] = {}
+
+    monkeypatch.setattr(vr, "ProviderSettings", NoPolicies)
+    assert vr.main(["--providers", "groq,gemini", "--authorize-real-calls"]) == 0
     out = capsys.readouterr().out
-    assert "Modo seco" in out and "**groq**" in out and KEY not in out
+    assert "Modo seco" in out and "openai/gpt-oss-120b" in out and "gemini-3.8-flash" in out
+    assert "**groq**: política no habilitada" in out and "**gemini**: política no habilitada" in out
 
 
-def test_valid_strategy_and_blocked_content_with_real_token_counts(
+def test_profiles_are_independent_and_fit_their_per_minute_cap() -> None:
+    assert (
+        vr.PROFILES["groq"].model == "openai/gpt-oss-120b"
+        and vr.PROFILES["gemini"].model == "gemini-3.8-flash"
+    )
+    for profile in vr.PROFILES.values():
+        assert profile.max_input_tokens + profile.max_output_tokens <= (
+            profile.tokens_per_minute or 10**9
+        )
+    assert (
+        vr.effective_tpm(GROQ, POLICY.model_copy(update={"tokens_per_minute": 6_000})) == 6_000
+    )  # el más estricto
+
+
+def test_policy_with_a_different_model_never_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script()
+    results = run_with(
+        monkeypatch,
+        script,
+        policy=POLICY.model_copy(update={"default_model": "openai/gpt-oss-20b"}),
+    )
+    assert [r.outcome for r in results] == ["no_habilitado"] and script.calls == 0
+
+
+# ------------------------------------------------------------------ resultados
+def test_valid_strategy_and_blocked_content_with_real_tokens_and_tpm_pacing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    clock = FakeClock()
     script = Script(_ok(_strategy_json()), _ok(_content_json(inject=True)))
-    results = run_with(monkeypatch, script)
+    results = run_with(monkeypatch, script, clock=clock)
     assert [(r.agent, r.outcome) for r in results] == [
         ("strategy", "disponible_valido"),
         ("content", "afirmacion_bloqueada"),
     ]
     assert script.calls == 2 and all((r.tokens_in, r.tokens_out) == (900, 400) for r in results)
     assert results[1].findings and results[1].spanish["veredicto"] == "español"
+    # Dos solicitudes de ~4K+~4.6K tokens no caben en 8K/min: la segunda espera a que se libere el minuto.
+    assert (
+        clock.sleeps
+        and 59 <= clock.sleeps[0] <= 61
+        and results[1].waited_seconds == clock.sleeps[0]
+    )
 
 
-def test_valid_content_passes_the_mandatory_verifier(monkeypatch: pytest.MonkeyPatch) -> None:
-    results = run_with(monkeypatch, Script(_ok(_strategy_json()), _ok(_content_json(inject=False))))
-    assert [r.outcome for r in results] == [
-        "disponible_valido",
-        "disponible_valido",
-    ] and not results[1].findings
+def test_gemini_profile_counts_thinking_and_passes_the_verifier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = Script(
+        _gemini_ok(_strategy_json()),
+        _gemini_ok(_content_json(inject=False)),
+        model="gemini-3.8-flash",
+    )
+    results = run_with(monkeypatch, script, profile=vr.PROFILES["gemini"], policy=GEMINI_POLICY)
+    assert [r.outcome for r in results] == ["disponible_valido", "disponible_valido"]
+    assert results[0].tokens_out == 700 and not results[1].findings
 
 
 @pytest.mark.parametrize(
@@ -150,9 +232,34 @@ def test_blocking_errors_stop_without_retries_or_fallback(
     assert [(r.agent, r.outcome) for r in results] == [("strategy", outcome)] and script.calls == 1
 
 
+def test_a_429_stops_the_whole_run_and_never_tries_the_other_provider(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = Script(RateLimitError(retry_after=30))
+    monkeypatch.setenv("MARKETPILOT_RUN_EXTERNAL_LLM_TESTS", "1")
+
+    def other_provider() -> Any:
+        raise AssertionError("no debe usarse otro proveedor")
+
+    monkeypatch.setattr(
+        vr, "PROVIDER_FACTORIES", {"groq": lambda: GroqProvider(script), "gemini": other_provider}
+    )
+
+    class BothPolicies:
+        llm_providers: ClassVar[dict[str, ProviderPolicy]] = {
+            "groq": POLICY,
+            "gemini": GEMINI_POLICY,
+        }
+
+    monkeypatch.setattr(vr, "ProviderSettings", BothPolicies)
+    assert vr.main(["--providers", "groq,gemini", "--authorize-real-calls"]) == 0
+    out = capsys.readouterr().out
+    assert "cuota_agotada" in out and "se detuvo por 429 en groq" in out and script.calls == 1
+
+
 def test_structurally_invalid_responses_are_classified(monkeypatch: pytest.MonkeyPatch) -> None:
     script = Script(_ok('{"schema_version": "strategy.v1"'), InvalidOutputError())
-    results = run_with(monkeypatch, script)
+    results = run_with(monkeypatch, script, clock=FakeClock())
     assert [r.outcome for r in results] == ["estructura_invalida", "estructura_invalida"]
 
 
@@ -163,12 +270,7 @@ def test_internal_budget_stops_before_calling(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_spanish_check_flags_english_output() -> None:
-    assert (
-        vr.spanish_check(
-            [
-                "The best course for you and your team, with the most useful projects of the year and more"
-            ]
-            * 3
-        )["veredicto"]
-        == "revisar"
+    english = (
+        "The best course for you and your team, with the most useful projects of the year and more"
     )
+    assert vr.spanish_check([english] * 3)["veredicto"] == "revisar"
