@@ -16,6 +16,7 @@ import pytest
 from marketpilot.llm import http
 from marketpilot.llm.base import (
     IncompleteOutputError,
+    InvalidOutputError,
     LlmConfigError,
     LlmRequest,
     LlmTimeoutError,
@@ -110,8 +111,21 @@ def test_gemini_request_format_and_usage() -> None:
     assert body["contents"] == [{"role": "user", "parts": [{"text": "datos"}]}]
     cfg = body["generationConfig"]
     assert cfg["responseMimeType"] == "application/json" and cfg["responseJsonSchema"] == SCHEMA
-    assert cfg["maxOutputTokens"] == 900
+    assert cfg["maxOutputTokens"] == 900 and "temperature" not in cfg  # desaconsejado en Gemini 3.x
     assert (r.text, r.tokens_in, r.tokens_out) == ('{"a": "b"}', 10, 4)
+
+
+def test_gemini_counts_thinking_tokens_as_output() -> None:
+    data = {
+        **GEMINI_OK,
+        "usageMetadata": {
+            "promptTokenCount": 10,
+            "candidatesTokenCount": 4,
+            "thoughtsTokenCount": 30,
+        },
+    }
+    r = GeminiProvider(FakeTransport(data)).complete(req(), api_key=KEY, timeout_seconds=5)
+    assert (r.tokens_in, r.tokens_out) == (10, 34)
 
 
 @pytest.mark.parametrize(
@@ -151,11 +165,13 @@ class _Opener:
         return io.BytesIO(self.outcome)
 
 
-def _http_error(code: int, retry_after: str | None = None) -> urllib.error.HTTPError:
+def _http_error(
+    code: int, retry_after: str | None = None, message: str = ""
+) -> urllib.error.HTTPError:
     headers = Message()
     if retry_after is not None:
         headers["Retry-After"] = retry_after
-    body = io.BytesIO(f'{{"error": "echo Bearer {KEY}"}}'.encode())
+    body = io.BytesIO(f'{{"error": "{message} echo Bearer {KEY}"}}'.encode())
     return urllib.error.HTTPError("https://x.invalid", code, "err", headers, body)
 
 
@@ -182,6 +198,31 @@ def test_http_success_and_headers(monkeypatch: pytest.MonkeyPatch) -> None:
         (_http_error(403), ProviderCallError, "AUTH", False),
         (_http_error(400), ProviderCallError, "BAD_REQUEST", False),
         (_http_error(503), ProviderCallError, "UNAVAILABLE", True),
+        (_http_error(404), ProviderCallError, "MODEL_NOT_AUTHORIZED", False),
+        (
+            _http_error(400, message="model_not_found: The model does not exist"),
+            ProviderCallError,
+            "MODEL_NOT_AUTHORIZED",
+            False,
+        ),
+        (
+            _http_error(403, message="model_permission_blocked_org"),
+            ProviderCallError,
+            "MODEL_NOT_AUTHORIZED",
+            False,
+        ),
+        (
+            _http_error(400, message="API_KEY_INVALID API key not valid"),
+            ProviderCallError,
+            "AUTH",
+            False,
+        ),
+        (
+            _http_error(400, message="json_validate_failed"),
+            InvalidOutputError,
+            "INVALID_OUTPUT",
+            False,
+        ),
         (TimeoutError(), LlmTimeoutError, "TIMEOUT", True),
         (urllib.error.URLError("dns"), ProviderCallError, "NETWORK", True),
         (b"<html>no json</html>", ProviderCallError, "BAD_RESPONSE", False),
