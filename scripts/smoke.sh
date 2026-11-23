@@ -22,8 +22,9 @@ check "api /ready (conecta a PostgreSQL)" json_has "$API/ready" '"status":"ready
 check "web sirve index.html" json_has "$WEB/" '<div id="root">'
 check "web -> proxy /api/health" json_has "$WEB/api/health" '"status":"ok"'
 check "web -> proxy /api/ready" json_has "$WEB/api/ready" '"status":"ready"'
-check "migraciones al día (0002_rls_primitives)"   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select version_num from alembic_version" | grep -q 0002_rls_primitives'
+check "migraciones al día (0003_tenants_memberships)"   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select version_num from alembic_version" | grep -q 0003_tenants_memberships'
 check "la API corre como mp_app (sin superusuario ni BYPASSRLS)"   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from pg_stat_activity a join pg_roles r on r.rolname = a.usename where a.datname = current_database() and a.usename = '"'"'mp_app'"'"' and not r.rolsuper and not r.rolbypassrls" | grep -qv "^0$"'
 check "mp_app no puede leer alembic_version"   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select has_table_privilege('"'"'mp_app'"'"', '"'"'alembic_version'"'"', '"'"'SELECT'"'"')" | grep -q "^f$"'
+check "mp_app: tenants/users/memberships solo lectura y audit_log solo anexado"   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from information_schema.role_table_grants where grantee = '"'"'mp_app'"'"' and ((table_name in ('"'"'tenants'"'"','"'"'users'"'"','"'"'memberships'"'"') and privilege_type <> '"'"'SELECT'"'"') or (table_name = '"'"'audit_log'"'"' and privilege_type not in ('"'"'SELECT'"'"','"'"'INSERT'"'"')))" | grep -q "^0$"'
 
 exit "$fail"
