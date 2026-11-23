@@ -83,10 +83,9 @@ class GeminiProvider:
     ) -> LlmResponse:
         if not api_key:
             raise LlmConfigError("MISSING_API_KEY")
-        config: dict[str, Any] = {
-            "maxOutputTokens": request.max_tokens,
-            "temperature": request.temperature,
-        }
+        # Sin `temperature`: en los modelos Gemini 3.x es un parámetro desaconsejado (se usa el valor
+        # por defecto). `maxOutputTokens` incluye los tokens de razonamiento ("thinking").
+        config: dict[str, Any] = {"maxOutputTokens": request.max_tokens}
         if request.json_schema is not None:
             config["responseMimeType"] = "application/json"
             config["responseJsonSchema"] = dict(request.json_schema)
@@ -113,6 +112,6 @@ class GeminiProvider:
         if reason == "MAX_TOKENS" or not text.strip():
             raise IncompleteOutputError()
         usage: Mapping[str, Any] = data.get("usageMetadata") or {}
-        return LlmResponse(
-            text, _int(usage.get("promptTokenCount")), _int(usage.get("candidatesTokenCount")), None
-        )
+        # Los tokens de razonamiento se facturan/cuentan como salida.
+        out_tokens = _int(usage.get("candidatesTokenCount")) + _int(usage.get("thoughtsTokenCount"))
+        return LlmResponse(text, _int(usage.get("promptTokenCount")), out_tokens, None)

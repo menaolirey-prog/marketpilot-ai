@@ -10,9 +10,21 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from marketpilot.llm.base import LlmTimeoutError, ProviderCallError, RateLimitError
+from marketpilot.llm.base import (
+    InvalidOutputError,
+    LlmTimeoutError,
+    ProviderCallError,
+    RateLimitError,
+)
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+_ERROR_BODY_BYTES = 8 * 1024
+# Marcadores documentados en los errores de Groq/Gemini. Solo se compara contra ellos: el cuerpo
+# (que podría contener eco de la petición) nunca se propaga ni se registra.
+_AUTH_MARKERS = ("invalid_api_key", "api_key_invalid", "api key not valid", "invalid api key")
+_MODEL_MARKERS = ("model_not_found", "model_decommissioned", "model_permission", "does not exist",
+                  "is not found for api version", "not supported for generatecontent", "do not have access to model")  # fmt: skip
+_SCHEMA_MARKERS = ("json_validate_failed", "does not match the expected schema")
 
 Transport = Callable[[str, Mapping[str, str], Mapping[str, Any], float], Mapping[str, Any]]
 
@@ -28,6 +40,33 @@ def _retry_after(headers: Any) -> float | None:
         return max(0.0, min(float(value), 120.0)) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def _error_text(exc: urllib.error.HTTPError) -> str:
+    try:
+        return exc.read(_ERROR_BODY_BYTES).decode("utf-8", "replace").lower()
+    except Exception:
+        return ""
+
+
+def _classify(exc: urllib.error.HTTPError) -> Exception:
+    """Error tipado y SIN texto del proveedor: distingue cuota, autenticación, modelo y esquema."""
+    if exc.code == 429:
+        return RateLimitError(_retry_after(exc.headers))
+    if exc.code >= 500:
+        return ProviderCallError("UNAVAILABLE", retryable=True)
+    body = _error_text(exc)
+    if exc.code == 401 or any(m in body for m in _AUTH_MARKERS):
+        return ProviderCallError("AUTH")
+    if exc.code == 404 or any(m in body for m in _MODEL_MARKERS):
+        return ProviderCallError("MODEL_NOT_AUTHORIZED")
+    if exc.code == 403:
+        return ProviderCallError("AUTH")
+    if any(m in body for m in _SCHEMA_MARKERS):
+        return InvalidOutputError()
+    if exc.code in (400, 422):
+        return ProviderCallError("BAD_REQUEST")
+    return ProviderCallError()
 
 
 def post_json(
@@ -47,15 +86,7 @@ def post_json(
         with opener.open(request, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        if exc.code == 429:
-            raise RateLimitError(_retry_after(exc.headers)) from None
-        if exc.code in (401, 403):
-            raise ProviderCallError("AUTH") from None
-        if exc.code in (400, 404, 422):
-            raise ProviderCallError("BAD_REQUEST") from None
-        if exc.code >= 500:
-            raise ProviderCallError("UNAVAILABLE", retryable=True) from None
-        raise ProviderCallError() from None
+        raise _classify(exc) from None
     except TimeoutError:
         raise LlmTimeoutError() from None
     except (urllib.error.URLError, OSError):
