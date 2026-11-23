@@ -585,6 +585,10 @@ def test_no_security_definer_and_tenant_context_is_not_settable_by_functions(adm
         "app_actor_role",
         "app_actor_verified",
         "app_actor_can_assign",
+        "app_actor_can_write_kb",
+        "app_actor_can_approve_kb",
+        "app_actor_reads_drafts",
+        "kb_is_critical",
     }
 
 

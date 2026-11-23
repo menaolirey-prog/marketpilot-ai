@@ -20,6 +20,10 @@ SPECIAL_RLS_TABLES: frozenset[str] = frozenset({"tenants", "users"})
 SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "memberships": frozenset({"r", "a", "w", "d"}),
     "audit_log": frozenset({"r", "a"}),
+    "kb_entries": frozenset({"r", "a"}),
+    "kb_entry_versions": frozenset({"r", "a", "w"}),
+    "kb_evidence": frozenset({"r", "a", "d"}),
+    "kb_events": frozenset({"r", "a"}),
 }
 
 # Roles de confianza con políticas propias (nunca mezcladas con las de mp_app).
@@ -39,6 +43,10 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "users": frozenset({"SELECT"}),
     "memberships": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
     "audit_log": frozenset({"SELECT", "INSERT"}),
+    "kb_entries": frozenset({"SELECT", "INSERT"}),
+    "kb_entry_versions": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "kb_evidence": frozenset({"SELECT", "INSERT", "DELETE"}),
+    "kb_events": frozenset({"SELECT", "INSERT"}),
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),
@@ -61,6 +69,10 @@ EXPECTED_EXECUTE: Mapping[str, frozenset[str]] = {
             "app_actor_role",
             "app_actor_verified",
             "app_actor_can_assign",
+            "app_actor_can_write_kb",
+            "app_actor_can_approve_kb",
+            "app_actor_reads_drafts",
+            "kb_is_critical",
         }
     ),
     AUTH_ROLE: frozenset({"app_auth_issuer", "app_auth_subject"}),

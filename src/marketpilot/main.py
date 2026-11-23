@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from sqlalchemy import Engine, create_engine
 
 from marketpilot import __version__
-from marketpilot.api import health, v1
+from marketpilot.api import health, kb, v1
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
 from marketpilot.core.config import Settings
@@ -65,6 +65,7 @@ def create_app(settings: Settings | None = None, *, jwks_fetcher: Fetcher | None
     )
     app.include_router(health.router)
     app.include_router(v1.router)
+    app.include_router(kb.router)
     return app
 
 

@@ -6,7 +6,6 @@ ejecutan como mp_app con el tenant y el actor fijados por transacción; la base 
 verificar al actor y la matriz de asignación (migración 0005).
 """
 
-import ipaddress
 import logging
 import uuid
 from collections.abc import Iterator
@@ -19,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import DBAPIError
 
+from marketpilot.api.common import audit
 from marketpilot.auth.deps import AccessContext, Principal, get_principal, require
 from marketpilot.auth.permissions import Action, Role, assignable_roles, permissions_for
 from marketpilot.core.config import Settings
@@ -123,30 +123,10 @@ def _db_errors() -> Iterator[None]:
         raise _fail(500, "internal_error") from exc
 
 
-def _client_ip(request: Request) -> str | None:
-    host = request.client.host if request.client else None
-    try:
-        return str(ipaddress.ip_address(host)) if host else None
-    except ValueError:
-        return None
-
-
 def _audit(
     conn: Connection, access: AccessContext, request: Request, action: str, target: uuid.UUID
 ) -> None:
-    conn.execute(
-        text(
-            "INSERT INTO audit_log (tenant_id, actor, action, entity, entity_id, ip) "
-            "VALUES (:t, :a, :act, 'membership', :e, CAST(:ip AS inet))"
-        ),
-        {
-            "t": access.tenant_id,
-            "a": f"user:{access.principal.user_id}",
-            "act": action,
-            "e": str(target),
-            "ip": _client_ip(request),
-        },
-    )
+    audit(conn, access, request, action, "membership", target)
 
 
 def _member(conn: Connection, user_id: uuid.UUID) -> MemberOut | None:
