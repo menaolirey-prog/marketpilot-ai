@@ -20,6 +20,17 @@ _MEMBERSHIP_SQL = text(
 _NON_API_ROLES = (AUTH_ROLE, PROVISIONER_ROLE)
 
 
+def auth_role_problems(conn: Connection) -> list[str]:
+    """La conexión de la capa de autenticación debe ser exactamente mp_auth, sin atributos de poder."""
+    attrs = conn.execute(_ATTRIBUTES_SQL).one()
+    problems: list[str] = []
+    if conn.execute(text("SELECT current_user")).scalar_one() != AUTH_ROLE:
+        problems.append("la conexión de autenticación no usa mp_auth")
+    if attrs.rolsuper or attrs.rolbypassrls or attrs.rolcreaterole or attrs.rolcreatedb:
+        problems.append("rol de autenticación con atributos privilegiados")
+    return problems
+
+
 def runtime_role_problems(conn: Connection) -> list[str]:
     """Devuelve los motivos por los que el rol actual NO es seguro para la API (vacío = seguro).
 

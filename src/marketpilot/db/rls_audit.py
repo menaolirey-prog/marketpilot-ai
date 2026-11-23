@@ -18,7 +18,7 @@ SPECIAL_RLS_TABLES: frozenset[str] = frozenset({"tenants", "users"})
 # Tablas con tenant_id y políticas por orden en lugar de una única política FOR ALL.
 # Valor = conjunto EXACTO de órdenes con política para mp_app (r=SELECT, a=INSERT, w=UPDATE, d=DELETE).
 SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
-    "memberships": frozenset({"r"}),
+    "memberships": frozenset({"r", "a", "w", "d"}),
     "audit_log": frozenset({"r", "a"}),
 }
 
@@ -37,7 +37,7 @@ EXPECTED_ROLE_POLICIES: Mapping[str, Mapping[str, frozenset[str]]] = {
 EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),
     "users": frozenset({"SELECT"}),
-    "memberships": frozenset({"SELECT"}),
+    "memberships": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
     "audit_log": frozenset({"SELECT", "INSERT"}),
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
@@ -54,11 +54,20 @@ EXPECTED_PROVISIONER_PRIVILEGES: Mapping[str, frozenset[str]] = {
 
 # Funciones de public ejecutables por cada rol (todo lo demás: nada).
 EXPECTED_EXECUTE: Mapping[str, frozenset[str]] = {
-    APP_ROLE: frozenset({"app_current_tenant"}),
+    APP_ROLE: frozenset(
+        {
+            "app_current_tenant",
+            "app_actor_user",
+            "app_actor_role",
+            "app_actor_verified",
+            "app_actor_can_assign",
+        }
+    ),
     AUTH_ROLE: frozenset({"app_auth_issuer", "app_auth_subject"}),
     PROVISIONER_ROLE: frozenset(),
 }
 _AUTH_CONTEXT_FUNCTIONS = frozenset({"app_auth_issuer", "app_auth_subject"})
+_ACTOR_CONTEXT_FUNCTIONS = frozenset({"app_actor_user", "app_actor_role"})
 
 _TABLES_SQL = text(
     """
@@ -275,6 +284,8 @@ def audit_privileged_functions(conn: Connection) -> list[str]:
             violations.append(f"{fn.name}: referencia app.tenant_id")
         if "app.auth_" in fn.src and fn.name not in _AUTH_CONTEXT_FUNCTIONS:
             violations.append(f"{fn.name}: referencia app.auth_*")
+        if "app.actor_" in fn.src and fn.name not in _ACTOR_CONTEXT_FUNCTIONS:
+            violations.append(f"{fn.name}: referencia app.actor_*")
         for role, allowed in EXPECTED_EXECUTE.items():
             can = conn.execute(
                 text("SELECT has_function_privilege(:r, :o, 'EXECUTE')"), {"r": role, "o": fn.oid}

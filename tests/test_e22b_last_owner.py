@@ -73,9 +73,6 @@ def test_legitimate_changes_are_allowed(admin: Engine, seeder: Seeder) -> None:
     assert _owners(admin, tenant) == 1
     with admin.begin() as conn:  # quitar a un no-owner y cambiar campos no relacionados
         conn.execute(DELETE_OWNER, {"t": tenant, "u": viewer})
-        conn.execute(
-            text("UPDATE memberships SET created_at = now() WHERE user_id = :u"), {"u": o2}
-        )
         conn.execute(text("UPDATE memberships SET role = 'owner' WHERE user_id = :u"), {"u": o2})
     assert _owners(admin, tenant) == 1
 
@@ -107,7 +104,7 @@ def test_changing_the_membership_key_of_the_last_owner_is_blocked(
             text("UPDATE memberships SET tenant_id = :o WHERE tenant_id = :t"),
             {"o": other, "t": tenant},
         )
-    _expect_last_owner_error(info.value)
+    assert sqlstate(info.value) == "P0001" and "inmutables" in str(info.value.orig)
     assert _owners(admin, tenant) == 1 and owner
 
 

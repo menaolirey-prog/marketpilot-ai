@@ -12,7 +12,7 @@ from marketpilot.main import create_app
 
 from .conftest import make_settings
 
-FORBIDDEN_NAMES = {"tenant_id", "tenantid", "x-tenant-id", "tenant"}
+FORBIDDEN_NAMES = {"tenant_id", "tenantid", "tenant"}
 
 
 def _names_in_openapi(node: Any) -> set[str]:
@@ -82,3 +82,19 @@ def test_only_trusted_server_side_state_can_set_the_tenant() -> None:
     response = TestClient(app).post("/probe", json={"tenant_id": str(uuid.uuid4())})
     assert response.status_code == 200
     assert response.json() == {"tenant": str(trusted)}
+
+
+def test_x_tenant_id_is_only_a_header_selector_never_a_path_query_or_body_field() -> None:
+    """X-Tenant-Id solo se acepta como cabecera (y se valida contra membresías); ningún otro
+    parámetro ni propiedad del contrato puede llevar un identificador de tenant."""
+    app = create_app(make_settings(Environment.DEVELOPMENT))
+    spec = app.openapi()
+    locations = {
+        (p["name"].lower(), p["in"])
+        for path in spec["paths"].values()
+        for op in path.values()
+        for p in op.get("parameters", [])
+        if "tenant" in p["name"].lower()
+    }
+    assert locations <= {("x-tenant-id", "header")}
+    assert locations  # el selector sí existe en las rutas de empresa

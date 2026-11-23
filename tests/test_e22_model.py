@@ -19,12 +19,17 @@ from marketpilot.db.rls_audit import (
     audit_app_privileges,
     audit_privileged_functions,
 )
-from marketpilot.db.tenancy import tenant_transaction
+from marketpilot.db.tenancy import Actor, tenant_transaction
 
 from .conftest import ISSUER_A, World
 from .pg import PgUrls, app_engine, owner_engine
 
 pytestmark = pytest.mark.integration
+
+
+def OWNER_A(world: World) -> Actor:
+    return Actor(world.owner_a, "owner")
+
 
 TABLES = ("tenants", "users", "memberships", "audit_log")
 
@@ -332,11 +337,6 @@ _WRITES: dict[str, str] = {
     "users.update_subject": "UPDATE users SET idp_subject = 'secuestro'",
     "users.delete": "DELETE FROM users",
     "users.truncate": "TRUNCATE users",
-    "memberships.insert_other_tenant": "INSERT INTO memberships (tenant_id, user_id, role) VALUES (:b, :orphan, 'owner')",
-    "memberships.insert_own_tenant": "INSERT INTO memberships (tenant_id, user_id, role) VALUES (:a, :orphan, 'viewer')",
-    "memberships.self_promote": "UPDATE memberships SET role = 'owner' WHERE user_id = :viewer",
-    "memberships.self_assign_admin": "INSERT INTO memberships (tenant_id, user_id, role) VALUES (:a, :viewer, 'admin')",
-    "memberships.delete": "DELETE FROM memberships",
     "memberships.truncate": "TRUNCATE memberships",
     "audit_log.update": "UPDATE audit_log SET action = 'borrado'",
     "audit_log.delete": "DELETE FROM audit_log",
@@ -367,14 +367,14 @@ def test_app_role_cannot_write_protected_tables(app: Engine, world: World, name:
 
 # ------------------------------------------------------------------ audit_log: inserción permitida y rechazada
 def test_audit_log_authorized_insert_and_server_side_time(app: Engine, world: World) -> None:
-    with tenant_transaction(app, world.tenant_a) as conn:
+    with tenant_transaction(app, world.tenant_a, OWNER_A(world)) as conn:
         row = conn.execute(
             text(
                 "INSERT INTO audit_log (tenant_id, actor, action, entity, entity_id, at, ip) "
-                "VALUES (:t, 'system', 'prueba.crear', 'campaña', 'c-1', '2000-01-01', '203.0.113.5') "
+                "VALUES (:t, 'user:' || :u, 'prueba.crear', 'campaña', 'c-1', '2000-01-01', '203.0.113.5') "
                 "RETURNING id, at, ip::text"
             ),
-            {"t": world.tenant_a},
+            {"t": world.tenant_a, "u": str(world.owner_a)},
         ).one()
     assert row.at.year >= 2025  # `at` lo fija el servidor: no se puede falsear la fecha
     assert row.ip.startswith("203.0.113.5")
@@ -385,26 +385,61 @@ def test_audit_log_authorized_insert_and_server_side_time(app: Engine, world: Wo
         assert conn.execute(text("SELECT count(*) FROM audit_log")).scalar_one() == world.audit_b
 
 
-def test_audit_log_rejects_cross_tenant_and_contextless_inserts(app: Engine, world: World) -> None:
+def test_audit_log_rejects_cross_tenant_contextless_and_forged_actor_inserts(
+    app: Engine, world: World
+) -> None:
     insert = (
-        "INSERT INTO audit_log (tenant_id, actor, action, entity) VALUES (:t, 'system', 'x', 'e')"
+        "INSERT INTO audit_log (tenant_id, actor, action, entity) VALUES (:t, :actor, 'x', 'e')"
     )
-    with pytest.raises(DBAPIError) as info, tenant_transaction(app, world.tenant_a) as conn:
-        conn.execute(text(insert), {"t": world.tenant_b})
-    assert_rls_denied(info.value)  # WITH CHECK, no privilegios
+    own = f"user:{world.owner_a}"
+    with (
+        pytest.raises(DBAPIError) as info,
+        tenant_transaction(app, world.tenant_a, OWNER_A(world)) as conn,
+    ):
+        conn.execute(text(insert), {"t": world.tenant_b, "actor": own})
+    assert_rls_denied(info.value)  # otro tenant: WITH CHECK
     with pytest.raises(DBAPIError) as info, app.begin() as conn:
-        conn.execute(text(insert), {"t": world.tenant_a})
+        conn.execute(text(insert), {"t": world.tenant_a, "actor": own})
+    assert_rls_denied(info.value)  # sin contexto
+    for forged in ("system", f"user:{world.viewer_a}", "", "user:"):
+        with (
+            pytest.raises(DBAPIError) as info,
+            tenant_transaction(app, world.tenant_a, OWNER_A(world)) as conn,
+        ):
+            conn.execute(text(insert), {"t": world.tenant_a, "actor": forged})
+        assert_rls_denied(info.value)  # actor distinto del autenticado: falsificación rechazada
+    # Un actor con rol inventado (no coincide con su membresía real) tampoco audita.
+    with (
+        pytest.raises(DBAPIError) as info,
+        tenant_transaction(app, world.tenant_a, Actor(world.viewer_a, "owner")) as conn,
+    ):
+        conn.execute(text(insert), {"t": world.tenant_a, "actor": f"user:{world.viewer_a}"})
     assert_rls_denied(info.value)
-    with pytest.raises(DBAPIError) as info, tenant_transaction(app, world.tenant_a) as conn:
-        conn.execute(
-            text(
-                "INSERT INTO audit_log (tenant_id, actor, action, entity) VALUES (:t, '', 'x', 'e')"
-            ),
-            {"t": world.tenant_a},
-        )
-    assert _code(info.value) == "23514"  # restricción CHECK, ni permisos ni RLS
     with admin_conn_count(app, world) as (a, b):
         assert (a, b) == (world.audit_a, world.audit_b)
+
+
+def test_memberships_writes_need_a_verified_actor(app: Engine, world: World) -> None:
+    """Sin actor, o con un actor sin rol suficiente, mp_app no cambia memberships (RLS)."""
+    insert = "INSERT INTO memberships (tenant_id, user_id, role) VALUES (:t, :u, 'viewer')"
+    with pytest.raises(DBAPIError) as info, tenant_transaction(app, world.tenant_a) as conn:
+        conn.execute(text(insert), {"t": world.tenant_a, "u": world.orphan})
+    assert_rls_denied(info.value)
+    with (
+        pytest.raises(DBAPIError) as info,
+        tenant_transaction(app, world.tenant_a, Actor(world.viewer_a, "viewer")) as conn,
+    ):
+        conn.execute(text(insert), {"t": world.tenant_a, "u": world.orphan})
+    assert_rls_denied(info.value)
+    with tenant_transaction(app, world.tenant_a, Actor(world.viewer_a, "viewer")) as conn:
+        assert conn.execute(text("UPDATE memberships SET role = 'owner'")).rowcount == 0
+        assert conn.execute(text("DELETE FROM memberships")).rowcount == 0
+    with tenant_transaction(app, world.tenant_a) as conn:
+        assert conn.execute(text("UPDATE memberships SET role = 'owner'")).rowcount == 0
+        assert conn.execute(text("DELETE FROM memberships")).rowcount == 0
+    with tenant_transaction(app, world.tenant_a) as conn:
+        roles = {r for r in conn.execute(text("SELECT role FROM memberships")).scalars()}
+    assert roles == {"owner", "viewer", "editor"}
 
 
 @contextmanager
@@ -544,7 +579,13 @@ def test_no_security_definer_and_tenant_context_is_not_settable_by_functions(adm
                 )
             ).scalars()
         }
-    assert executable == {"app_current_tenant"}
+    assert executable == {
+        "app_current_tenant",
+        "app_actor_user",
+        "app_actor_role",
+        "app_actor_verified",
+        "app_actor_can_assign",
+    }
 
 
 @pytest.mark.parametrize(
@@ -605,7 +646,7 @@ _MUTATIONS: list[tuple[str, str]] = [
     ("GRANT UPDATE ON audit_log TO mp_app", "audit_log: mp_app tiene"),
     ("GRANT TRUNCATE ON audit_log TO mp_app", "audit_log: mp_app tiene"),
     ("GRANT INSERT ON tenants TO mp_app", "tenants: mp_app tiene"),
-    ("GRANT DELETE ON memberships TO mp_app", "memberships: mp_app tiene"),
+    ("GRANT TRUNCATE ON memberships TO mp_app", "memberships: mp_app tiene"),
     ("GRANT SELECT ON users TO PUBLIC", "users: privilegios concedidos a PUBLIC"),
     ("GRANT UPDATE (status) ON users TO mp_app", "users: mp_app tiene UPDATE por columna"),
     ("REVOKE SELECT ON tenants FROM mp_app", "tenants: mp_app tiene"),

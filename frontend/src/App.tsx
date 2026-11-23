@@ -1,24 +1,155 @@
 import { useEffect, useState } from "react";
+import { Loading, StateMessage } from "./components";
+import { MembersView, TenantPicker, WorkspaceView } from "./Screens";
+import { SessionProvider, useSession } from "./session";
+import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
 
-type ApiStatus = "checking" | "ok" | "unavailable";
+type View = "workspace" | "members";
+
+function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
+  const { phase, me, tenant, selectTenant, logout } = useSession();
+  const selectable = me?.tenants.filter((t) => t.selectable) ?? [];
+  return (
+    <header className="topbar">
+      <h1 className="brand">MarketPilot&nbsp;AI</h1>
+      <div className="topbar-right">
+        {phase.kind === "ready" && selectable.length > 1 ? (
+          <label className="inline">
+            <span className="sr-only">Empresa activa</span>
+            <select value={tenant?.id ?? ""} onChange={(e) => selectTenant(e.target.value)}>
+              {tenant ? null : <option value="">Elige una empresa…</option>}
+              {selectable.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={onToggleTheme}
+          aria-label={theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro"}
+        >
+          {theme === "dark" ? "Tema claro" : "Tema oscuro"}
+        </button>
+        {phase.kind === "ready" ? (
+          <button type="button" className="btn btn-quiet" onClick={logout}>
+            Cerrar sesión
+          </button>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
+function Body() {
+  const { phase, login, logout, tenant } = useSession();
+  const [view, setView] = useState<View>("workspace");
+
+  useEffect(() => setView("workspace"), [tenant?.id]);
+
+  switch (phase.kind) {
+    case "booting":
+      return <Loading label="Iniciando…" />;
+    case "unreachable":
+      return (
+        <StateMessage title="Servicio no disponible" tone="danger">
+          No se pudo conectar con el servidor. Inténtalo de nuevo en unos minutos.
+        </StateMessage>
+      );
+    case "disabled":
+      return (
+        <StateMessage title="Inicio de sesión no configurado" tone="warning">
+          Este entorno todavía no tiene un proveedor de identidad autorizado, así que no se puede iniciar sesión. No existe un acceso
+          alternativo.
+        </StateMessage>
+      );
+    case "expired":
+      return (
+        <StateMessage
+          title="Tu sesión ha expirado"
+          tone="warning"
+          action={
+            <button type="button" className="btn btn-primary" onClick={() => void login()}>
+              Iniciar sesión de nuevo
+            </button>
+          }
+        >
+          Por seguridad la sesión caduca. Vuelve a identificarte para continuar.
+        </StateMessage>
+      );
+    case "account":
+      return (
+        <StateMessage
+          title={phase.reason === "user_disabled" ? "Cuenta deshabilitada" : "Cuenta sin alta en la plataforma"}
+          tone="warning"
+          action={
+            <button type="button" className="btn" onClick={logout}>
+              Volver
+            </button>
+          }
+        >
+          {phase.reason === "user_disabled"
+            ? "Tu cuenta está deshabilitada. Contacta con el administrador."
+            : "Tu identidad es válida, pero todavía no está dada de alta en MarketPilot AI. Contacta con el administrador de tu empresa."}
+        </StateMessage>
+      );
+    case "anonymous":
+      return (
+        <section className="signin">
+          <h2>Accede a tu espacio de trabajo</h2>
+          {phase.notice ? (
+            <p className="notice notice-error" role="alert">
+              {phase.notice}
+            </p>
+          ) : null}
+          <p className="muted">Te identificarás con el proveedor de identidad de tu organización.</p>
+          <button type="button" className="btn btn-primary" onClick={() => void login()}>
+            Iniciar sesión
+          </button>
+        </section>
+      );
+    case "ready":
+      if (!tenant) return <TenantPicker />;
+      return (
+        <>
+          <nav className="tabs" aria-label="Secciones">
+            <button type="button" aria-current={view === "workspace" ? "page" : undefined} onClick={() => setView("workspace")}>
+              Espacio de trabajo
+            </button>
+            {tenant.role === "owner" || tenant.role === "admin" ? (
+              <button type="button" aria-current={view === "members" ? "page" : undefined} onClick={() => setView("members")}>
+                Miembros
+              </button>
+            ) : null}
+          </nav>
+          {view === "members" ? <MembersView /> : <WorkspaceView onOpenMembers={() => setView("members")} />}
+        </>
+      );
+  }
+}
 
 export function App() {
-  const [status, setStatus] = useState<ApiStatus>("checking");
+  const [theme, setTheme] = useState<Theme>(initialTheme);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/health", { signal: controller.signal })
-      .then((r) => setStatus(r.ok ? "ok" : "unavailable"))
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus("unavailable");
-      });
-    return () => controller.abort();
-  }, []);
+    applyTheme(theme);
+  }, [theme]);
+
+  function toggle() {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    persistTheme(next);
+    setTheme(next);
+  }
 
   return (
-    <main>
-      <h1>MarketPilot AI</h1>
-      <p>Estado de la API: {status}</p>
-    </main>
+    <SessionProvider>
+      <Header theme={theme} onToggleTheme={toggle} />
+      <main>
+        <Body />
+      </main>
+    </SessionProvider>
   );
 }

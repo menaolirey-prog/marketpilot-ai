@@ -75,6 +75,9 @@ Remove-Item Env:MARKETPILOT_PROVISIONER_DATABASE_URL
 ```
 El par `(issuer, subject)` debe haberlo verificado el operador por un canal propio; ver `docs/e2/E2.2b-identidad-aprovisionamiento.md`.
 
+## Autenticación (OIDC) y API v1
+La API valida JWT (RS256/ES256) de una lista permitida de emisores; sin emisor configurado el login queda **deshabilitado** (no hay acceso alternativo). Configuración (variables de entorno, ver `.env.example`): `MARKETPILOT_OIDC_ISSUERS` (JSON) y `MARKETPILOT_AUTH_DATABASE_URL` (rol `mp_auth`). Endpoints: `GET /v1/auth/config`, `GET /v1/me`, `GET /v1/workspace`, `GET|POST /v1/members`, `PATCH|DELETE /v1/members/{user_id}` (las de empresa requieren `X-Tenant-Id`). Decisiones: `docs/e2/E2.3-autenticacion-acceso.md`. Para dar de alta usuarios sin empresa: `python -m marketpilot.db.provision --user-only ...`.
+
 ## Desarrollo vs. producción
 - La configuración solo se lee de variables `MARKETPILOT_*`; no hay credenciales por defecto y se rechaza el marcador `REPLACE_ME`.
 - `MARKETPILOT_ENV=production` desactiva `/docs` y `/openapi.json`.

@@ -13,6 +13,7 @@ dependencies = [
     "sqlalchemy>=2.0.30",
     "psycopg[binary]>=3.2",
     "alembic>=1.13",
+    "pyjwt[crypto]>=2.9",
 ]
 
 [dependency-groups]
@@ -53,8 +54,8 @@ ignore = ["E501"]
 extend-immutable-calls = ["fastapi.Depends"]
 
 [tool.ruff.lint.per-file-ignores]
-# S608: las pruebas interpolan solo nombres de tabla constantes (nunca datos externos).
-"tests/**" = ["S101", "S608"]
+# S105/S106: tokens y URLs de prueba literales (no son secretos). S608: las pruebas interpolan solo nombres de tabla constantes (nunca datos externos).
+"tests/**" = ["S101", "S105", "S106", "S608"]
 
 [tool.mypy]
 python_version = "3.12"

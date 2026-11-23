@@ -62,6 +62,9 @@ services:
     environment:
       MARKETPILOT_ENV: development
       MARKETPILOT_DATABASE_URL: postgresql+psycopg://mp_app:${MP_APP_PASSWORD:?}@db:5432/${POSTGRES_DB}
+      # Capa de autenticación (rol mp_auth, pool propio). Sin emisores configurados, /v1 responde 503.
+      MARKETPILOT_AUTH_DATABASE_URL: postgresql+psycopg://mp_auth:${MP_AUTH_PASSWORD:?}@db:5432/${POSTGRES_DB}
+      MARKETPILOT_OIDC_ISSUERS: ${MARKETPILOT_OIDC_ISSUERS:-[]}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
     depends_on:

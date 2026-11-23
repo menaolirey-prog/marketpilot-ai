@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from marketpilot.db.identity import VerifiedIdentity
+from marketpilot.db.identity import IdentityRef
 
 logger = logging.getLogger("marketpilot.provision")
 
@@ -47,7 +47,7 @@ def provision_tenant(
     *,
     name: str,
     slug: str,
-    owner: VerifiedIdentity,
+    owner: IdentityRef,
     owner_email: str,
     operator: str,
     is_demo: bool = False,
@@ -97,25 +97,52 @@ def provision_tenant(
     return Provisioned(tenant_id=tenant_id, user_id=user_id)
 
 
+def provision_user(engine: Engine, *, owner: IdentityRef, email: str) -> uuid.UUID:
+    """Alta administrativa de un usuario SIN empresa (para incorporarlo luego a una empresa por la
+    API). No genera auditoría de empresa porque no pertenece a ninguna; queda en el registro de
+    la CLI del operador."""
+    user_id = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, idp_issuer, idp_subject, email) VALUES (:i, :iss, :sub, :e)"
+            ),
+            {"i": user_id, "iss": owner.issuer, "sub": owner.subject, "e": email.lower()},
+        )
+    return user_id
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Crea un tenant con su owner inicial.")
-    parser.add_argument("--name", required=True)
-    parser.add_argument("--slug", required=True)
+    parser.add_argument("--name")
+    parser.add_argument("--slug")
+    parser.add_argument(
+        "--user-only", action="store_true", help="solo da de alta al usuario (sin empresa)"
+    )
     parser.add_argument("--owner-issuer", required=True)
     parser.add_argument("--owner-subject", required=True)
     parser.add_argument("--owner-email", required=True)
     parser.add_argument("--operator", default=getpass.getuser())
     parser.add_argument("--demo", action="store_true", help="marca el tenant como demostración")
     args = parser.parse_args(argv)
+    if not args.user_only and not (args.name and args.slug):
+        parser.error("--name y --slug son obligatorios salvo con --user-only")
 
     url = os.environ.get(URL_ENV, "")
     if not url:
         logger.error("Falta la variable de entorno %s", URL_ENV)
         return 2
     try:
-        owner = VerifiedIdentity(args.owner_issuer, args.owner_subject)
+        owner = IdentityRef(args.owner_issuer, args.owner_subject)
         engine = create_engine(url)
+        if args.user_only:
+            try:
+                user_id = provision_user(engine, owner=owner, email=args.owner_email)
+            finally:
+                engine.dispose()
+            logger.info("user_id=%s", user_id)
+            return 0
         try:
             result = provision_tenant(
                 engine,

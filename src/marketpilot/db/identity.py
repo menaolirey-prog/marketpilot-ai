@@ -26,8 +26,8 @@ _SET_IDENTITY = text(
 
 
 @dataclass(frozen=True)
-class VerifiedIdentity:
-    """Par (issuer, subject) ya verificado por la capa de autenticación. Nunca viene del cliente."""
+class IdentityRef:
+    """Par (issuer, subject) con formato válido. Sirve para localizar un usuario; NO prueba nada."""
 
     issuer: str
     subject: str
@@ -44,10 +44,21 @@ class VerifiedIdentity:
 
 
 @dataclass(frozen=True)
+class VerifiedIdentity(IdentityRef):
+    """Par (issuer, subject) extraído de un token YA verificado (firma, iss, aud, exp…).
+
+    Solo lo construye el verificador de tokens. Nunca viene del cuerpo, la consulta ni las
+    cabeceras de la petición.
+    """
+
+
+@dataclass(frozen=True)
 class ResolvedMembership:
     tenant_id: uuid.UUID
     role: str
     tenant_status: str
+    tenant_name: str = ""
+    tenant_slug: str = ""
 
 
 @dataclass(frozen=True)
@@ -58,16 +69,16 @@ class ResolvedIdentity:
 
 
 @contextmanager
-def identity_transaction(engine: Engine, identity: VerifiedIdentity) -> Iterator[Connection]:
+def identity_transaction(engine: Engine, identity: IdentityRef) -> Iterator[Connection]:
     """Transacción con la identidad fijada con alcance de transacción (no persiste en el pool)."""
-    if not isinstance(identity, VerifiedIdentity):
-        raise TypeError("se requiere un VerifiedIdentity")
+    if not isinstance(identity, IdentityRef):
+        raise TypeError("se requiere un IdentityRef/VerifiedIdentity")
     with engine.begin() as conn:
         conn.execute(_SET_IDENTITY, {"issuer": identity.issuer, "subject": identity.subject})
         yield conn
 
 
-def resolve_identity(engine: Engine, identity: VerifiedIdentity) -> ResolvedIdentity | None:
+def resolve_identity(engine: Engine, identity: IdentityRef) -> ResolvedIdentity | None:
     """Usuario y membresías de la identidad. None si el par (issuer, subject) no existe."""
     with identity_transaction(engine, identity) as conn:
         user = conn.execute(text("SELECT id, status FROM users")).one_or_none()
@@ -75,7 +86,7 @@ def resolve_identity(engine: Engine, identity: VerifiedIdentity) -> ResolvedIden
             return None
         rows = conn.execute(
             text(
-                "SELECT m.tenant_id, m.role, t.status AS tenant_status "
+                "SELECT m.tenant_id, m.role, t.status AS tenant_status, t.name, t.slug "
                 "FROM memberships m JOIN tenants t ON t.id = m.tenant_id "
                 "ORDER BY m.tenant_id"
             )
@@ -83,5 +94,7 @@ def resolve_identity(engine: Engine, identity: VerifiedIdentity) -> ResolvedIden
     return ResolvedIdentity(
         user_id=user.id,
         status=user.status,
-        memberships=tuple(ResolvedMembership(r.tenant_id, r.role, r.tenant_status) for r in rows),
+        memberships=tuple(
+            ResolvedMembership(r.tenant_id, r.role, r.tenant_status, r.name, r.slug) for r in rows
+        ),
     )

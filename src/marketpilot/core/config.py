@@ -4,8 +4,9 @@ No hay valores por defecto con credenciales: la URL de base de datos es obligato
 """
 
 from enum import StrEnum
+from urllib.parse import urlparse
 
-from pydantic import SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _PLACEHOLDER = "REPLACE_ME"
@@ -18,6 +19,39 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _check_url(label: str, value: str, *, allow_loopback_http: bool) -> None:
+    parsed = urlparse(value)
+    if not parsed.hostname or any(ch.isspace() for ch in value):
+        raise ValueError(f"{label} no es una URL válida")
+    if parsed.scheme == "https":
+        return
+    if allow_loopback_http and parsed.scheme == "http" and parsed.hostname in _LOOPBACK_HOSTS:
+        return
+    raise ValueError(f"{label} debe usar https")
+
+
+class OidcIssuer(BaseModel):
+    """Un emisor OIDC permitido. Independiente del proveedor: solo cadenas exactas y URLs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    issuer: str = Field(min_length=9, max_length=512)
+    audience: str = Field(min_length=1, max_length=256)
+    jwks_uri: str = Field(min_length=9, max_length=1024)
+    # Datos PÚBLICOS para el flujo Authorization Code + PKCE del frontend (cliente público).
+    client_id: str | None = Field(default=None, max_length=256)
+    authorization_endpoint: str | None = Field(default=None, max_length=1024)
+    token_endpoint: str | None = Field(default=None, max_length=1024)
+    scope: str = Field(default="openid profile email", max_length=256)
+
+    @property
+    def frontend_ready(self) -> bool:
+        return bool(self.client_id and self.authorization_endpoint and self.token_endpoint)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="MARKETPILOT_",
@@ -28,6 +62,11 @@ class Settings(BaseSettings):
 
     env: Environment = Environment.DEVELOPMENT
     database_url: SecretStr
+    # Credencial del rol mp_auth (componente de confianza de la capa de autenticación).
+    auth_database_url: SecretStr | None = None
+    # Lista permitida de emisores/audiencias (JSON en MARKETPILOT_OIDC_ISSUERS). Vacía = sin auth.
+    oidc_issuers: tuple[OidcIssuer, ...] = ()
+    jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
 
     @field_validator("database_url")
     @classmethod
@@ -38,6 +77,40 @@ class Settings(BaseSettings):
         if _PLACEHOLDER in raw:
             raise ValueError("database_url contiene el marcador de posición; defina credenciales")
         return value
+
+    @field_validator("auth_database_url")
+    @classmethod
+    def _validate_auth_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        raw = value.get_secret_value()
+        if not raw.startswith(_DB_SCHEME):
+            raise ValueError(f"auth_database_url debe empezar por {_DB_SCHEME}")
+        if _PLACEHOLDER in raw:
+            raise ValueError("auth_database_url contiene el marcador de posición")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_oidc(self) -> "Settings":
+        loopback = (
+            self.env is not Environment.PRODUCTION
+        )  # http solo en loopback y fuera de producción
+        seen: set[str] = set()
+        for cfg in self.oidc_issuers:
+            _check_url(
+                "issuer", cfg.issuer, allow_loopback_http=False
+            )  # coincide con users.idp_issuer
+            _check_url("jwks_uri", cfg.jwks_uri, allow_loopback_http=loopback)
+            for label in ("authorization_endpoint", "token_endpoint"):
+                value = getattr(cfg, label)
+                if value is not None:
+                    _check_url(label, value, allow_loopback_http=loopback)
+            if cfg.issuer in seen:
+                raise ValueError("emisor duplicado en oidc_issuers")
+            seen.add(cfg.issuer)
+        if self.oidc_issuers and self.auth_database_url is None:
+            raise ValueError("oidc_issuers requiere auth_database_url (rol mp_auth)")
+        return self
 
     @property
     def docs_enabled(self) -> bool:
