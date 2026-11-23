@@ -385,5 +385,5 @@ def test_provider_status_and_settings_gate(call: Caller, world: Cast, seeder: Se
                json={"provider": "groq", "model": "openai/gpt-oss-120b", "max_tokens": 2048})  # fmt: skip
     assert put.status_code == 409 and detail(put) == "provider_not_enabled"
     sneaky = call("PUT", "/v1/llm/settings", "admin1", world.t1,
-                  json={"provider": "mock", "model": "x", "api_key": "sk-falsa"})  # fmt: skip
+                  json={"provider": "mock", "model": "x", "api_key": "sk-falsa"})  # fmt: skip  # pragma: allowlist secret
     assert sneaky.status_code == 422
