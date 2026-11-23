@@ -428,10 +428,13 @@ def test_soft_budgets_do_not_block_but_usage_is_still_counted(
 def test_quota_is_never_exceeded_under_concurrency(
     seeder: Seeder, admin: Engine, app: Engine
 ) -> None:
+    """Con las llamadas en vuelo (reservas vivas) solo caben `allowed`; el resto se rechaza antes de la red."""
     reserve = 1 + 64  # prompt "x" (1 token) + max_tokens 64
     allowed = 7
-    t = make_tenant(seeder, admin, tokens=allowed * reserve + 10, max_tokens=64)
-    svc, mock = service(app, MockProvider())
+    limit = allowed * reserve + 10
+    t = make_tenant(seeder, admin, tokens=limit, max_tokens=64)
+    # Cada llamada tarda 1 s: durante la ráfaga ninguna libera su reserva, así que el resultado es exacto.
+    svc, mock = service(app, MockProvider([MockStep("slow", delay=1.0)] * 24))
     outcomes: list[str] = []
     lock = threading.Lock()
     barrier = threading.Barrier(24, timeout=30)
@@ -451,10 +454,37 @@ def test_quota_is_never_exceeded_under_concurrency(
     b = budget_row(admin, t)
     assert outcomes.count("ok") == allowed and outcomes.count("budget") == 24 - allowed
     assert mock.calls == allowed  # solo las admitidas salieron a la red
-    assert b.used_tokens + b.reserved_tokens <= allowed * reserve + 10 and b.reserved_tokens == 0
-    print(
-        f"cuota concurrente: 24 solicitudes, {allowed} admitidas, uso {b.used_tokens}/{allowed * reserve + 10}"
-    )
+    assert b.used_tokens <= limit and b.reserved_tokens == 0
+    print(f"cuota concurrente: 24 solicitudes, {allowed} admitidas, uso {b.used_tokens}/{limit}")
+
+
+def test_quota_invariant_holds_when_calls_finish_quickly_and_free_capacity(
+    seeder: Seeder, admin: Engine, app: Engine
+) -> None:
+    """Si las llamadas terminan rápido liberan reserva y caben más, pero NUNCA se supera el límite."""
+    limit = 7 * 65 + 10
+    t = make_tenant(seeder, admin, tokens=limit, max_tokens=64)
+    svc, mock = service(app, MockProvider())
+    results: list[str] = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(24, timeout=30)
+
+    def worker(i: int) -> None:
+        barrier.wait()
+        try:
+            run(svc, t, "x", key=f"q-{i}")
+            outcome = "ok"
+        except LlmBudgetError:
+            outcome = "budget"
+        with lock:
+            results.append(outcome)
+
+    with ThreadPoolExecutor(max_workers=24) as pool:
+        list(pool.map(worker, range(24)))
+    b = budget_row(admin, t)
+    assert results.count("ok") >= 7 and mock.calls == results.count("ok")
+    assert b.used_tokens <= limit and b.reserved_tokens == 0 and b.reserved_amount == 0
+    assert b.used_tokens == results.count("ok") * 17  # tokens reales de cada ejecución correcta
 
 
 # ------------------------------------------------------------------ idempotencia e interrupciones
