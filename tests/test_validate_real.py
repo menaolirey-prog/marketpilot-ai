@@ -22,7 +22,7 @@ from marketpilot.core.config import ProviderPolicy
 from marketpilot.evaluation import validate_real as vr
 from marketpilot.evaluation.scenarios import scenarios
 from marketpilot.llm import http
-from marketpilot.llm.base import InvalidOutputError, ProviderCallError, RateLimitError
+from marketpilot.llm.base import InvalidOutputError, LlmRequest, ProviderCallError, RateLimitError
 from marketpilot.llm.providers import GeminiProvider, GroqProvider
 
 KEY = "FAKE-KEY-validacion-0000"
@@ -321,8 +321,11 @@ class FakeOpener:
         out = self.outcomes.pop(0)
         if isinstance(out, int):
             out = (out, ECHO)
-        if isinstance(out, tuple):  # (estado HTTP, cuerpo de error)
-            raise urllib.error.HTTPError(request.full_url, out[0], "error", Message(),
+        if isinstance(out, tuple):  # (estado HTTP, cuerpo de error[, cabeceras])
+            headers = Message()
+            for name, value in (out[2] if len(out) > 2 else {}).items():
+                headers[name] = value
+            raise urllib.error.HTTPError(request.full_url, out[0], "error", headers,
                                          io.BytesIO(out[1].encode()))  # fmt: skip
         if isinstance(out, BaseException):
             raise out
@@ -532,3 +535,115 @@ def test_provider_error_code_only_returns_allowlisted_values_or_fixed_labels(bod
     code = http.provider_error_code(body)
     assert code in http.PROVIDER_ERROR_CODES | labels
     assert KEY not in code and "eco-del-cuerpo" not in code
+
+
+# ------------------------------------------- User-Agent y metadatos HTTP seguros del error
+def test_final_request_identifies_the_client_with_a_neutral_user_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cabeceras FINALES que emite el OpenerDirector real (se intercepta https_open: sin socket)."""
+    seen: dict[str, str] = {}
+
+    def capture(self: urllib.request.HTTPSHandler, req: urllib.request.Request) -> None:
+        seen.update(req.header_items())
+        raise urllib.error.URLError("interceptado")
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", capture)
+    with pytest.raises(ProviderCallError):
+        GroqProvider(REAL_POST_JSON).complete(
+            LlmRequest("hola", 10, "openai/gpt-oss-120b"), api_key=KEY, timeout_seconds=1
+        )
+    from marketpilot import __version__
+
+    assert seen["User-agent"] == f"MarketPilot/{__version__}" == http.USER_AGENT
+    assert "python-urllib" not in str(seen).lower()
+    assert set(seen) == {
+        "Host",
+        "Content-type",
+        "Accept",
+        "Authorization",
+        "User-agent",
+        "Content-length",
+    }
+
+
+CF_HEADERS = {"Content-Type": "application/problem+json; charset=utf-8", "Server": "cloudflare",
+              "CF-RAY": "8f0aa1b2c3d4e5f6-MIA", "Set-Cookie": f"__cf_bm={KEY}"}  # fmt: skip
+CF_BODY = json.dumps({"type": "https://x.invalid/1010", "title": "Error 1010: Access denied",
+                      "status": 403, "detail": ECHO, "error_code": 1010, "ray_id": "8f0aa1b2c3d4e5f6",
+                      f"campo_{KEY}": 1})  # fmt: skip
+
+
+def test_403_from_an_edge_network_is_described_with_safe_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opener = FakeOpener((403, CF_BODY, CF_HEADERS), _ok("{}"))
+    results = run_http_groq(monkeypatch, opener)
+    assert_content_never_ran(results, opener)  # 1 sola solicitud: sin reintentos ni otro proveedor
+    strategy = results[0]
+    assert (strategy.outcome, strategy.provider_code) == ("autenticacion", "json_sin_error")
+    assert strategy.http_meta == {
+        "content_type": "application/problem+json", "server": "cloudflare", "cf_ray": True,
+        "request_id_presente": False, "request_id": None,
+        "json_campos": ["detail", "error_code", "ray_id", "status", "title", "type"],
+        "json_otros_campos": 1, "cloudflare_error_code": 1010,
+    }  # fmt: skip
+    report = vr.report(results, {}, [])
+    assert "## Metadatos HTTP del error" in report
+    assert "| groq | strategy | application/problem+json | cloudflare | sí | no |" in report
+    assert "| 1010 |" in report
+    assert_no_leaks(results)
+    text = report + json.dumps([asdict(r) for r in results])
+    assert "8f0aa1b2" not in text and "__cf_bm" not in text and "Access denied" not in text
+
+
+def test_groq_request_id_is_kept_only_with_the_expected_format(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = {"Content-Type": "application/json", "x-request-id": "req_01jabcdEFGH12345"}
+    opener = FakeOpener((403, _groq_error("model_permission_blocked_project"), headers), _ok("{}"))
+    meta = run_http_groq(monkeypatch, opener)[0].http_meta or {}
+    assert meta["request_id"] == "req_01jabcdEFGH12345" and meta["request_id_presente"]
+    assert (meta["content_type"], meta["server"], meta["cf_ray"]) == (
+        "application/json",
+        None,
+        False,
+    )
+    assert meta["json_campos"] == ["error"] and meta["json_otros_campos"] == 0
+
+
+@pytest.mark.parametrize("rid", [f"req_{KEY}", "req_short", "abc", f"req_01jabcdEFGH12345 {KEY}"])
+def test_malformed_request_ids_are_reported_only_as_present(rid: str) -> None:
+    headers = Message()
+    headers["x-request-id"] = rid
+    meta = http.http_metadata(headers, "")
+    assert meta["request_id_presente"] is True and meta["request_id"] is None
+
+
+@pytest.mark.parametrize(
+    ("headers", "body"),
+    [
+        (None, ECHO),
+        ({"Content-Type": f"text/x-{KEY}", "Server": f"nginx {KEY}"}, json.dumps([ECHO])),
+        ({"Content-Type": "text/html"}, "<html>" + ECHO),
+        ({}, json.dumps({KEY: ECHO, "error_code": "1010", "message": ECHO})),
+        ({}, json.dumps({"error_code": True})),
+        ({}, json.dumps({"error_code": 999_999})),
+    ],
+)
+def test_http_metadata_never_contains_free_text(headers: dict[str, str] | None, body: str) -> None:
+    msg = None
+    if headers is not None:
+        msg = Message()
+        for k, v in headers.items():
+            msg[k] = v
+    meta = http.http_metadata(msg, body.lower())
+    assert meta["content_type"] in {None, "otro", "text/html", "text/plain", "application/json",
+                                    "application/problem+json"}  # fmt: skip
+    assert meta["server"] in {None, "otro", "cloudflare"}
+    assert set(meta["json_campos"]) <= {"error", "errors", "message", "detail", "title", "type",
+                                        "status", "code", "error_code", "error_name", "request_id",
+                                        "ray_id", "instance"}  # fmt: skip
+    assert meta["cloudflare_error_code"] is None
+    dumped = json.dumps(meta).lower()
+    assert KEY.lower() not in dumped and "eco-del-cuerpo" not in dumped and "nginx" not in dumped
