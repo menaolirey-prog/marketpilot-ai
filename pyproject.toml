@@ -53,7 +53,8 @@ ignore = ["E501"]
 extend-immutable-calls = ["fastapi.Depends"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+# S608: las pruebas interpolan solo nombres de tabla constantes (nunca datos externos).
+"tests/**" = ["S101", "S608"]
 
 [tool.mypy]
 python_version = "3.12"
