@@ -36,6 +36,8 @@ services:
       MARKETPILOT_ADMIN_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       MP_APP_PASSWORD: ${MP_APP_PASSWORD:?defina MP_APP_PASSWORD en .env}
       MP_MIGRATOR_PASSWORD: ${MP_MIGRATOR_PASSWORD:?defina MP_MIGRATOR_PASSWORD en .env}
+      MP_AUTH_PASSWORD: ${MP_AUTH_PASSWORD:?defina MP_AUTH_PASSWORD en .env}
+      MP_PROVISIONER_PASSWORD: ${MP_PROVISIONER_PASSWORD:?defina MP_PROVISIONER_PASSWORD en .env}
     depends_on:
       db:
         condition: service_healthy

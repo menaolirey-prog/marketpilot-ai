@@ -29,6 +29,8 @@ jobs:
       MARKETPILOT_TEST_ADMIN_DATABASE_URL: postgresql+psycopg://ci:ci-only-ephemeral@127.0.0.1:5432/marketpilot_test
       MP_APP_PASSWORD: ci-app-ephemeral-0123456789
       MP_MIGRATOR_PASSWORD: ci-migrator-ephemeral-0123456789
+      MP_AUTH_PASSWORD: ci-auth-ephemeral-0123456789
+      MP_PROVISIONER_PASSWORD: ci-provisioner-ephemeral-0123456789
     steps:
       # Acciones fijadas por SHA de commit (tag verificado vía API de GitHub el 2026-11-19).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +75,8 @@ jobs:
       POSTGRES_DB: marketpilot_dev
       MP_APP_PASSWORD: ci-app-ephemeral-0123456789
       MP_MIGRATOR_PASSWORD: ci-migrator-ephemeral-0123456789
+      MP_AUTH_PASSWORD: ci-auth-ephemeral-0123456789
+      MP_PROVISIONER_PASSWORD: ci-provisioner-ephemeral-0123456789
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Construir imágenes y levantar la plataforma (espera healthchecks)

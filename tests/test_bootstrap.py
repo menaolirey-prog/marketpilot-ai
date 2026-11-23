@@ -15,28 +15,37 @@ from .pg import PgUrls, alembic_config, require_test_database_name
 
 GOOD_A = "a" * 24
 GOOD_B = "b" * 24
+GOOD_C = "c" * 24
+GOOD_D = "d" * 24
 URL = "postgresql+psycopg://admin:x@127.0.0.1:1/some_test"
 
 
 @pytest.mark.parametrize(
-    ("app_pw", "migrator_pw"),
+    ("app_pw", "migrator_pw", "auth_pw", "prov_pw"),
     [
-        ("short", GOOD_B),
-        (GOOD_A, "short"),
-        ("REPLACE_ME" + "x" * 20, GOOD_B),
-        ("my-password-" + "x" * 20, GOOD_B),
-        (GOOD_A, GOOD_A),
+        ("short", GOOD_B, GOOD_C, GOOD_D),
+        (GOOD_A, "short", GOOD_C, GOOD_D),
+        (GOOD_A, GOOD_B, "short", GOOD_D),
+        (GOOD_A, GOOD_B, GOOD_C, "short"),
+        ("REPLACE_ME" + "x" * 20, GOOD_B, GOOD_C, GOOD_D),
+        ("my-password-" + "x" * 20, GOOD_B, GOOD_C, GOOD_D),
+        (GOOD_A, GOOD_A, GOOD_C, GOOD_D),
+        (GOOD_A, GOOD_B, GOOD_A, GOOD_D),
+        (GOOD_A, GOOD_B, GOOD_C, GOOD_C),
+        (GOOD_A, GOOD_B, GOOD_C, GOOD_B),
     ],
 )
-def test_bootstrap_rejects_weak_or_reused_passwords(app_pw: str, migrator_pw: str) -> None:
+def test_bootstrap_rejects_weak_or_reused_passwords(
+    app_pw: str, migrator_pw: str, auth_pw: str, prov_pw: str
+) -> None:
     with pytest.raises(ValueError):
-        bootstrap_roles(URL, app_pw, migrator_pw)
+        bootstrap_roles(URL, app_pw, migrator_pw, auth_pw, prov_pw)
 
 
 @pytest.mark.integration
 def test_bootstrap_is_idempotent(pg: PgUrls) -> None:
     for _ in range(2):
-        bootstrap_roles(pg.admin, pg.app_password, pg.migrator_password, [pg.database])
+        bootstrap_roles(*pg.bootstrap_args(), [pg.database])
     admin = create_engine(pg.admin)
     try:
         with admin.connect() as conn:
@@ -82,9 +91,7 @@ def legacy_db(pg: PgUrls) -> Iterator[PgUrls]:
 
 @pytest.mark.integration
 def test_bootstrap_adopts_an_already_initialized_database(legacy_db: PgUrls) -> None:
-    bootstrap_roles(
-        legacy_db.admin, legacy_db.app_password, legacy_db.migrator_password, [legacy_db.database]
-    )
+    bootstrap_roles(*legacy_db.bootstrap_args(), [legacy_db.database])
     admin = create_engine(legacy_db.admin)
     try:
         with admin.connect() as conn:
@@ -126,9 +133,7 @@ def test_bootstrap_adopts_an_already_initialized_database(legacy_db: PgUrls) -> 
 @pytest.mark.integration
 def test_fresh_database_bootstrap_then_migrate_is_locked_down(empty_db: PgUrls) -> None:
     """Orden real de un despliegue nuevo (independiente del resto de pruebas)."""
-    bootstrap_roles(
-        empty_db.admin, empty_db.app_password, empty_db.migrator_password, [empty_db.database]
-    )
+    bootstrap_roles(*empty_db.bootstrap_args(), [empty_db.database])
     command.upgrade(alembic_config(empty_db.migrator), "head")
     admin = create_engine(empty_db.admin)
     try:

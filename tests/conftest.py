@@ -11,6 +11,7 @@ from marketpilot.core.config import Environment, Settings
 from marketpilot.db.bootstrap import bootstrap_roles
 from marketpilot.main import create_app
 
+from .e22b import seeder  # noqa: F401  (fixture compartida)
 from .pg import PgUrls, alembic_config, load_pg_urls, owner_engine, require_test_database_name
 
 # URL sintáctica válida que apunta a un puerto cerrado: sirve para pruebas sin base de datos.
@@ -32,7 +33,7 @@ def client() -> Iterator[TestClient]:
 def pg() -> PgUrls:
     """Base de pruebas real con roles creados por el bootstrap y migraciones aplicadas."""
     urls = load_pg_urls()
-    bootstrap_roles(urls.admin, urls.app_password, urls.migrator_password, [urls.database])
+    bootstrap_roles(*urls.bootstrap_args(), [urls.database])
     command.upgrade(alembic_config(urls.migrator), "head")
     return urls
 
@@ -77,6 +78,10 @@ def empty_db(pg: PgUrls) -> Iterator[PgUrls]:
             )
             conn.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
         admin.dispose()
+
+
+ISSUER_A = "https://issuer-a.example.invalid"
+ISSUER_B = "https://issuer-b.example.invalid"
 
 
 @dataclass(frozen=True)
@@ -128,8 +133,15 @@ def world(pg: PgUrls) -> Iterator[World]:
             (w.orphan, "orphan"),
         ):
             conn.execute(
-                text("INSERT INTO users (id, idp_subject, email) VALUES (:i, :s, :e)"),
-                {"i": uid, "s": f"synthetic|{uid}", "e": f"{label}-{_hex()}@example.invalid"},
+                text(
+                    "INSERT INTO users (id, idp_issuer, idp_subject, email) VALUES (:i, :iss, :s, :e)"
+                ),
+                {
+                    "i": uid,
+                    "iss": ISSUER_A,
+                    "s": f"synthetic|{uid}",
+                    "e": f"{label}-{_hex()}@example.invalid",
+                },
             )
         for tid, uid, role in (
             (w.tenant_a, w.owner_a, "owner"),

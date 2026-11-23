@@ -6,6 +6,7 @@ corrige atributos, membresías, propiedad de objetos y privilegios por defecto.
 
 Uso:  python -m marketpilot.db.bootstrap
 Entorno: MARKETPILOT_ADMIN_DATABASE_URL, MP_APP_PASSWORD, MP_MIGRATOR_PASSWORD,
+         MP_AUTH_PASSWORD, MP_PROVISIONER_PASSWORD,
          MARKETPILOT_BOOTSTRAP_DATABASES (opcional, lista separada por comas).
 """
 
@@ -18,7 +19,13 @@ import psycopg
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
-from marketpilot.db.roles import APP_ROLE, MIGRATOR_ROLE, OWNER_ROLE
+from marketpilot.db.roles import (
+    APP_ROLE,
+    AUTH_ROLE,
+    MIGRATOR_ROLE,
+    OWNER_ROLE,
+    PROVISIONER_ROLE,
+)
 
 logger = logging.getLogger("marketpilot.bootstrap")
 
@@ -59,7 +66,11 @@ def _set_password(cur: psycopg.Cursor[tuple[object, ...]], name: str, password: 
 
 
 def _bootstrap_cluster(
-    conn: psycopg.Connection[tuple[object, ...]], app_password: str, migrator_password: str
+    conn: psycopg.Connection[tuple[object, ...]],
+    app_password: str,
+    migrator_password: str,
+    auth_password: str,
+    provisioner_password: str,
 ) -> None:
     with conn.cursor() as cur:
         _ensure_role(cur, OWNER_ROLE, login=False)
@@ -67,25 +78,30 @@ def _bootstrap_cluster(
         _ensure_role(cur, APP_ROLE, login=True)
         _set_password(cur, MIGRATOR_ROLE, migrator_password)
         _set_password(cur, APP_ROLE, app_password)
+        _ensure_role(cur, AUTH_ROLE, login=True)
+        _ensure_role(cur, PROVISIONER_ROLE, login=True)
+        _set_password(cur, AUTH_ROLE, auth_password)
+        _set_password(cur, PROVISIONER_ROLE, provisioner_password)
         # El migrador puede asumir mp_owner (SET ROLE) pero no hereda sus privilegios.
         cur.execute(
             sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
                 sql.Identifier(OWNER_ROLE), sql.Identifier(MIGRATOR_ROLE)
             )
         )
-        # mp_app no debe pertenecer a ningún rol: se revoca cualquier membresía existente.
-        cur.execute(
-            "SELECT r.rolname FROM pg_auth_members m "
-            "JOIN pg_roles r ON r.oid = m.roleid JOIN pg_roles u ON u.oid = m.member "
-            "WHERE u.rolname = %s",
-            (APP_ROLE,),
-        )
-        for (granted,) in cur.fetchall():
+        # mp_app, mp_auth y mp_provisioner no pertenecen a ningún rol: se revoca toda membresía.
+        for role in (APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE):
             cur.execute(
-                sql.SQL("REVOKE {} FROM {}").format(
-                    sql.Identifier(str(granted)), sql.Identifier(APP_ROLE)
-                )
+                "SELECT r.rolname FROM pg_auth_members m "
+                "JOIN pg_roles r ON r.oid = m.roleid JOIN pg_roles u ON u.oid = m.member "
+                "WHERE u.rolname = %s",
+                (role,),
             )
+            for (granted,) in cur.fetchall():
+                cur.execute(
+                    sql.SQL("REVOKE {} FROM {}").format(
+                        sql.Identifier(str(granted)), sql.Identifier(role)
+                    )
+                )
 
 
 def _bootstrap_database(admin_url: str, database: str) -> None:
@@ -93,8 +109,12 @@ def _bootstrap_database(admin_url: str, database: str) -> None:
         db = sql.Identifier(database)
         cur.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(db))
         cur.execute(
-            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}").format(
-                db, sql.Identifier(APP_ROLE), sql.Identifier(MIGRATOR_ROLE)
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}, {}, {}").format(
+                db,
+                sql.Identifier(APP_ROLE),
+                sql.Identifier(MIGRATOR_ROLE),
+                sql.Identifier(AUTH_ROLE),
+                sql.Identifier(PROVISIONER_ROLE),
             )
         )
 
@@ -107,6 +127,8 @@ def _bootstrap_database(admin_url: str, database: str) -> None:
         cur.execute(sql.SQL("ALTER SCHEMA public OWNER TO {}").format(owner))
         cur.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
         cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(app))
+        for role in (AUTH_ROLE, PROVISIONER_ROLE):
+            cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(role)))
 
         # Bases ya inicializadas: pasar a mp_owner los objetos que no sean de extensiones.
         cur.execute(
@@ -169,20 +191,33 @@ def _bootstrap_database(admin_url: str, database: str) -> None:
         cur.execute("SELECT to_regclass('public.alembic_version') IS NOT NULL")
         row = cur.fetchone()
         if row is not None and row[0]:
-            cur.execute(sql.SQL("REVOKE ALL ON TABLE public.alembic_version FROM {}").format(app))
+            for role in (APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE):
+                cur.execute(
+                    sql.SQL("REVOKE ALL ON TABLE public.alembic_version FROM {}").format(
+                        sql.Identifier(role)
+                    )
+                )
 
 
 def bootstrap_roles(
     admin_url: str,
     app_password: str,
     migrator_password: str,
+    auth_password: str,
+    provisioner_password: str,
     databases: Sequence[str] | None = None,
 ) -> None:
-    """Crea o corrige roles y privilegios. Idempotente."""
-    _check_password("MP_APP_PASSWORD", app_password)
-    _check_password("MP_MIGRATOR_PASSWORD", migrator_password)
-    if app_password == migrator_password:
-        raise ValueError("Las contraseñas de mp_app y mp_migrator deben ser distintas")
+    """Crea o corrige roles y privilegios. Idempotente. Cada rol tiene su propia credencial."""
+    passwords = {
+        "MP_APP_PASSWORD": app_password,
+        "MP_MIGRATOR_PASSWORD": migrator_password,
+        "MP_AUTH_PASSWORD": auth_password,
+        "MP_PROVISIONER_PASSWORD": provisioner_password,
+    }
+    for label, value in passwords.items():
+        _check_password(label, value)
+    if len(set(passwords.values())) != len(passwords):
+        raise ValueError("Las contraseñas de los cuatro roles con login deben ser distintas")
     targets = list(databases) if databases else []
     if not targets:
         default_db = make_url(admin_url).database
@@ -191,7 +226,9 @@ def bootstrap_roles(
         targets = [default_db]
 
     with psycopg.connect(_conninfo(admin_url), autocommit=True) as conn:
-        _bootstrap_cluster(conn, app_password, migrator_password)
+        _bootstrap_cluster(
+            conn, app_password, migrator_password, auth_password, provisioner_password
+        )
     for database in targets:
         _bootstrap_database(admin_url, database)
     logger.info("Bootstrap de roles completado en %d base(s) de datos", len(targets))
@@ -202,6 +239,8 @@ def main() -> int:
     admin_url = os.environ.get("MARKETPILOT_ADMIN_DATABASE_URL", "")
     app_pw = os.environ.get("MP_APP_PASSWORD", "")
     migrator_pw = os.environ.get("MP_MIGRATOR_PASSWORD", "")
+    auth_pw = os.environ.get("MP_AUTH_PASSWORD", "")
+    provisioner_pw = os.environ.get("MP_PROVISIONER_PASSWORD", "")
     if not admin_url:
         logger.error("Falta MARKETPILOT_ADMIN_DATABASE_URL")
         return 2
@@ -209,7 +248,9 @@ def main() -> int:
         d.strip() for d in os.environ.get("MARKETPILOT_BOOTSTRAP_DATABASES", "").split(",")
     ]
     try:
-        bootstrap_roles(admin_url, app_pw, migrator_pw, [d for d in databases if d])
+        bootstrap_roles(
+            admin_url, app_pw, migrator_pw, auth_pw, provisioner_pw, [d for d in databases if d]
+        )
     except (ValueError, psycopg.Error) as exc:
         # No se imprime la URL ni las contraseñas.
         logger.error("Bootstrap fallido: %s", type(exc).__name__)
