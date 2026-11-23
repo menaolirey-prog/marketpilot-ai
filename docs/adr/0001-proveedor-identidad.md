@@ -37,7 +37,7 @@ Leyenda: ✔ confirmado en fuente oficial · ? NO CONFIRMADO.
 El backend implementa **solo** esta interfaz; cambiar de proveedor es configuración:
 - Configuración: `issuer`, `audience`, `jwks_uri` (derivado del discovery), algoritmos permitidos.
 - Validación: firma por JWKS con lista cerrada `RS256`/`ES256` (rechazar `none` y `HS*`), `iss`, `aud`, `exp`, `nbf`; caché del JWKS con refresco ante `kid` desconocido y límite de frecuencia.
-- Identidad usada: solo `sub` (y `email`/`email_verified` informativos). Se almacena `users(idp_issuer, idp_subject)` único.
+- Identidad usada: el par **(`iss`, `sub`)** (y `email`/`email_verified` informativos). Se almacena `users(idp_issuer, idp_subject)` con unicidad conjunta (migración 0004, E2.2-b). El `sub` solo es único dentro de su emisor (OIDC Core §2): dos emisores pueden reutilizar el mismo `sub` y son personas distintas. El `iss` debe provenir de la lista de emisores configurada, comparado como cadena exacta (`https://…`, sin normalizar). El correo **nunca** identifica ni autentica a nadie y no es único.
 - **No** se usan claims de tenant, rol u organización del token para autorizar; la membresía se resuelve en nuestra BD (T-AUTH y T-ISO de la arquitectura).
 - Frontend: Authorization Code + PKCE (S256) con una librería OIDC genérica, sin SDK propietario.
 - Pruebas de E2: tokens y JWKS **generados localmente**, sin proveedor real ni red.
@@ -50,4 +50,6 @@ El backend implementa **solo** esta interfaz; cambiar de proveedor es configurac
 5. Decisión formal del responsable técnico.
 
 ## Consecuencias
-Tenant y rol bajo control propio y auditable; el riesgo de dependencia se limita a la migración de `idp_subject`.
+Tenant y rol bajo control propio y auditable; el riesgo de dependencia se limita a la migración del par `(idp_issuer, idp_subject)`.
+
+*Enmienda E2.2-b:* la identidad pasa de `sub` a `(iss, sub)`; el PostgreSQL de la capa de autenticación (rol `mp_auth`) es un componente de confianza que solo recibe pares ya verificados criptográficamente (ver `docs/e2/E2.2b-identidad-aprovisionamiento.md`).
