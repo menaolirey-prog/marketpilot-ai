@@ -235,6 +235,15 @@ class CampaignService:
         expected_version: int, key: str | None, feedback: str | None,
     ) -> bool:  # fmt: skip
         with tenant_transaction(self._engine, tenant_id, actor) as conn:
+            if (
+                actor.role == "viewer"
+            ):  # el lector no tiene comandos: respuesta clara (sin bloqueo de fila)
+                exists = conn.execute(
+                    text("SELECT 1 FROM campaigns WHERE id = :i"), {"i": campaign_id}
+                ).scalar_one_or_none()
+                raise CampaignError(
+                    403 if exists else 404, "insufficient_role" if exists else "campaign_not_found"
+                )
             c = self._lock(conn, campaign_id)
             if key:
                 ev = conn.execute(
