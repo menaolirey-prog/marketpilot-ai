@@ -189,6 +189,11 @@ input {
   gap: 0.25rem;
   border-bottom: 1px solid var(--border);
   margin-bottom: 1.25rem;
+  overflow-x: auto; /* en móvil las pestañas se desplazan dentro de la barra, no la página */
+}
+.tabs button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .tabs button {
   font: inherit;
@@ -553,4 +558,9 @@ label.check {
 }
 h4 {
   margin: 1rem 0 0.4rem;
+}
+/* Los elementos de rejilla no deben ensancharse por tablas internas (estas se desplazan en su contenedor). */
+.detail > *,
+.grid > * {
+  min-width: 0;
 }
