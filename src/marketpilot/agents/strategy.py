@@ -27,10 +27,13 @@ Reglas obligatorias:
 - "verified_facts": solo hechos presentes en DATOS_KB, cada uno con su kb_version_id exacto.
 - "hypotheses": supuestos sin verificar, con cómo validarlos. Las recomendaciones van en "recommendations".
 - No inventes datos de mercado, tasas de conversión, resultados, presupuestos históricos ni cifras objetivo.
-  No escribas cifras que no aparezcan en DATOS_KB o en el BRIEF (excepto los importes de budget_allocation).
-- Esto vale para TODOS los campos de texto (incluidos kpis, hypotheses, recommendations y rationale): nada de
-  porcentajes, plazos, años, fechas, cantidades, metas ni listas numeradas con cifras propias. Si una cifra no
-  aparece literalmente en DATOS_KB o en el BRIEF, exprésalo sin números o anótalo en "missing_information".
+- Cifras PERMITIDAS en cualquier campo de texto: (a) las que aparecen literalmente en DATOS_KB (precios,
+  duraciones, fechas, características) o en el BRIEF (presupuesto, objetivo, plazos) y (b) los importes que
+  propones en budget_allocation (son PROPUESTAS, no resultados). Puedes y debes citarlas cuando sean útiles.
+- Cualquier OTRA cifra está prohibida en TODOS los campos de texto (incluidos kpis, hypotheses,
+  recommendations y rationale): porcentajes, tasas, plazos, años, cantidades, metas o listas numeradas
+  propias. Si te falta una cifra, exprésalo sin números o anótalo en "missing_information".
+- "kpis": define qué medir y cómo medirlo; pon una meta numérica solo si el BRIEF la indica.
 - "budget_allocation": reparto PROPUESTO del presupuesto del brief solo entre los canales del brief; la suma debe
   ser exactamente el presupuesto. Si el brief no tiene presupuesto, déjalo vacío. "budget_basis" = "propuesta".
 - "channels" solo puede contener canales del brief. Lo que falte, decláralo en "missing_information".
