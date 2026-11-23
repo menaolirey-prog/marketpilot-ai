@@ -105,10 +105,13 @@ class GeminiProvider:
             text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
         except (KeyError, IndexError, TypeError):
             raise ProviderCallError("BAD_RESPONSE") from None
-        if candidate.get("finishReason") == "MAX_TOKENS" or not text.strip():
+        reason = candidate.get("finishReason")
+        if reason not in (None, "STOP", "MAX_TOKENS"):
+            raise ProviderCallError(
+                "BLOCKED_OR_FAILED"
+            )  # SAFETY, RECITATION, etc.: no se usa la salida
+        if reason == "MAX_TOKENS" or not text.strip():
             raise IncompleteOutputError()
-        if candidate.get("finishReason") not in (None, "STOP"):
-            raise ProviderCallError("BLOCKED_OR_FAILED")
         usage: Mapping[str, Any] = data.get("usageMetadata") or {}
         return LlmResponse(
             text, _int(usage.get("promptTokenCount")), _int(usage.get("candidatesTokenCount")), None

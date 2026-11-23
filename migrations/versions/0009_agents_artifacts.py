@@ -139,7 +139,8 @@ def upgrade() -> None:
             CONSTRAINT artifacts_body_object CHECK (jsonb_typeof(body) = 'object'),
             CONSTRAINT artifacts_agent_has_run CHECK (source <> 'agent' OR llm_run_id IS NOT NULL),
             CONSTRAINT artifacts_human_has_author CHECK (source <> 'human_edit' OR created_by IS NOT NULL),
-            CONSTRAINT artifacts_approved_pair CHECK ((status = 'aprobado') = (approved_by IS NOT NULL AND approved_at IS NOT NULL)),
+            CONSTRAINT artifacts_approved_pair CHECK ((approved_by IS NULL) = (approved_at IS NULL)
+                AND (status <> 'aprobado' OR approved_by IS NOT NULL) AND (status <> 'borrador' OR approved_by IS NULL)),
             CONSTRAINT artifacts_approver_not_editor CHECK (approved_by IS NULL OR approved_by IS DISTINCT FROM created_by)
         )
         """
@@ -211,6 +212,10 @@ def upgrade() -> None:
                     OR (OLD.status = 'aprobado' AND NEW.status = 'reemplazado')
                     OR (OLD.status = NEW.status AND NEW.approved_by IS NOT DISTINCT FROM OLD.approved_by)) THEN
                 RAISE EXCEPTION 'camp_err:artifact_invalid_transition';
+            END IF;
+            IF NOT (OLD.status = 'borrador' AND NEW.status = 'aprobado')
+               AND (NEW.approved_by, NEW.approved_at) IS DISTINCT FROM (OLD.approved_by, OLD.approved_at) THEN
+                RAISE EXCEPTION 'camp_err:artifact_is_immutable';
             END IF;
             IF NEW.status = 'aprobado' AND OLD.status = 'borrador' THEN
                 IF app_actor_user() IS NOT NULL AND NEW.approved_by IS DISTINCT FROM app_actor_user() THEN

@@ -125,7 +125,17 @@ class Seeder:
                 {"t": self.tenants},
             ).scalars()
             users = list({*self.users, *extra})
-            for camp_table in ("llm_runs", "campaign_kb_refs", "campaign_events", "campaigns"):
+            conn.execute(
+                text("DELETE FROM llm_provider_usage")
+            )  # global: solo existe en la BD de pruebas
+            for camp_table in (
+                "claim_checks",
+                "campaign_artifacts",
+                "llm_runs",
+                "campaign_kb_refs",
+                "campaign_events",
+                "campaigns",
+            ):
                 conn.execute(
                     text(f"DELETE FROM {camp_table} WHERE tenant_id = ANY(:t)"), {"t": self.tenants}
                 )
