@@ -683,7 +683,13 @@ def test_rejected_strategy_reports_only_the_unsupported_numbers(
     assert_content_never_ran(results, opener)
     strategy = results[0]
     assert strategy.outcome == "estructura_invalida"
-    assert strategy.detail == "cifra_no_sustentada [cifras: 3, 12.5, 97]"
+    assert strategy.detail == (
+        "cifra_no_sustentada [summary: 97 (porcentaje_no_respaldado); "
+        "summary: 12.5 (porcentaje_no_respaldado); summary: 3 (cifra_no_respaldada)]"
+    )
+    assert strategy.findings[0] == {
+        "ruta": "summary", "cifra": "97", "categoria": "porcentaje", "codigo": "porcentaje_no_respaldado",
+    }  # fmt: skip
     assert "Garantizamos" not in vr.report(results, {}, [])  # nunca el texto de la respuesta
     assert_no_leaks(results)
 
@@ -695,11 +701,11 @@ def test_unsupported_numbers_are_capped_and_valid_plans_have_none() -> None:
     assert strategy_agent.unsupported_numbers(plan, CTX) == []
     many = plan.model_copy(update={"summary": " ".join(str(1000 + i) for i in range(25))})
     found = strategy_agent.unsupported_numbers(many, CTX)
-    assert len(found) == strategy_agent.MAX_REPORTED_NUMBERS and found == sorted(found, key=float)
+    assert found == [str(1000 + i) for i in range(strategy_agent.MAX_REPORTED_NUMBERS)]
     assert strategy_agent.check(many, CTX) == ["cifra_no_sustentada"]
 
 
 def test_strategy_prompt_forbids_own_figures_in_every_text_field() -> None:
     system, _ = strategy_agent.build_prompt(CTX)
-    assert strategy_agent.PROMPT_VERSION == "strategy@2"
+    assert strategy_agent.PROMPT_VERSION == "strategy@3"
     assert "TODOS los campos de texto" in system and "porcentajes" in system
