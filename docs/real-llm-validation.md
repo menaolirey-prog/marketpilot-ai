@@ -19,7 +19,7 @@ Documentación oficial revisada y reconfirmada el 2026-11-23. Las páginas de Ge
 
 ## 2. Ajustes hechos a los adaptadores (sin llamadas reales)
 - Gemini: ya no envía `temperature` (desaconsejado en Gemini 3.x); cuenta `thoughtsTokenCount` como salida; `maxOutputTokens` incluye el razonamiento.
-- Errores HTTP clasificados sin propagar el cuerpo: 429 → cuota; 401 / clave inválida → autenticación; 404, `model_not_found`, `model_permission…` → modelo no autorizado; `json_validate_failed` → estructura inválida.
+- Errores HTTP clasificados sin propagar el cuerpo: 429 → cuota; 401 / clave inválida → autenticación; 404, `model_not_found`, `model_permission…` → modelo no autorizado; `json_validate_failed` → estructura inválida; 5xx → `UNAVAILABLE`. Se registra el código HTTP exacto (p. ej. 503) como entero; nunca el cuerpo, las cabeceras, el prompt ni la clave. Un timeout al conectar se clasifica como `TIMEOUT`.
 - Groq: `max_completion_tokens` (el parámetro vigente; incluye razonamiento de gpt-oss).
 
 ## 3. Configuración (sin pegar claves en ninguna conversación ni en la terminal visible)
@@ -66,6 +66,7 @@ MARKETPILOT_RUN_EXTERNAL_LLM_TESTS=1 uv run python -m marketpilot.evaluation.val
 
 - **Secuencial**, una solicitud cada vez; si la siguiente no cabe en el tope por minuto, se **espera** a que se libere la ventana (en Groq, la segunda llamada espera ~60 s).
 - **Sin reintentos** automáticos; **un 429 detiene toda la prueba** (también el proveedor pendiente).
+- **El contenido depende de la estrategia:** si la llamada de estrategia falla por cualquier motivo (HTTP 5xx, timeout, red, JSON inválido o incompleto, reglas, topes), el proveedor se detiene y `content` queda `omitido` con el motivo, sin consumir otra solicitud de la cuota.
 - **Sin fallback:** nunca otro modelo, otro proveedor ni plan de pago; si la política indica otro modelo, no se llama.
 - **Sin herramientas** (`tools`, búsqueda, ejecución de código).
 - Presupuesto interno: 20 000 tokens por proveedor; registro de tokens reales, latencia y esperas.
@@ -82,6 +83,7 @@ MARKETPILOT_RUN_EXTERNAL_LLM_TESTS=1 uv run python -m marketpilot.evaluation.val
 | `modelo_no_autorizado` | El modelo no está disponible para esa clave/plan | Parar; revisar consola |
 | `autenticacion` | Clave inválida o sin permisos | Revisar la clave en el `.env` |
 | `no_habilitado` / `presupuesto_excedido` | Guardas internas (modelo distinto del perfil, tope de entrada/salida o por minuto) | Ajustar configuración |
+| `omitido` | El contenido no se pidió porque no hubo un StrategyPlan válido; el motivo y el código HTTP (si lo hubo) están en la fila de `strategy` | Revisar la causa de la estrategia; no reintentar en masa |
 
 El informe incluye tokens reales informados por el proveedor, latencia, hallazgos y una comprobación **básica** del español (heurística); la calidad final la decide una persona.
 

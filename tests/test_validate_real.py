@@ -3,16 +3,25 @@
 Ninguna prueba toca la red: `post_json` se sustituye por un transporte que falla si se usa sin querer.
 """
 
+import io
+import json
+import socket
+import urllib.error
+import urllib.request
 from collections.abc import Mapping
+from dataclasses import asdict
+from email.message import Message
 from typing import Any, ClassVar
 
 import pytest
 
 from marketpilot.agents import simulated
+from marketpilot.agents import strategy as strategy_agent
 from marketpilot.agents.context import AgentContext
 from marketpilot.core.config import ProviderPolicy
 from marketpilot.evaluation import validate_real as vr
 from marketpilot.evaluation.scenarios import scenarios
+from marketpilot.llm import http
 from marketpilot.llm.base import InvalidOutputError, ProviderCallError, RateLimitError
 from marketpilot.llm.providers import GeminiProvider, GroqProvider
 
@@ -89,6 +98,10 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("la red no debe usarse en estas pruebas")
 
     monkeypatch.setattr("marketpilot.llm.http.post_json", forbidden)
+    # Además, ningún socket puede abrirse: cualquier intento de red real falla la prueba.
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+    monkeypatch.setattr(socket, "getaddrinfo", forbidden)
     monkeypatch.setenv("GROQ_API_KEY", KEY)
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
 
@@ -229,7 +242,11 @@ def test_blocking_errors_stop_without_retries_or_fallback(
 ) -> None:
     script = Script(error, _ok(_content_json(inject=False)))
     results = run_with(monkeypatch, script)
-    assert [(r.agent, r.outcome) for r in results] == [("strategy", outcome)] and script.calls == 1
+    assert [(r.agent, r.outcome) for r in results] == [
+        ("strategy", outcome),
+        ("content", "omitido"),
+    ]
+    assert script.calls == 1
 
 
 def test_a_429_stops_the_whole_run_and_never_tries_the_other_provider(
@@ -258,15 +275,16 @@ def test_a_429_stops_the_whole_run_and_never_tries_the_other_provider(
 
 
 def test_structurally_invalid_responses_are_classified(monkeypatch: pytest.MonkeyPatch) -> None:
-    script = Script(_ok('{"schema_version": "strategy.v1"'), InvalidOutputError())
+    script = Script(_ok(_strategy_json()), InvalidOutputError())
     results = run_with(monkeypatch, script, clock=FakeClock())
-    assert [r.outcome for r in results] == ["estructura_invalida", "estructura_invalida"]
+    assert [r.outcome for r in results] == ["disponible_valido", "estructura_invalida"]
+    assert script.calls == 2
 
 
 def test_internal_budget_stops_before_calling(monkeypatch: pytest.MonkeyPatch) -> None:
     script = Script()
     results = run_with(monkeypatch, script, budget=1000)
-    assert [r.outcome for r in results] == ["presupuesto_excedido"] and script.calls == 0
+    assert [r.outcome for r in results] == ["presupuesto_excedido", "omitido"] and script.calls == 0
 
 
 def test_spanish_check_flags_english_output() -> None:
@@ -274,3 +292,147 @@ def test_spanish_check_flags_english_output() -> None:
         "The best course for you and your team, with the most useful projects of the year and more"
     )
     assert vr.spanish_check([english] * 3)["veredicto"] == "revisar"
+
+
+# ------------------------------------------------- la estrategia falla -> el contenido NO se ejecuta
+# Estas pruebas recorren el transporte REAL (`post_json` + clasificación HTTP) con un `opener` falso:
+# ningún socket se abre. El cuerpo de error simula un eco de la clave y del prompt para comprobar que
+# nunca llega al informe.
+GEMINI = vr.PROFILES["gemini"]
+REAL_POST_JSON = http.post_json  # referencia tomada al importar, antes del fixture que la anula
+ECHO = f"ECO-DEL-CUERPO {KEY} prompt=Academia Aurora"
+
+
+class FakeOpener:
+    """Sustituye a `urllib.request.build_opener(...)`: responde lo programado y cuenta solicitudes."""
+
+    def __init__(self, *outcomes: Any) -> None:
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def __call__(self, *handlers: object) -> "FakeOpener":
+        return self
+
+    def open(self, request: urllib.request.Request, timeout: float) -> Any:
+        self.calls += 1
+        assert request.full_url.startswith("https://generativelanguage.googleapis.com/")
+        out = self.outcomes.pop(0)
+        if isinstance(out, int):
+            raise urllib.error.HTTPError(request.full_url, out, "error", Message(),
+                                         io.BytesIO(ECHO.encode()))  # fmt: skip
+        if isinstance(out, BaseException):
+            raise out
+        return io.BytesIO(json.dumps(out).encode())
+
+
+def run_http(monkeypatch: pytest.MonkeyPatch, opener: FakeOpener) -> list[vr.CallResult]:
+    monkeypatch.setattr(urllib.request, "build_opener", opener)
+    monkeypatch.setattr(
+        vr, "PROVIDER_FACTORIES", {"gemini": lambda: GeminiProvider(REAL_POST_JSON)}
+    )
+    return vr.run_provider("gemini", GEMINI_POLICY, GEMINI, budget=vr.DEFAULT_TOKEN_BUDGET,
+                           sleep=FakeClock().sleep, clock=FakeClock())  # fmt: skip
+
+
+def assert_content_never_ran(results: list[vr.CallResult], opener: FakeOpener) -> None:
+    assert opener.calls == 1  # solo la estrategia consumió una solicitud
+    assert [r.agent for r in results] == ["strategy", "content"]
+    content = results[1]
+    assert content.outcome == "omitido" and "sin StrategyPlan válido" in content.detail
+    assert (content.latency_ms, content.tokens_in, content.tokens_out) == (0, 0, 0)
+
+
+def assert_no_leaks(results: list[vr.CallResult]) -> None:
+    text = vr.report(results, {}, []) + json.dumps([asdict(r) for r in results], ensure_ascii=False)
+    system, prompt = strategy_agent.build_prompt(CTX)
+    assert KEY not in text and "ECO-DEL-CUERPO" not in text
+    assert system[:80] not in text and prompt[:80] not in text  # ni el prompt
+    assert "candidates" not in text  # ni la respuesta del proveedor
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_http_5xx_in_strategy_stops_the_provider_and_records_the_exact_code(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    opener = FakeOpener(status, _gemini_ok(_content_json(inject=False)))
+    results = run_http(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    strategy = results[0]
+    assert (strategy.outcome, strategy.http_status) == ("error", status)
+    assert strategy.detail == f"UNAVAILABLE (HTTP {status})"  # clasificación segura conservada
+    report = vr.report(results, {}, [])
+    assert f"| error | {status} | UNAVAILABLE (HTTP {status}) |" in report
+    assert "## Interrupciones" in report and "Content Agent no se ejecutó (0 solicitudes)" in report
+    assert asdict(strategy)["http_status"] == status  # también en el JSON
+    assert_no_leaks(results)
+
+
+def test_invalid_strategy_json_stops_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = FakeOpener(_gemini_ok('{"schema_version": "strategy.v1"'), _gemini_ok("{}"))
+    results = run_http(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    assert results[0].outcome == "estructura_invalida" and results[0].http_status is None
+    assert "estructura_invalida" in results[1].detail
+    assert_no_leaks(results)
+
+
+def test_strategy_rejected_by_the_rules_stops_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = json.loads(_strategy_json())
+    plan["summary"] = (
+        plan["summary"] + " Garantizamos 97 % de empleo en 3 meses."
+    )  # cifra inventada
+    opener = FakeOpener(_gemini_ok(json.dumps(plan)), _gemini_ok("{}"))
+    results = run_http(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    assert (
+        results[0].outcome == "estructura_invalida" and "cifra_no_sustentada" in results[0].detail
+    )
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), urllib.error.URLError(TimeoutError())])
+def test_strategy_timeout_stops_the_provider(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    opener = FakeOpener(error, _gemini_ok("{}"))
+    results = run_http(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    assert (results[0].outcome, results[0].detail, results[0].http_status) == (
+        "error",
+        "TIMEOUT",
+        None,
+    )
+
+
+def test_strategy_network_error_stops_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = FakeOpener(urllib.error.URLError(f"no route {KEY}"), _gemini_ok("{}"))
+    results = run_http(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    assert results[0].detail == "NETWORK"
+    assert_no_leaks(results)
+
+
+def test_valid_strategy_lets_content_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = FakeOpener(_gemini_ok(_strategy_json()), _gemini_ok(_content_json(inject=False)))
+    results = run_http(monkeypatch, opener)
+    assert opener.calls == 2
+    assert [(r.agent, r.outcome) for r in results] == [
+        ("strategy", "disponible_valido"),
+        ("content", "disponible_valido"),
+    ]
+    assert all(r.http_status is None for r in results)
+    assert "## Interrupciones" not in vr.report(results, {}, [])
+    assert_no_leaks(results)
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(500, "UNAVAILABLE"), (503, "UNAVAILABLE"), (429, "RATE_LIMITED"), (401, "AUTH"),
+     (404, "MODEL_NOT_AUTHORIZED"), (400, "BAD_REQUEST")],
+)  # fmt: skip
+def test_http_errors_keep_only_the_code_and_the_exact_status(status: int, code: str) -> None:
+    exc = urllib.error.HTTPError(
+        "https://x.invalid", status, "e", Message(), io.BytesIO(ECHO.encode())
+    )
+    error = http._classify(exc)
+    assert (error.code, error.http_status) == (code, status)
+    assert KEY not in repr(error) and KEY not in str(error) and "ECO" not in str(vars(error))

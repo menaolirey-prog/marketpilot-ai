@@ -7,17 +7,27 @@ from typing import Any, Protocol
 
 
 class LlmError(Exception):
-    """Error de ejecución LLM. Solo `code` (constante) es seguro de registrar y devolver."""
+    """Error de ejecución LLM. Solo `code` (constante) y `http_status` (entero) son seguros de registrar
+    y devolver: nunca se guarda el cuerpo, las cabeceras, el prompt ni la clave."""
 
     code = "LLM_ERROR"
     retryable = False
+    http_status: int | None = None  # código HTTP exacto del proveedor (p. ej. 503), si lo hubo
 
-    def __init__(self, code: str | None = None, *, retryable: bool | None = None) -> None:
+    def __init__(
+        self,
+        code: str | None = None,
+        *,
+        retryable: bool | None = None,
+        http_status: int | None = None,
+    ) -> None:
         super().__init__(code or self.code)
         if code:
             self.code = code
         if retryable is not None:
             self.retryable = retryable
+        if http_status is not None:
+            self.http_status = http_status
 
 
 class LlmTimeoutError(LlmError):
