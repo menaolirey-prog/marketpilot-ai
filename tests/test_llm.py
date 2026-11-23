@@ -22,7 +22,7 @@ from marketpilot.llm.base import LlmBudgetError, LlmConfigError, LlmError, LlmIn
 from marketpilot.llm.mock import MockProvider, MockStep
 from marketpilot.llm.service import LlmService, period_of
 
-from .e22b import Seeder, assert_permission_denied, assert_rls_denied, rolled_back, sqlstate
+from .e22b import Seeder, assert_permission_denied, assert_rls_denied, rolled_back
 from .pg import PgUrls, app_engine
 
 pytestmark = pytest.mark.integration
@@ -646,4 +646,3 @@ def test_catalog_audit_covers_the_llm_tables_and_detects_unsafe_changes(admin: E
         with rolled_back(admin) as conn:
             conn.execute(text(ddl))
             assert any(expected in v for v in audit_all(conn)), ddl
-    assert sqlstate  # utilidades importadas se usan en otros módulos

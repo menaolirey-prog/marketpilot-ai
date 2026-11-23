@@ -591,6 +591,7 @@ def test_no_security_definer_and_tenant_context_is_not_settable_by_functions(adm
         "kb_is_critical",
         "app_actor_is_system",
         "app_actor_has_role",
+        "campaign_event_allowed",
     }
 
 
