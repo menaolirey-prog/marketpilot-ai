@@ -315,11 +315,15 @@ class FakeOpener:
 
     def open(self, request: urllib.request.Request, timeout: float) -> Any:
         self.calls += 1
-        assert request.full_url.startswith("https://generativelanguage.googleapis.com/")
+        assert request.full_url.startswith(
+            ("https://generativelanguage.googleapis.com/", "https://api.groq.com/")
+        )
         out = self.outcomes.pop(0)
         if isinstance(out, int):
-            raise urllib.error.HTTPError(request.full_url, out, "error", Message(),
-                                         io.BytesIO(ECHO.encode()))  # fmt: skip
+            out = (out, ECHO)
+        if isinstance(out, tuple):  # (estado HTTP, cuerpo de error)
+            raise urllib.error.HTTPError(request.full_url, out[0], "error", Message(),
+                                         io.BytesIO(out[1].encode()))  # fmt: skip
         if isinstance(out, BaseException):
             raise out
         return io.BytesIO(json.dumps(out).encode())
@@ -359,9 +363,10 @@ def test_http_5xx_in_strategy_stops_the_provider_and_records_the_exact_code(
     assert_content_never_ran(results, opener)
     strategy = results[0]
     assert (strategy.outcome, strategy.http_status) == ("error", status)
-    assert strategy.detail == f"UNAVAILABLE (HTTP {status})"  # clasificación segura conservada
+    # Clasificación segura conservada; el cuerpo simulado no es JSON -> etiqueta fija.
+    assert strategy.detail == f"UNAVAILABLE (HTTP {status}, respuesta_no_json)"
     report = vr.report(results, {}, [])
-    assert f"| error | {status} | UNAVAILABLE (HTTP {status}) |" in report
+    assert f"| error | {status} | UNAVAILABLE (HTTP {status}, respuesta_no_json) |" in report
     assert "## Interrupciones" in report and "Content Agent no se ejecutó (0 solicitudes)" in report
     assert asdict(strategy)["http_status"] == status  # también en el JSON
     assert_no_leaks(results)
@@ -436,3 +441,94 @@ def test_http_errors_keep_only_the_code_and_the_exact_status(status: int, code: 
     error = http._classify(exc)
     assert (error.code, error.http_status) == (code, status)
     assert KEY not in repr(error) and KEY not in str(error) and "ECO" not in str(vars(error))
+
+
+# --------------------------------------------- códigos tipificados del proveedor (lista permitida)
+def _groq_error(code: object, type_: object = "permissions_error") -> str:
+    # Mensaje con eco de la clave y del prompt: nunca debe salir del clasificador.
+    return json.dumps({"error": {"message": ECHO, "type": type_, "code": code}})
+
+
+def run_http_groq(monkeypatch: pytest.MonkeyPatch, opener: FakeOpener) -> list[vr.CallResult]:
+    monkeypatch.setattr(urllib.request, "build_opener", opener)
+    monkeypatch.setattr(vr, "PROVIDER_FACTORIES", {"groq": lambda: GroqProvider(REAL_POST_JSON)})
+    return vr.run_provider("groq", POLICY, GROQ, budget=vr.DEFAULT_TOKEN_BUDGET,
+                           sleep=FakeClock().sleep, clock=FakeClock())  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["model_permission_blocked_org", "model_permission_blocked_project", "model_terms_required"],
+)
+def test_groq_403_model_block_is_reported_with_its_typed_code(
+    monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    opener = FakeOpener((403, _groq_error(code)), _ok(_content_json(inject=False)))
+    results = run_http_groq(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    strategy = results[0]
+    assert (strategy.outcome, strategy.http_status, strategy.provider_code) == (
+        "modelo_no_autorizado",
+        403,
+        code,
+    )
+    assert strategy.detail == f"MODEL_NOT_AUTHORIZED (HTTP 403, {code})"
+    assert asdict(strategy)["provider_code"] == code and code in vr.report(results, {}, [])
+    assert_no_leaks(results)
+
+
+def test_groq_403_with_unknown_code_keeps_only_the_allowed_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opener = FakeOpener((403, _groq_error(f"secreto_{KEY}")), _ok("{}"))
+    results = run_http_groq(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    assert (results[0].outcome, results[0].provider_code) == ("autenticacion", "permissions_error")
+    assert results[0].detail == "AUTH (HTTP 403, permissions_error)"
+    assert_no_leaks(results)
+
+
+@pytest.mark.parametrize(
+    ("body", "label"),
+    [
+        ("<html><body>403 Forbidden</body></html>", "respuesta_no_json"),
+        ("", "respuesta_vacia"),
+        ('{"detail": "x"}', "json_sin_error"),
+        (_groq_error("otro_codigo", "otro_tipo"), "codigo_no_reconocido"),
+    ],
+)
+def test_groq_403_without_a_typed_code_gets_a_fixed_label(
+    monkeypatch: pytest.MonkeyPatch, body: str, label: str
+) -> None:
+    opener = FakeOpener((403, body), _ok("{}"))
+    results = run_http_groq(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    assert (results[0].outcome, results[0].provider_code) == ("autenticacion", label)
+    assert_no_leaks(results)
+
+
+def test_gemini_status_is_captured_from_the_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = json.dumps({"error": {"code": 503, "message": ECHO, "status": "UNAVAILABLE"}})
+    opener = FakeOpener((503, body), _gemini_ok("{}"))
+    results = run_http(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    assert results[0].detail == "UNAVAILABLE (HTTP 503, unavailable)"
+    assert_no_leaks(results)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        json.dumps({"error": {"code": KEY, "type": ECHO, "status": ECHO}}),
+        json.dumps({"error": {"code": ["model_not_found"], "type": {"x": 1}, "status": 7}}),
+        json.dumps({"error": "texto libre " + ECHO}),
+        json.dumps([ECHO]),
+        ECHO,
+        "{" * 50,
+    ],
+)
+def test_provider_error_code_only_returns_allowlisted_values_or_fixed_labels(body: str) -> None:
+    labels = {"respuesta_vacia", "respuesta_no_json", "json_sin_error", "codigo_no_reconocido"}
+    code = http.provider_error_code(body)
+    assert code in http.PROVIDER_ERROR_CODES | labels
+    assert KEY not in code and "eco-del-cuerpo" not in code
