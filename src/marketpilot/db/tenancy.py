@@ -23,6 +23,7 @@ _SET_ACTOR = text(
     "SELECT set_config('app.actor_user_id', :user, true), set_config('app.actor_role', :role, true)"
 )
 _ROLES = frozenset({"owner", "admin", "editor", "approver", "viewer"})
+SYSTEM_ROLE = "system"
 
 
 @dataclass(frozen=True)
@@ -30,12 +31,21 @@ class Actor:
     """Usuario autenticado que actúa en el tenant. Lo construye solo la capa de autorización a
     partir de una membresía verificada; la base de datos lo vuelve a comprobar contra memberships."""
 
-    user_id: uuid.UUID
+    user_id: uuid.UUID | None
     role: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.user_id, uuid.UUID) or self.role not in _ROLES:
+        if self.user_id is None:
+            if self.role != SYSTEM_ROLE:
+                raise ValueError("actor inválido")
+        elif not isinstance(self.user_id, uuid.UUID) or self.role not in _ROLES:
             raise ValueError("actor inválido")
+
+    @classmethod
+    def system(cls) -> "Actor":
+        """Contexto del orquestador/servicio LLM (sin persona). Solo lo construye código del servidor;
+        ninguna ruta HTTP lo expone y las políticas de la BD limitan lo que puede hacer."""
+        return cls(None, SYSTEM_ROLE)
 
 
 @contextmanager
@@ -51,7 +61,10 @@ def tenant_transaction(
     with engine.begin() as conn:
         conn.execute(_SET_TENANT, {"tenant": str(tenant_id)})
         if actor is not None:
-            conn.execute(_SET_ACTOR, {"user": str(actor.user_id), "role": actor.role})
+            conn.execute(
+                _SET_ACTOR,
+                {"user": "" if actor.user_id is None else str(actor.user_id), "role": actor.role},
+            )
         yield conn
 
 

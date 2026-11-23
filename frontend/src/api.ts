@@ -125,10 +125,94 @@ export type EvidenceInput = {
   note?: string | null;
 };
 
+export type CampaignInput = {
+  name: string;
+  objective: string;
+  audience: string;
+  channels: string[];
+  budget_amount: string | null;
+  budget_currency: string | null;
+};
+
+export type Campaign = {
+  id: string;
+  name: string;
+  objective: string;
+  audience: string;
+  channels: string[];
+  budget_amount: string | null;
+  budget_currency: string | null;
+  state: string;
+  previous_state: string | null;
+  retry_count: number;
+  row_version: number;
+  created_by: string;
+  submitted_by: string | null;
+  last_error_code: string | null;
+  created_at: string;
+  updated_at: string;
+  state_changed_at: string;
+  needs_revalidation: boolean;
+  stale_reasons: string[];
+};
+
+export type CampaignDetail = Campaign & {
+  allowed_commands: string[];
+  kb_refs: { entry_id: string; version_id: string; kind: string; key: string; version_no: number; stale_reason: string | null }[];
+  events: { id: string; command: string; from_state: string; to_state: string; actor: string; row_version: number; payload: Record<string, unknown>; at: string }[];
+  simulated_generation: boolean;
+};
+
+export type LlmSettings = {
+  provider: string;
+  model: string;
+  endpoint: string | null;
+  max_tokens: number;
+  timeout_seconds: number;
+  max_retries: number;
+  has_secret: boolean;
+};
+
+export type LlmModel = { model: string; version: number; currency: string; unit_price_in: string; unit_price_out: string };
+
+export type LlmBudget = {
+  period: string;
+  limit_tokens: number | null;
+  limit_amount: string | null;
+  currency: string | null;
+  hard_stop: boolean;
+  used_tokens: number;
+  reserved_tokens: number;
+  used_amount: string;
+  reserved_amount: string;
+};
+
+export type LlmRun = {
+  id: string;
+  campaign_id: string | null;
+  agent: string;
+  model: string;
+  status: string;
+  error_code: string | null;
+  tokens_in: number;
+  tokens_out: number;
+  cost_estimate: string;
+  cost_actual: string | null;
+  currency: string | null;
+  latency_ms: number | null;
+  attempts: number;
+  created_at: string;
+};
+
+export type LlmUsage = { agent: string; runs: number; ok: number; tokens: number; cost_estimate: string };
+
 type Session = { token: string; tenantId?: string };
 
-async function request<T>(method: string, path: string, session: Session | null, body?: unknown): Promise<T> {
+export const newKey = (): string => crypto.randomUUID();
+
+async function request<T>(method: string, path: string, session: Session | null, body?: unknown, idempotencyKey?: string): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (session) {
     headers["Authorization"] = `Bearer ${session.token}`;
@@ -197,7 +281,53 @@ export const kb = {
   approvals: (s: Session) => request<KbEntry[]>("GET", `${kbBase}/approvals`, s),
 };
 
+export const campaigns = {
+  list: (s: Session) => request<Campaign[]>("GET", "/v1/campaigns", s),
+  get: (s: Session, id: string) => request<CampaignDetail>("GET", `/v1/campaigns/${id}`, s),
+  create: (s: Session, body: CampaignInput) => request<CampaignDetail>("POST", "/v1/campaigns", s, body, newKey()),
+  update: (s: Session, id: string, body: CampaignInput, expected: number) =>
+    request<CampaignDetail>("PATCH", `/v1/campaigns/${id}`, s, { ...body, expected_version: expected }),
+  command: (s: Session, id: string, command: string, expected: number, feedback?: string) =>
+    request<{ replay: boolean; campaign: CampaignDetail }>(
+      "POST",
+      `/v1/campaigns/${id}/commands`,
+      s,
+      feedback ? { command, expected_version: expected, feedback } : { command, expected_version: expected },
+      newKey(),
+    ),
+};
+
+export const llm = {
+  settings: (s: Session) => request<LlmSettings | null>("GET", "/v1/llm/settings", s),
+  putSettings: (s: Session, body: Omit<LlmSettings, "has_secret"> & { secret_ref?: string | null }) =>
+    request<LlmSettings>("PUT", "/v1/llm/settings", s, body),
+  models: (s: Session) => request<LlmModel[]>("GET", "/v1/llm/models", s),
+  budget: (s: Session) => request<LlmBudget | null>("GET", "/v1/llm/budget", s),
+  putBudget: (s: Session, body: { limit_tokens: number | null; limit_amount: string | null; currency: string | null; hard_stop: boolean }) =>
+    request<LlmBudget>("PUT", "/v1/llm/budget", s, body),
+  runs: (s: Session) => request<LlmRun[]>("GET", "/v1/llm/runs", s),
+  usage: (s: Session) => request<LlmUsage[]>("GET", "/v1/llm/usage", s),
+  probe: (s: Session) => request<{ run_id: string; status: string }>("POST", "/v1/llm/probe", s, undefined, newKey()),
+};
+
 const MESSAGES: Record<string, string> = {
+  campaign_not_found: "La campaña no existe o no tienes acceso.",
+  stale_version: "La campaña cambió mientras la mirabas. Recarga y vuelve a intentarlo.",
+  invalid_transition: "Esa acción no está permitida en el estado actual.",
+  revalidation_required: "Una fuente de la base de conocimiento fue revocada, venció o fue sustituida: hay que revalidar antes de aprobar.",
+  kb_required: "No hay información aprobada y vigente en la base de conocimiento para usar.",
+  retry_not_allowed: "Ya no se puede reintentar.",
+  brief_frozen: "El brief ya no se puede editar.",
+  idempotency_conflict: "Esa clave de idempotencia ya se usó para otra acción.",
+  feedback_required: "Escribe el comentario de cambios.",
+  budget_exceeded: "Presupuesto de IA agotado.",
+  budget_not_configured: "No hay presupuesto de IA configurado para este mes.",
+  llm_not_configured: "La configuración de IA de la empresa está incompleta.",
+  model_without_price: "El modelo elegido no tiene tarifa cargada.",
+  model_not_allowed: "El modelo no está en la lista permitida.",
+  llm_timeout: "La ejecución de IA superó el tiempo máximo.",
+  llm_error: "La ejecución de IA falló.",
+  run_in_progress: "Ya hay una ejecución en curso con esa clave.",
   entry_not_found: "El registro no existe o no tienes acceso.",
   version_not_found: "La versión no existe.",
   evidence_required: "Falta evidencia verificable (documento, URL con fecha y huella, o declaración firmada con responsable).",

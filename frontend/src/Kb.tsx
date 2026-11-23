@@ -256,6 +256,7 @@ function EntryDetail({ entryId, kind, onChanged }: { entryId: string; kind: Kind
       setEditing(false);
       setPendingNote(null);
       setNote("");
+      setSelected(null); // tras cambiar, se muestra la versión más reciente
       await load();
       onChanged?.();
     } catch (e) {

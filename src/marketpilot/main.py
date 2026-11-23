@@ -1,17 +1,21 @@
 """Fábrica de la aplicación FastAPI."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from sqlalchemy import Engine, create_engine
 
 from marketpilot import __version__
-from marketpilot.api import health, kb, v1
+from marketpilot.api import campaigns, health, kb, llm, v1
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
+from marketpilot.campaigns.service import CampaignService, ClaimValidator
 from marketpilot.core.config import Settings
 from marketpilot.db.session import create_db_engine
+from marketpilot.llm.registry import PROVIDER_FACTORIES, ProviderFactory
+from marketpilot.llm.secrets import SecretResolver
+from marketpilot.llm.service import LlmService
 
 
 def _auth_engine(settings: Settings) -> Engine | None:
@@ -26,15 +30,28 @@ def _auth_engine(settings: Settings) -> Engine | None:
     )
 
 
-def create_app(settings: Settings | None = None, *, jwks_fetcher: Fetcher | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    jwks_fetcher: Fetcher | None = None,
+    llm_factories: Mapping[str, ProviderFactory] | None = None,
+    llm_resolver: SecretResolver | None = None,
+    claim_validator: ClaimValidator | None = None,
+) -> FastAPI:
     """`jwks_fetcher` solo existe para pruebas (JWKS locales); en ejecución real siempre se usa
-    la descarga HTTPS acotada y las claves salen de los emisores configurados."""
+    la descarga HTTPS acotada y las claves salen de los emisores configurados. `llm_*` y `claim_validator`
+    existen para pruebas (proveedor simulado con comportamientos programados, validador de prueba)."""
     resolved = settings if settings is not None else Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_db_engine(resolved)
         app.state.engine = engine
+        llm_service = LlmService(
+            engine, resolver=llm_resolver, factories=llm_factories or PROVIDER_FACTORIES
+        )
+        app.state.llm_service = llm_service
+        app.state.campaign_service = CampaignService(engine, llm_service, claim_validator)
         auth_engine = _auth_engine(resolved)
         app.state.auth_engine = auth_engine
         try:
@@ -66,6 +83,8 @@ def create_app(settings: Settings | None = None, *, jwks_fetcher: Fetcher | None
     app.include_router(health.router)
     app.include_router(v1.router)
     app.include_router(kb.router)
+    app.include_router(llm.router)
+    app.include_router(campaigns.router)
     return app
 
 

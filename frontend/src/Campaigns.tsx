@@ -1,0 +1,450 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ApiError, campaigns, describeError, type Campaign, type CampaignDetail, type CampaignInput } from "./api";
+import { Loading, StateMessage } from "./components";
+import { ErrorState } from "./Screens";
+import { useSession } from "./session";
+
+const STATE_LABEL: Record<string, string> = {
+  BORRADOR: "Borrador",
+  GENERANDO_ESTRATEGIA: "Generando estrategia",
+  ESTRATEGIA_EN_REVISION: "Estrategia en revisión",
+  ESTRATEGIA_APROBADA: "Estrategia aprobada",
+  GENERANDO_CONTENIDO: "Generando contenido",
+  VALIDANDO_AFIRMACIONES: "Validando afirmaciones",
+  CONTENIDO_BLOQUEADO: "Contenido bloqueado",
+  CONTENIDO_EN_REVISION: "Contenido en revisión",
+  CONTENIDO_APROBADO: "Contenido aprobado",
+  FALLIDA: "Fallida",
+  CANCELADA: "Cancelada",
+};
+
+// Camino principal (los estados laterales FALLIDA/CANCELADA se muestran aparte).
+const PATH = [
+  "BORRADOR",
+  "GENERANDO_ESTRATEGIA",
+  "ESTRATEGIA_EN_REVISION",
+  "ESTRATEGIA_APROBADA",
+  "GENERANDO_CONTENIDO",
+  "VALIDANDO_AFIRMACIONES",
+  "CONTENIDO_EN_REVISION",
+  "CONTENIDO_APROBADO",
+];
+
+const COMMAND_LABEL: Record<string, string> = {
+  SUBMIT_BRIEF: "Enviar brief",
+  REQUEST_STRATEGY_CHANGES: "Pedir cambios a la estrategia",
+  APPROVE_STRATEGY: "Aprobar estrategia",
+  START_CONTENT: "Iniciar contenido",
+  REVALIDATE: "Revalidar",
+  REGENERATE_CONTENT: "Regenerar contenido",
+  REQUEST_CONTENT_CHANGES: "Pedir cambios al contenido",
+  APPROVE_CONTENT: "Aprobar contenido",
+  REOPEN_STRATEGY: "Reabrir estrategia",
+  RETRY: "Reintentar",
+  CANCEL: "Cancelar campaña",
+};
+const NEEDS_FEEDBACK = new Set(["REQUEST_STRATEGY_CHANGES", "REQUEST_CONTENT_CHANGES"]);
+const PRIMARY = new Set(["SUBMIT_BRIEF", "APPROVE_STRATEGY", "START_CONTENT", "APPROVE_CONTENT"]);
+const CHANNELS = ["email", "instagram", "facebook", "linkedin", "whatsapp", "sitio_web", "anuncios"];
+const CHANNEL_LABEL: Record<string, string> = {
+  email: "Correo",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  linkedin: "LinkedIn",
+  whatsapp: "WhatsApp",
+  sitio_web: "Sitio web",
+  anuncios: "Anuncios",
+};
+const REASON_LABEL: Record<string, string> = {
+  revoked: "revocada",
+  expired: "vencida",
+  superseded: "sustituida por una versión nueva",
+  unavailable: "ya no disponible",
+  not_yet_valid: "aún no vigente",
+};
+
+function stateTone(state: string): string {
+  if (state === "CONTENIDO_APROBADO" || state === "ESTRATEGIA_APROBADA") return "vigente";
+  if (state === "FALLIDA" || state === "CONTENIDO_BLOQUEADO") return "vencida";
+  if (state === "CANCELADA") return "sustituida";
+  if (state.startsWith("GENERANDO") || state.startsWith("VALIDANDO") || state.endsWith("EN_REVISION")) return "en_revision";
+  return "borrador";
+}
+
+function StateBadge({ state }: { state: string }) {
+  return <span className={`badge state-${stateTone(state)}`}>{STATE_LABEL[state] ?? state}</span>;
+}
+
+function money(c: { budget_amount: string | null; budget_currency: string | null }): string {
+  return c.budget_amount ? `${c.budget_amount} ${c.budget_currency ?? ""}` : "—";
+}
+
+// ------------------------------------------------------------------ formulario
+function BriefForm({
+  initial,
+  busy,
+  submitLabel,
+  onSubmit,
+  onCancel,
+}: {
+  initial: CampaignInput;
+  busy: boolean;
+  submitLabel: string;
+  onSubmit: (body: CampaignInput) => void;
+  onCancel?: () => void;
+}) {
+  const [f, setF] = useState(initial);
+  const toggle = (channel: string) =>
+    setF((prev) => ({ ...prev, channels: prev.channels.includes(channel) ? prev.channels.filter((c) => c !== channel) : [...prev.channels, channel] }));
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const hasBudget = Boolean(f.budget_amount);
+    onSubmit({ ...f, budget_amount: hasBudget ? f.budget_amount : null, budget_currency: hasBudget ? (f.budget_currency || "USD").toUpperCase() : null });
+  }
+
+  return (
+    <form className="panel form" onSubmit={submit}>
+      <label>
+        Nombre
+        <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required maxLength={200} />
+      </label>
+      <label>
+        Objetivo
+        <textarea value={f.objective} onChange={(e) => setF({ ...f, objective: e.target.value })} rows={2} maxLength={2000} />
+      </label>
+      <label>
+        Audiencia
+        <textarea value={f.audience} onChange={(e) => setF({ ...f, audience: e.target.value })} rows={2} maxLength={2000} />
+      </label>
+      <fieldset className="channels">
+        <legend>Canales</legend>
+        {CHANNELS.map((c) => (
+          <label key={c} className="check">
+            <input type="checkbox" checked={f.channels.includes(c)} onChange={() => toggle(c)} />
+            {CHANNEL_LABEL[c]}
+          </label>
+        ))}
+      </fieldset>
+      <div className="row">
+        <label>
+          Presupuesto
+          <input value={f.budget_amount ?? ""} onChange={(e) => setF({ ...f, budget_amount: e.target.value.trim() || null })} inputMode="decimal" placeholder="0.00" />
+        </label>
+        <label>
+          Moneda
+          <input value={f.budget_currency ?? ""} onChange={(e) => setF({ ...f, budget_currency: e.target.value.toUpperCase().slice(0, 3) || null })} maxLength={3} placeholder="USD" />
+        </label>
+      </div>
+      <div className="row">
+        <button type="submit" className="btn btn-primary" disabled={busy || f.channels.length === 0 || !f.name.trim()}>
+          {busy ? "Guardando…" : submitLabel}
+        </button>
+        {onCancel ? (
+          <button type="button" className="btn" onClick={onCancel}>
+            Cancelar
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+const emptyBrief = (): CampaignInput => ({ name: "", objective: "", audience: "", channels: [], budget_amount: null, budget_currency: null });
+
+// ------------------------------------------------------------------ detalle
+function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) {
+  const { run } = useSession();
+  const [c, setC] = useState<CampaignDetail | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setC(await run((s) => campaigns.get(s, id)));
+      setError(null);
+    } catch (e) {
+      setError(e);
+    }
+  }, [run, id]);
+  useEffect(() => {
+    setC(null);
+    void load();
+  }, [load]);
+
+  async function act(task: () => Promise<CampaignDetail | { campaign: CampaignDetail; replay: boolean }>, success: string) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await task();
+      setC("campaign" in result ? result.campaign : result);
+      setNotice({ tone: "ok", text: success });
+      setEditing(false);
+      setFeedbackFor(null);
+      setFeedback("");
+      onChanged();
+    } catch (e) {
+      setNotice({ tone: "error", text: describeError(e) });
+      if (e instanceof ApiError && ["stale_version", "invalid_transition"].includes(e.code)) await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (error) return <ErrorState error={error} />;
+  if (!c) return <Loading label="Cargando campaña…" />;
+  const done = c.state === "CONTENIDO_APROBADO" || c.state === "CANCELADA";
+  const stepIndex = PATH.indexOf(c.state);
+  const lastFailure = c.state === "FALLIDA" ? c.last_error_code : null;
+
+  return (
+    <div className="detail">
+      <header className="page-head">
+        <div>
+          <h3>{c.name}</h3>
+          <p className="muted">
+            <StateBadge state={c.state} /> · versión {c.row_version}
+            {c.needs_revalidation ? <span className="badge state-vencida"> Requiere revalidación</span> : null}
+          </p>
+        </div>
+        {c.state === "BORRADOR" && !editing ? (
+          <button type="button" className="btn" onClick={() => setEditing(true)}>
+            Editar brief
+          </button>
+        ) : null}
+      </header>
+      {notice ? (
+        <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
+          {notice.text}
+        </p>
+      ) : null}
+      <p className="notice notice-info">
+        Generación <strong>simulada</strong>: el flujo, los registros y los costos son reales, pero todavía no se produce contenido con IA. El verificador de afirmaciones
+        llega más adelante: hasta entonces el contenido queda bloqueado por seguridad.
+      </p>
+      {c.needs_revalidation ? (
+        <p className="notice notice-error" role="alert">
+          Alguna fuente usada cambió ({c.stale_reasons.map((r) => REASON_LABEL[r] ?? r).join(", ")}). No se puede aprobar hasta regenerar con información vigente.
+        </p>
+      ) : null}
+      {lastFailure ? <p className="notice notice-error">Última falla: {lastFailure}. {c.retry_count}/3 reintentos usados.</p> : null}
+
+      <ol className="stepper" aria-label="Progreso">
+        {PATH.map((s, i) => (
+          <li key={s} className={i < stepIndex ? "done" : i === stepIndex ? "current" : ""} aria-current={i === stepIndex ? "step" : undefined}>
+            {STATE_LABEL[s]}
+          </li>
+        ))}
+      </ol>
+
+      {editing ? (
+        <BriefForm
+          initial={{ name: c.name, objective: c.objective, audience: c.audience, channels: c.channels, budget_amount: c.budget_amount, budget_currency: c.budget_currency }}
+          busy={busy}
+          submitLabel="Guardar brief"
+          onCancel={() => setEditing(false)}
+          onSubmit={(body) => void act(() => run((s) => campaigns.update(s, c.id, body, c.row_version)), "Brief actualizado.")}
+        />
+      ) : (
+        <article className="panel">
+          <h3>Brief</h3>
+          <dl className="facts">
+            <dt>Objetivo</dt>
+            <dd>{c.objective || "—"}</dd>
+            <dt>Audiencia</dt>
+            <dd>{c.audience || "—"}</dd>
+            <dt>Canales</dt>
+            <dd>{c.channels.map((ch) => CHANNEL_LABEL[ch] ?? ch).join(", ")}</dd>
+            <dt>Presupuesto</dt>
+            <dd>{money(c)}</dd>
+          </dl>
+        </article>
+      )}
+
+      {!done && c.allowed_commands.length > 0 ? (
+        <div className="row actions-bar">
+          {c.allowed_commands.map((command) => (
+            <button
+              key={command}
+              type="button"
+              className={`btn ${PRIMARY.has(command) ? "btn-primary" : command === "CANCEL" ? "btn-danger" : ""}`}
+              disabled={busy}
+              onClick={() => {
+                if (NEEDS_FEEDBACK.has(command)) setFeedbackFor(command);
+                else if (command !== "CANCEL" || window.confirm("¿Cancelar la campaña? No se puede deshacer."))
+                  void act(() => run((s) => campaigns.command(s, c.id, command, c.row_version)), `${COMMAND_LABEL[command] ?? command}: hecho.`);
+              }}
+            >
+              {COMMAND_LABEL[command] ?? command}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {!done && c.allowed_commands.length === 0 ? <p className="muted">No tienes acciones disponibles en este estado con tu rol.</p> : null}
+      {feedbackFor ? (
+        <form
+          className="panel form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(() => run((s) => campaigns.command(s, c.id, feedbackFor, c.row_version, feedback.trim())), `${COMMAND_LABEL[feedbackFor] ?? feedbackFor}: hecho.`);
+          }}
+        >
+          <label>
+            Comentarios (se guardan como dato; no controlan el flujo)
+            <textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} maxLength={2000} required />
+          </label>
+          <div className="row">
+            <button type="submit" className="btn btn-primary" disabled={busy || !feedback.trim()}>
+              Enviar
+            </button>
+            <button type="button" className="btn" onClick={() => setFeedbackFor(null)}>
+              Cancelar
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      <article className="panel">
+        <h3>Información de la base de conocimiento usada</h3>
+        {c.kb_refs.length === 0 ? (
+          <p className="muted">Se registrará al enviar el brief.</p>
+        ) : (
+          <ul className="plain">
+            {c.kb_refs.map((r) => (
+              <li key={r.version_id}>
+                {r.kind === "business_profile" ? "Perfil" : r.kind === "service" ? "Servicio" : "Producto"} «{r.key}» · versión {r.version_no}
+                {r.stale_reason ? <span className="badge state-vencida"> {REASON_LABEL[r.stale_reason] ?? r.stale_reason}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+
+      <article className="panel">
+        <h3>Seguimiento</h3>
+        <ol className="timeline">
+          {c.events.map((e) => (
+            <li key={e.id}>
+              <strong>{COMMAND_LABEL[e.command] ?? e.command.replaceAll("_", " ").toLowerCase()}</strong>
+              <span className="muted">
+                {" "}
+                · {STATE_LABEL[e.from_state] ?? e.from_state} → {STATE_LABEL[e.to_state] ?? e.to_state} · {new Date(e.at).toLocaleString("es")} ·{" "}
+                {e.actor.startsWith("system") ? "sistema" : `usuario ${e.actor.slice(5, 13)}`}
+              </span>
+              {typeof e.payload["feedback"] === "string" ? <div>{e.payload["feedback"]}</div> : null}
+              {typeof e.payload["code"] === "string" ? <div className="muted">Código: {e.payload["code"]}</div> : null}
+            </li>
+          ))}
+          {c.events.length === 0 ? <li className="muted">Sin movimientos todavía.</li> : null}
+        </ol>
+      </article>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ listado
+export function CampaignsView() {
+  const { run, tenant } = useSession();
+  const canWrite = ["editor", "approver", "admin", "owner"].includes(tenant?.role ?? "viewer");
+  const [items, setItems] = useState<Campaign[] | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setItems(await run((s) => campaigns.list(s)));
+      setError(null);
+    } catch (e) {
+      setError(e);
+    }
+  }, [run]);
+  useEffect(() => {
+    setItems(null);
+    setOpen(null);
+    void load();
+  }, [load, tenant?.id]);
+
+  if (error) return <ErrorState error={error} />;
+  if (!items) return <Loading label="Cargando campañas…" />;
+  return (
+    <section aria-labelledby="camp-title">
+      <header className="page-head">
+        <div>
+          <h2 id="camp-title">Campañas</h2>
+          <p className="muted">Seguimiento de cada campaña, con aprobación humana en cada paso crítico.</p>
+        </div>
+        {canWrite ? (
+          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+            Nueva campaña
+          </button>
+        ) : null}
+      </header>
+      {creating ? (
+        <>
+          {notice ? <p className="notice notice-error">{notice}</p> : null}
+          <BriefForm
+            initial={emptyBrief()}
+            busy={busy}
+            submitLabel="Crear campaña"
+            onCancel={() => setCreating(false)}
+            onSubmit={(body) => {
+              setBusy(true);
+              setNotice(null);
+              run((s) => campaigns.create(s, body))
+                .then((created) => {
+                  setCreating(false);
+                  setOpen(created.id);
+                  return load();
+                })
+                .catch((e: unknown) => setNotice(describeError(e)))
+                .finally(() => setBusy(false));
+            }}
+          />
+        </>
+      ) : null}
+      {items.length === 0 ? (
+        <StateMessage title="Aún no hay campañas">{canWrite ? "Crea la primera campaña con su objetivo, audiencia y canales." : "Todavía no hay campañas para mostrar."}</StateMessage>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Campaña</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Canales</th>
+                <th scope="col">Presupuesto</th>
+                <th scope="col">Actualizada</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((c) => (
+                <tr key={c.id} className={open === c.id ? "row-selected" : ""}>
+                  <td>
+                    <button type="button" className="link" onClick={() => setOpen(open === c.id ? null : c.id)}>
+                      {c.name}
+                    </button>
+                  </td>
+                  <td>
+                    <StateBadge state={c.state} />
+                    {c.needs_revalidation ? <span className="badge state-vencida"> Revalidar</span> : null}
+                  </td>
+                  <td>{c.channels.map((ch) => CHANNEL_LABEL[ch] ?? ch).join(", ")}</td>
+                  <td>{money(c)}</td>
+                  <td>{new Date(c.updated_at).toLocaleDateString("es")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {open ? <CampaignView key={open} id={open} onChanged={() => void load()} /> : null}
+    </section>
+  );
+}
