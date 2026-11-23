@@ -124,7 +124,9 @@ def upgrade() -> None:
         "CREATE UNIQUE INDEX kb_one_open_version ON kb_entry_versions (tenant_id, entry_id) "
         "WHERE status = 'PENDIENTE'"
     )
-    op.execute("CREATE INDEX kb_versions_entry_idx ON kb_entry_versions (tenant_id, entry_id, version_no)")
+    op.execute(
+        "CREATE INDEX kb_versions_entry_idx ON kb_entry_versions (tenant_id, entry_id, version_no)"
+    )
     op.execute(
         """
         CREATE TABLE kb_evidence (
@@ -378,6 +380,9 @@ def upgrade() -> None:
                 RETURN NEW;
             END IF;
 
+            IF OLD.status IN ('APROBADO', 'DEMO') AND NEW.status = OLD.status THEN
+                RAISE EXCEPTION 'kb_err:approved_is_immutable';
+            END IF;
             RAISE EXCEPTION 'kb_err:invalid_transition';
         END $$
         """
