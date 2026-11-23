@@ -100,7 +100,40 @@ def seed_demo(conn: Connection, issuer: str, subject_prefix: str = "demo") -> uu
           {"features": ["8 semanas ficticias", "Proyecto final inventado"], "conditions": "Condiciones inventadas: cupo ficticio."}, "111.11")  # fmt: skip
     entry("service", "tutoria-ficticia", "Tutoría ficticia individual", "Servicio inventado de acompañamiento.",
           {"features": ["Sesiones ficticias de 45 minutos"], "conditions": "Condiciones inventadas."}, "22.22")  # fmt: skip
+    _ensure_llm(conn, tenant, subject_prefix)
     return tenant
+
+
+DEMO_MODEL = "mock-deterministic-1"
+
+
+def _ensure_llm(conn: Connection, tenant: uuid.UUID, subject_prefix: str) -> None:
+    """Configuración LLM SIMULADA del tenant demo: tarifa FICTICIA, un presupuesto y el proveedor `mock`."""
+    conn.execute(
+        text(
+            "INSERT INTO price_book (model, version, currency, unit_price_in, unit_price_out, effective_from) "
+            "VALUES (:m, 1, 'USD', 0.001, 0.002, now() - interval '1 day') ON CONFLICT (model, version) DO NOTHING"
+        ),
+        {"m": DEMO_MODEL},
+    )
+    owner = conn.execute(
+        text("SELECT id FROM users WHERE idp_subject = :s"), {"s": f"{subject_prefix}-owner"}
+    ).scalar_one()
+    conn.execute(
+        text(
+            "INSERT INTO tenant_llm_settings (tenant_id, provider, model, max_tokens, timeout_seconds, max_retries, updated_by) "
+            "VALUES (:t, 'mock', :m, 256, 10, 1, :u) ON CONFLICT (tenant_id) DO NOTHING"
+        ),
+        {"t": tenant, "m": DEMO_MODEL, "u": owner},
+    )
+    conn.execute(
+        text(
+            "INSERT INTO usage_budgets (tenant_id, period, limit_tokens, limit_amount, currency, hard_stop) "
+            "VALUES (:t, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM'), 200000, 5, 'USD', true) "
+            "ON CONFLICT (tenant_id, period) DO NOTHING"
+        ),
+        {"t": tenant},
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

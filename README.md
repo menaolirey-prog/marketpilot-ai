@@ -81,6 +81,9 @@ La API valida JWT (RS256/ES256) de una lista permitida de emisores; sin emisor c
 ## Business Knowledge Base
 Perfil empresarial, productos y servicios con evidencia, vigencia y aprobación por una persona distinta del autor (reglas en la base de datos). API `/v1/kb/*` y pantallas "Información empresarial", "Productos y servicios" y "Aprobaciones". Decisiones: `docs/e4-business-knowledge-base.md`. Demostración con datos ficticios: `python -m marketpilot.db.seed_demo --issuer https://<emisor>` (credencial administrativa en `MARKETPILOT_ADMIN_DATABASE_URL`).
 
+## Registro LLM y campañas (proveedor simulado)
+Configuración de IA por empresa, presupuestos con cuota atómica, registro de ejecuciones (tokens, costo estimado y real) y campañas con máquina de estados tipada y aprobación humana. La generación es **simulada** (sin proveedores reales ni agentes). API `/v1/llm/*` y `/v1/campaigns/*`; pantallas "Campañas" y "Uso de IA". Decisiones: `docs/e3-e5-llm-campaigns.md`.
+
 ## Desarrollo vs. producción
 - La configuración solo se lee de variables `MARKETPILOT_*`; no hay credenciales por defecto y se rechaza el marcador `REPLACE_ME`.
 - `MARKETPILOT_ENV=production` desactiva `/docs` y `/openapi.json`.
