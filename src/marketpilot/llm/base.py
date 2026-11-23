@@ -1,8 +1,9 @@
 """Contrato de proveedores LLM y errores tipados. Sin estado global."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class LlmError(Exception):
@@ -28,6 +29,39 @@ class ProviderCallError(LlmError):
     code = "PROVIDER_ERROR"
 
 
+class RateLimitError(LlmError):
+    """HTTP 429 del proveedor (límite de SU nivel), distinto del presupuesto interno."""
+
+    code = "RATE_LIMITED"
+    retryable = True
+
+    def __init__(self, retry_after: float | None = None) -> None:
+        super().__init__()
+        self.retry_after = retry_after
+
+
+class ProviderQuotaError(LlmError):
+    """Cuota del proveedor configurada por el operador agotada (RPM/RPD/TPM/TPD): no se llama."""
+
+    code = "PROVIDER_QUOTA"
+
+
+class CircuitOpenError(LlmError):
+    code = "CIRCUIT_OPEN"
+
+
+class InvalidOutputError(LlmError):
+    """La respuesta no es JSON válido o no cumple el esquema/reglas del agente."""
+
+    code = "INVALID_OUTPUT"
+
+
+class IncompleteOutputError(LlmError):
+    """La respuesta quedó truncada (límite de tokens) o vacía."""
+
+    code = "INCOMPLETE_OUTPUT"
+
+
 class LlmBudgetError(LlmError):
     """Presupuesto agotado o no configurado: se rechaza ANTES de llamar al proveedor."""
 
@@ -48,6 +82,14 @@ class LlmRequest:
     max_tokens: int
     model: str
     endpoint: str | None = None
+    system: str | None = None
+    # Esquema JSON de la salida (salida estructurada). None = texto libre.
+    json_schema: Mapping[str, Any] | None = None
+    schema_name: str = "output"
+    temperature: float = 0.2
+    # Datos estructurados del agente. Los proveedores reales NO los envían (ya van en el prompt);
+    # solo el simulador los usa para responder de forma determinista.
+    context: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

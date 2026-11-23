@@ -10,7 +10,7 @@ from marketpilot.db.roles import APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE
 # Tablas SIN tenant_id permitidas explícitamente (globales). Cualquier otra tabla sin
 # tenant_id es una violación hasta que se añada aquí con una decisión consciente.
 DEFAULT_GLOBAL_TABLES: frozenset[str] = frozenset(
-    {"alembic_version", "price_book", "campaign_transition_rules"}
+    {"alembic_version", "price_book", "campaign_transition_rules", "llm_provider_usage"}
 )
 
 # Tablas SIN tenant_id cuyo aislamiento se define por otra vía (RLS obligatoria: ENABLE+FORCE y
@@ -32,6 +32,8 @@ SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "campaigns": frozenset({"r", "a", "w"}),
     "campaign_events": frozenset({"r", "a"}),
     "campaign_kb_refs": frozenset({"r", "a"}),
+    "campaign_artifacts": frozenset({"r", "a", "w"}),
+    "claim_checks": frozenset({"r", "a"}),
 }
 
 # Roles de confianza con políticas propias (nunca mezcladas con las de mp_app).
@@ -63,6 +65,9 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "campaign_events": frozenset({"SELECT", "INSERT"}),
     "campaign_kb_refs": frozenset({"SELECT", "INSERT"}),
     "campaign_transition_rules": frozenset({"SELECT"}),
+    "llm_provider_usage": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "campaign_artifacts": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "claim_checks": frozenset({"SELECT", "INSERT"}),
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),

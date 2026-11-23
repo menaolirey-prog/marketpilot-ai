@@ -4,6 +4,7 @@ No hay valores por defecto con credenciales: la URL de base de datos es obligato
 """
 
 from enum import StrEnum
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
@@ -52,6 +53,28 @@ class OidcIssuer(BaseModel):
         return bool(self.client_id and self.authorization_endpoint and self.token_endpoint)
 
 
+class ProviderPolicy(BaseModel):
+    """Política del OPERADOR para un proveedor real. Los límites del nivel gratuito son configuración
+    verificable (fuente y fecha en `verified_source`), nunca constantes del código. Sin
+    `free_tier_confirmed` el servicio no llama al proveedor."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    enabled: bool = False
+    free_tier_confirmed: bool = False
+    verified_source: str | None = Field(default=None, max_length=500)
+    api_key_env: Literal["GROQ_API_KEY", "GEMINI_API_KEY"]
+    default_model: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$")
+    requests_per_minute: int | None = Field(default=None, ge=1)
+    requests_per_day: int | None = Field(default=None, ge=1)
+    tokens_per_minute: int | None = Field(default=None, ge=1)
+    tokens_per_day: int | None = Field(default=None, ge=1)
+    max_concurrency: int = Field(default=2, ge=1, le=16)
+    circuit_failures: int = Field(default=5, ge=1, le=100)
+    circuit_cooldown_seconds: int = Field(default=60, ge=1, le=3600)
+    max_backoff_seconds: float = Field(default=8.0, ge=0, le=60)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="MARKETPILOT_",
@@ -67,6 +90,8 @@ class Settings(BaseSettings):
     # Lista permitida de emisores/audiencias (JSON en MARKETPILOT_OIDC_ISSUERS). Vacía = sin auth.
     oidc_issuers: tuple[OidcIssuer, ...] = ()
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
+    # Proveedores LLM reales habilitados por el operador (JSON en MARKETPILOT_LLM_PROVIDERS).
+    llm_providers: dict[Literal["groq", "gemini"], ProviderPolicy] = Field(default_factory=dict)
 
     @field_validator("database_url")
     @classmethod
