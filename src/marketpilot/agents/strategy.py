@@ -16,7 +16,8 @@ from marketpilot.agents.schemas import StrategyPlan, provider_schema
 from marketpilot.claims.textnorm import number_set
 from marketpilot.llm.base import InvalidOutputError
 
-PROMPT_VERSION = "strategy@1"
+PROMPT_VERSION = "strategy@2"
+MAX_REPORTED_NUMBERS = 10  # cifras no sustentadas que se adjuntan al error (diagnóstico)
 SCHEMA = provider_schema(StrategyPlan)
 
 SYSTEM = """Eres el estratega de marketing de MarketPilot AI. Respondes SOLO con un objeto JSON que cumple el esquema.
@@ -27,6 +28,9 @@ Reglas obligatorias:
 - "hypotheses": supuestos sin verificar, con cómo validarlos. Las recomendaciones van en "recommendations".
 - No inventes datos de mercado, tasas de conversión, resultados, presupuestos históricos ni cifras objetivo.
   No escribas cifras que no aparezcan en DATOS_KB o en el BRIEF (excepto los importes de budget_allocation).
+- Esto vale para TODOS los campos de texto (incluidos kpis, hypotheses, recommendations y rationale): nada de
+  porcentajes, plazos, años, fechas, cantidades, metas ni listas numeradas con cifras propias. Si una cifra no
+  aparece literalmente en DATOS_KB o en el BRIEF, exprésalo sin números o anótalo en "missing_information".
 - "budget_allocation": reparto PROPUESTO del presupuesto del brief solo entre los canales del brief; la suma debe
   ser exactamente el presupuesto. Si el brief no tiene presupuesto, déjalo vacío. "budget_basis" = "propuesta".
 - "channels" solo puede contener canales del brief. Lo que falte, decláralo en "missing_information".
@@ -101,12 +105,18 @@ def check(plan: StrategyPlan, ctx: AgentContext) -> list[str]:
             sum((line.amount for line in plan.budget_allocation), Decimal(0)) - budget
         ) > Decimal("0.01"):
             problems.append("presupuesto_no_suma")
-    allowed = _allowed_numbers(ctx, plan)
-    for text in _text_fields(plan):
-        if number_set(text) - allowed:
-            problems.append("cifra_no_sustentada")
-            break
+    if unsupported_numbers(plan, ctx):
+        problems.append("cifra_no_sustentada")
     return problems
+
+
+def unsupported_numbers(plan: StrategyPlan, ctx: AgentContext) -> list[str]:
+    """Cifras de los textos del plan que no están en el brief ni en la KB (diagnóstico: solo números)."""
+    allowed = _allowed_numbers(ctx, plan)
+    found: set[Decimal] = set()
+    for text in _text_fields(plan):
+        found |= number_set(text) - allowed
+    return [format(n, "f") for n in sorted(found)][:MAX_REPORTED_NUMBERS]
 
 
 def parse(raw: str, ctx: AgentContext) -> StrategyPlan:
@@ -118,5 +128,6 @@ def parse(raw: str, ctx: AgentContext) -> StrategyPlan:
     if problems:
         err = InvalidOutputError()
         err.reasons = problems  # type: ignore[attr-defined]
+        err.unsupported_numbers = unsupported_numbers(plan, ctx)  # type: ignore[attr-defined]
         raise err
     return plan

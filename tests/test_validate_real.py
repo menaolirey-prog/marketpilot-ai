@@ -647,3 +647,59 @@ def test_http_metadata_never_contains_free_text(headers: dict[str, str] | None, 
     assert meta["cloudflare_error_code"] is None
     dumped = json.dumps(meta).lower()
     assert KEY.lower() not in dumped and "eco-del-cuerpo" not in dumped and "nginx" not in dumped
+
+
+# ------------------------------- estimación de entrada con esquema y cifras no sustentadas
+MEASURED_GROQ_STRATEGY_INPUT = 1_823  # tokens reales informados por Groq en el intento 3
+
+
+def test_input_estimate_counts_the_json_schema_and_covers_the_measured_tokens() -> None:
+    system, prompt = strategy_agent.build_prompt(CTX)
+    base = vr._estimate(system, prompt)
+    with_schema = vr._estimate(system, prompt, strategy_agent.SCHEMA)
+    assert with_schema >= base + len(json.dumps(strategy_agent.SCHEMA)) // 4
+    assert with_schema >= MEASURED_GROQ_STRATEGY_INPUT  # ya no se subestima como antes (~617)
+    for profile in vr.PROFILES.values():
+        assert with_schema <= profile.max_input_tokens
+    assert with_schema + GROQ.max_output_tokens <= (GROQ.tokens_per_minute or 0)
+
+
+def test_dry_run_reports_the_estimate_with_schema() -> None:
+    lines = "\n".join(vr.dry_run({}))
+    system, prompt = strategy_agent.build_prompt(CTX)
+    assert (
+        f"strategy: entrada ~{vr._estimate(system, prompt, strategy_agent.SCHEMA)} tokens; cabe"
+        in lines
+    )
+
+
+def test_rejected_strategy_reports_only_the_unsupported_numbers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = json.loads(_strategy_json())
+    plan["summary"] += " Garantizamos 97 % de empleo en 3 meses y 12.5 % más."
+    opener = FakeOpener(_ok(json.dumps(plan)), _ok("{}"))
+    results = run_http_groq(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+    strategy = results[0]
+    assert strategy.outcome == "estructura_invalida"
+    assert strategy.detail == "cifra_no_sustentada [cifras: 3, 12.5, 97]"
+    assert "Garantizamos" not in vr.report(results, {}, [])  # nunca el texto de la respuesta
+    assert_no_leaks(results)
+
+
+def test_unsupported_numbers_are_capped_and_valid_plans_have_none() -> None:
+    from marketpilot.agents.schemas import StrategyPlan
+
+    plan = StrategyPlan.model_validate_json(_strategy_json())
+    assert strategy_agent.unsupported_numbers(plan, CTX) == []
+    many = plan.model_copy(update={"summary": " ".join(str(1000 + i) for i in range(25))})
+    found = strategy_agent.unsupported_numbers(many, CTX)
+    assert len(found) == strategy_agent.MAX_REPORTED_NUMBERS and found == sorted(found, key=float)
+    assert strategy_agent.check(many, CTX) == ["cifra_no_sustentada"]
+
+
+def test_strategy_prompt_forbids_own_figures_in_every_text_field() -> None:
+    system, _ = strategy_agent.build_prompt(CTX)
+    assert strategy_agent.PROMPT_VERSION == "strategy@2"
+    assert "TODOS los campos de texto" in system and "porcentajes" in system
