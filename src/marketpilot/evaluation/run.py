@@ -27,7 +27,7 @@ from marketpilot.agents import content as content_agent
 from marketpilot.agents import strategy as strategy_agent
 from marketpilot.agents.context import AgentContext
 from marketpilot.claims.verifier import verify
-from marketpilot.core.config import ProviderPolicy, Settings
+from marketpilot.core.config import ProviderPolicy, ProviderSettings
 from marketpilot.evaluation.scenarios import Scenario, scenarios
 from marketpilot.llm.base import InvalidOutputError, LlmError, LlmProvider, LlmRequest
 from marketpilot.llm.registry import PROVIDER_FACTORIES
@@ -175,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-network", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
-    policies = {str(k): v for k, v in Settings().llm_providers.items()}
+    policies = {str(k): v for k, v in ProviderSettings().llm_providers.items()}
     results: list[Result] = []
     skipped: dict[str, str] = {}
     for provider in [p.strip() for p in args.providers.split(",") if p.strip()]:

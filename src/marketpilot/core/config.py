@@ -164,3 +164,13 @@ class MigrationSettings(BaseSettings):
         if _PLACEHOLDER in raw:
             raise ValueError("migration_database_url contiene el marcador de posición")
         return value
+
+
+class ProviderSettings(BaseSettings):
+    """Solo la política de proveedores (herramientas sin base de datos, p. ej. la evaluación)."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="MARKETPILOT_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    llm_providers: dict[Literal["groq", "gemini"], ProviderPolicy] = Field(default_factory=dict)

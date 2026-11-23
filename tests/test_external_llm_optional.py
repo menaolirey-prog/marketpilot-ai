@@ -12,7 +12,7 @@ import os
 import pytest
 
 from marketpilot.agents import strategy
-from marketpilot.core.config import Settings
+from marketpilot.core.config import ProviderSettings
 from marketpilot.evaluation.scenarios import scenarios
 from marketpilot.llm.base import LlmRequest
 from marketpilot.llm.registry import PROVIDER_FACTORIES
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.external_llm
 def test_real_provider_returns_a_valid_strategy_for_a_fictitious_scenario(provider: str) -> None:
     if os.environ.get("MARKETPILOT_RUN_EXTERNAL_LLM_TESTS") != "1":
         pytest.skip("Prueba externa opcional: MARKETPILOT_RUN_EXTERNAL_LLM_TESTS no es 1")
-    policy = Settings().llm_providers.get(provider)  # type: ignore[call-overload]
+    policy = ProviderSettings().llm_providers.get(provider)  # type: ignore[call-overload]
     if policy is None or not policy.enabled or not policy.free_tier_confirmed:
         pytest.skip(f"{provider}: política no habilitada o nivel gratuito sin confirmar")
     key = os.environ.get(policy.api_key_env)
