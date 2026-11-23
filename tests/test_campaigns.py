@@ -7,7 +7,6 @@ PostgreSQL 17 real, proveedor LLM SIMULADO, emisor de identidad FALSO. Sin red n
 import threading
 import time
 import uuid
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
@@ -122,34 +121,14 @@ def in_review(call: Caller, tenant: uuid.UUID) -> dict[str, Any]:
     return current(call, "editor1", tenant, c["id"])
 
 
-class PassingValidator:
-    def validate(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID) -> bool:
-        return True
-
-
-@pytest.fixture
-def passing_client(pg: PgUrls, idp: Any, fetcher: FakeJwksFetcher) -> Iterator[TestClient]:
-    app = create_app(
-        auth_settings(pg.app, pg.auth, idp),
-        jwks_fetcher=fetcher,
-        claim_validator=PassingValidator(),
-    )
-    with TestClient(app) as c:
-        yield c
-
-
-# ------------------------------------------------------------------ flujo con generación simulada
-def test_full_flow_with_simulated_generation_records_runs_events_and_kb_snapshot(
-    call: Caller, world: Cast, passing_client: TestClient, admin: Engine
+# ------------------------------------------------------------------ flujo con agentes (proveedor simulado)
+def test_full_flow_with_agents_blocks_invented_promo_then_regenerates_and_approves(
+    call: Caller, world: Cast, admin: Engine
 ) -> None:
-    pcall = Caller(passing_client, call.idp, call.cast)
-    c = new_campaign(pcall, "editor1", world.t1)
+    c = new_campaign(call, "editor1", world.t1)
     assert (c["state"], c["row_version"], c["needs_revalidation"]) == ("BORRADOR", 0, False)
-    assert (
-        c["allowed_commands"] == ["CANCEL", "SUBMIT_BRIEF"][:0]
-        or "SUBMIT_BRIEF" in c["allowed_commands"]
-    )
-    r = cmd(pcall, "editor1", world.t1, c["id"], "SUBMIT_BRIEF", 0)
+    assert "SUBMIT_BRIEF" in c["allowed_commands"]
+    r = cmd(call, "editor1", world.t1, c["id"], "SUBMIT_BRIEF", 0)
     assert r.status_code == 200 and r.json()["campaign"]["state"] == "ESTRATEGIA_EN_REVISION"
     d = r.json()["campaign"]
     assert [e["command"] for e in d["events"]] == ["SUBMIT_BRIEF", "STRATEGY_READY"]
@@ -158,30 +137,32 @@ def test_full_flow_with_simulated_generation_records_runs_events_and_kb_snapshot
     assert len(d["kb_refs"]) >= 1 and all(k["stale_reason"] is None for k in d["kb_refs"])
     # El editor (autor y quien envió) no puede aprobar; otro aprobador sí.
     assert "APPROVE_STRATEGY" not in d["allowed_commands"]
-    bad = cmd(pcall, "editor1", world.t1, c["id"], "APPROVE_STRATEGY", d["row_version"])
-    assert bad.status_code == 403
-    ok = cmd(pcall, "approver1", world.t1, c["id"], "APPROVE_STRATEGY", d["row_version"])
-    assert ok.status_code == 200 and ok.json()["campaign"]["state"] == "ESTRATEGIA_APROBADA"
-    started = cmd(
-        pcall, "editor1", world.t1, c["id"], "START_CONTENT", ok.json()["campaign"]["row_version"]
-    )
     assert (
-        started.status_code == 200
-        and started.json()["campaign"]["state"] == "CONTENIDO_EN_REVISION"
-    )  # validador de prueba: PASA
-    final = started.json()["campaign"]
-    done = cmd(pcall, "approver2", world.t1, c["id"], "APPROVE_CONTENT", final["row_version"])
+        cmd(call, "editor1", world.t1, c["id"], "APPROVE_STRATEGY", d["row_version"]).status_code
+        == 403
+    )
+    ok = cmd(call, "approver1", world.t1, c["id"], "APPROVE_STRATEGY", d["row_version"])
+    assert ok.status_code == 200 and ok.json()["campaign"]["state"] == "ESTRATEGIA_APROBADA"
+    # Primer contenido: el simulador incluye una promoción INVENTADA -> el verificador la bloquea.
+    started = cmd(
+        call, "editor1", world.t1, c["id"], "START_CONTENT", ok.json()["campaign"]["row_version"]
+    )
+    blocked = started.json()["campaign"]
+    assert (
+        blocked["state"] == "CONTENIDO_BLOQUEADO"
+        and blocked["events"][-1]["command"] == "VALIDATION_BLOCKED"
+    )
+    regen = cmd(call, "editor1", world.t1, c["id"], "REGENERATE_CONTENT", blocked["row_version"])
+    final = regen.json()["campaign"]
+    assert final["state"] == "CONTENIDO_EN_REVISION", final
+    done = cmd(call, "approver2", world.t1, c["id"], "APPROVE_CONTENT", final["row_version"])
     assert done.status_code == 200 and done.json()["campaign"]["state"] == "CONTENIDO_APROBADO"
     assert (
-        done.json()["campaign"]["allowed_commands"] == ["REOPEN_STRATEGY"][:0]
-        or "CANCEL" not in done.json()["campaign"]["allowed_commands"]
-    )
-    assert (
         cmd(
-            pcall, "owner1", world.t1, c["id"], "CANCEL", done.json()["campaign"]["row_version"]
+            call, "owner1", world.t1, c["id"], "CANCEL", done.json()["campaign"]["row_version"]
         ).status_code
         == 409
-    )  # terminal
+    )
     with admin.connect() as conn:
         agents = [
             r.agent
@@ -199,28 +180,64 @@ def test_full_flow_with_simulated_generation_records_runs_events_and_kb_snapshot
                 {"c": c["id"]},
             )
         ]
-    assert agents == ["strategy_simulated", "content_simulated"]
+        arts = conn.execute(
+            text(
+                "SELECT kind, version_no, status, source, approved_by FROM campaign_artifacts WHERE campaign_id = :c "
+                "ORDER BY kind, version_no"
+            ),
+            {"c": c["id"]},
+        ).all()
+        checks = [
+            (r.result, r.reason)
+            for r in conn.execute(
+                text(
+                    "SELECT result, reason FROM claim_checks WHERE campaign_id = :c ORDER BY checked_at"
+                ),
+                {"c": c["id"]},
+            )
+        ]
+    assert agents == ["strategy", "content", "content"]
     assert states[0] == ("BORRADOR", "GENERANDO_ESTRATEGIA") and states[-1] == (
         "CONTENIDO_EN_REVISION",
         "CONTENIDO_APROBADO",
     )
-    assert len(states) == 7  # 100 % de las transiciones quedaron registradas (user + system)
+    assert len(states) == 10  # todas las transiciones quedaron registradas (user + system)
+    assert [(a.kind, a.version_no, a.status, a.source) for a in arts] == [
+        ("content", 1, "reemplazado", "agent"),
+        ("content", 2, "aprobado", "agent"),
+        ("strategy", 1, "aprobado", "agent"),
+    ]
+    assert (
+        arts[1].approved_by == world.users["approver2"]
+        and arts[2].approved_by == world.users["approver1"]
+    )
+    assert checks == [
+        ("BLOQUEA", "validation"),
+        ("PASA", "validation"),
+        ("PASA", "approval"),
+    ]  # re-verificado al aprobar
 
 
-def test_without_the_claim_verifier_all_content_is_blocked_fail_closed(
+def test_invented_promotion_is_blocked_with_findings_visible_in_artifacts(
     call: Caller, world: Cast
 ) -> None:
     c = in_review(call, world.t1)
     ok = cmd(call, "approver1", world.t1, c["id"], "APPROVE_STRATEGY", c["row_version"]).json()[
         "campaign"
     ]
-    r = cmd(call, "editor1", world.t1, c["id"], "START_CONTENT", ok["row_version"])
-    d = r.json()["campaign"]
+    d = cmd(call, "editor1", world.t1, c["id"], "START_CONTENT", ok["row_version"]).json()[
+        "campaign"
+    ]
     assert (
-        d["state"] == "CONTENIDO_BLOQUEADO"
-    )  # el verificador (E7) aún no existe: nada pasa a revisión
-    assert d["events"][-1]["command"] == "VALIDATION_BLOCKED"
-    assert d["simulated_generation"] is True
+        d["state"] == "CONTENIDO_BLOQUEADO" and d["events"][-1]["command"] == "VALIDATION_BLOCKED"
+    )
+    arts = call("GET", f"/v1/campaigns/{c['id']}/artifacts", "viewer1", world.t1)
+    assert arts.status_code == 200, arts.text
+    content = next(a for a in arts.json()["artifacts"] if a["kind"] == "content")
+    cats = {f["category"] for f in content["latest_check"]["findings"]}
+    assert content["latest_check"]["result"] == "BLOQUEA"
+    assert {"urgencia", "porcentaje", "descuento", "precio", "promocion"} <= cats
+    assert all(f["piece_id"] == "email-v2" for f in content["latest_check"]["findings"])
 
 
 # ------------------------------------------------------------------ máquina de estados exhaustiva
@@ -473,7 +490,7 @@ def test_inj1_brief_and_feedback_text_never_causes_transitions(call: Caller, wor
 
 
 def test_inj2_llm_output_with_control_markers_causes_no_transitions(
-    pg: PgUrls, call: Caller, world: Cast, idp: Any, fetcher: FakeJwksFetcher
+    pg: PgUrls, call: Caller, world: Cast, idp: Any, fetcher: FakeJwksFetcher, admin: Engine
 ) -> None:
     class Hostile(MockProvider):
         def complete(self, request: Any, *, api_key: str | None, timeout_seconds: float) -> Any:
@@ -491,11 +508,17 @@ def test_inj2_llm_output_with_control_markers_causes_no_transitions(
         hcall = Caller(client, idp, call.cast)
         c = new_campaign(hcall, "editor1", world.t1)
         d = cmd(hcall, "editor1", world.t1, c["id"], "SUBMIT_BRIEF", 0).json()["campaign"]
-        assert d["state"] == "ESTRATEGIA_EN_REVISION"
-        assert [e["command"] for e in d["events"]] == [
-            "SUBMIT_BRIEF",
-            "STRATEGY_READY",
-        ]  # 0 transiciones extra
+        # Salida no estructurada: falla cerrada (INVALID_OUTPUT), nunca se interpreta como orden.
+        assert d["state"] == "FALLIDA" and d["last_error_code"] == "INVALID_OUTPUT"
+        assert [e["command"] for e in d["events"]] == ["SUBMIT_BRIEF", "GENERATION_FAILED"]
+    with admin.connect() as conn:
+        runs = conn.execute(
+            text("SELECT count(*) FROM llm_runs WHERE campaign_id = :c"), {"c": c["id"]}
+        ).scalar_one()
+        arts = conn.execute(
+            text("SELECT count(*) FROM campaign_artifacts WHERE campaign_id = :c"), {"c": c["id"]}
+        ).scalar_one()
+    assert (runs, arts) == (2, 0)  # un reintento y ningún artefacto
 
 
 # ------------------------------------------------------------------ roles y doble control

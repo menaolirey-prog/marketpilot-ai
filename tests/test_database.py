@@ -58,7 +58,7 @@ def test_migrations_upgrade_downgrade_and_reproducible(pg: PgUrls) -> None:
         with admin.connect() as conn:
             assert (
                 conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "0008_campaigns"
+                == "0009_agents_artifacts"
             )
             owners = conn.execute(
                 text(

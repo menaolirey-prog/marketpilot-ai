@@ -161,6 +161,94 @@ export type CampaignDetail = Campaign & {
   kb_refs: { entry_id: string; version_id: string; kind: string; key: string; version_no: number; stale_reason: string | null }[];
   events: { id: string; command: string; from_state: string; to_state: string; actor: string; row_version: number; payload: Record<string, unknown>; at: string }[];
   simulated_generation: boolean;
+  generation_provider: string | null;
+};
+
+export type Finding = { piece_id: string; channel: string; field: string; category: string; excerpt: string; reason: string; kb_version_ids: string[] };
+
+export type ClaimCheck = { result: "PASA" | "BLOQUEA"; reason: string; findings: Finding[]; verifier_version: string; checked_at: string };
+
+export type ArtifactRun = {
+  status: string;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  cost_estimate: string | null;
+  cost_actual: string | null;
+  currency: string | null;
+  latency_ms: number | null;
+};
+
+export type DeclaredClaim = { claim_type: string; text: string; kb_version_id: string };
+
+export type ContentPiece = {
+  schema_version: "content.v1";
+  id: string;
+  channel: string;
+  format: string;
+  variant: number;
+  headline?: string | null;
+  subject?: string | null;
+  body: string;
+  cta: string;
+  hashtags?: string[];
+  claims: DeclaredClaim[];
+  kb_refs: string[];
+};
+
+export type ContentBundle = { schema_version: "content_bundle.v1"; pieces: ContentPiece[] };
+
+export type StrategyPlan = {
+  schema_version: "strategy.v1";
+  summary: string;
+  verified_facts: { statement: string; kb_version_id: string }[];
+  hypotheses: { statement: string; how_to_validate: string }[];
+  segments: { name: string; description: string; needs: string[] }[];
+  positioning: { statement: string; differentiators: string[] };
+  value_messages: { segment: string; message: string; kb_version_ids: string[] }[];
+  channels: { channel: string; role: string; rationale: string }[];
+  budget_allocation: { channel: string; amount: string; rationale: string }[];
+  budget_basis: "propuesta";
+  kpis: { name: string; description: string; measurement: string }[];
+  risks: { risk: string; mitigation: string }[];
+  assumptions: string[];
+  recommendations: string[];
+  missing_information: string[];
+};
+
+export type Artifact = {
+  id: string;
+  kind: "strategy" | "content";
+  version_no: number;
+  status: "borrador" | "aprobado" | "reemplazado";
+  source: "agent" | "human_edit";
+  schema_version: string;
+  body: StrategyPlan | ContentBundle;
+  provider: string | null;
+  model: string | null;
+  simulated: boolean;
+  kb_snapshot_no: number;
+  created_by: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  created_at: string;
+  stale_reasons: string[];
+  needs_revalidation: boolean;
+  latest_check: ClaimCheck | null;
+  run: ArtifactRun | null;
+};
+
+export type ProviderStatus = {
+  provider: string;
+  kind: string;
+  usable: boolean;
+  integration_status: "simulado" | "no_configurado" | "pendiente_de_validacion" | "habilitado";
+  enabled: boolean;
+  free_tier_confirmed: boolean;
+  key_present: boolean;
+  default_model: string | null;
+  verified_source: string | null;
+  limits: Record<string, number | null>;
+  circuit_open: boolean;
 };
 
 export type LlmSettings = {
@@ -295,9 +383,13 @@ export const campaigns = {
       feedback ? { command, expected_version: expected, feedback } : { command, expected_version: expected },
       newKey(),
     ),
+  artifacts: (s: Session, id: string) => request<{ campaign_id: string; auto_publish: boolean; artifacts: Artifact[] }>("GET", `/v1/campaigns/${id}/artifacts`, s),
+  editContent: (s: Session, id: string, body: ContentBundle, expected: number) =>
+    request<{ campaign_id: string; artifacts: Artifact[] }>("PUT", `/v1/campaigns/${id}/content`, s, { expected_version: expected, body }),
 };
 
 export const llm = {
+  providers: (s: Session) => request<ProviderStatus[]>("GET", "/v1/llm/providers", s),
   settings: (s: Session) => request<LlmSettings | null>("GET", "/v1/llm/settings", s),
   putSettings: (s: Session, body: Omit<LlmSettings, "has_secret"> & { secret_ref?: string | null }) =>
     request<LlmSettings>("PUT", "/v1/llm/settings", s, body),
@@ -361,6 +453,18 @@ const MESSAGES: Record<string, string> = {
   member_not_found: "El miembro no existe en esta empresa.",
   forbidden: "La operación fue denegada.",
   validation: "Revisa los datos introducidos.",
+  claims_blocked: "El verificador volvió a revisar el contenido al aprobar y encontró afirmaciones sin respaldo vigente. No se aprobó.",
+  claims_not_verified: "El contenido no tiene una verificación de afirmaciones válida.",
+  no_strategy_artifact: "No hay una estrategia generada para aprobar.",
+  content_not_editable: "Solo se puede corregir el contenido cuando está bloqueado.",
+  invalid_content: "El contenido corregido no es válido: revisa canales, asuntos de correo y fuentes.",
+  provider_not_enabled: "Ese proveedor no está habilitado: falta confirmar su nivel gratuito o su clave en el servidor.",
+  fixed_provider_endpoint: "Los proveedores reales usan su dirección oficial y la clave del servidor.",
+  provider_rate_limited: "El proveedor de IA limitó las solicitudes. Inténtalo más tarde.",
+  provider_quota_exhausted: "Se alcanzó la cuota configurada del proveedor de IA.",
+  provider_temporarily_disabled: "El proveedor de IA está pausado temporalmente por fallas repetidas.",
+  approver_mismatch: "La aprobación no coincide con quien aprueba.",
+  artifact_is_immutable: "Un contenido generado no se modifica: se crea una versión nueva.",
 };
 
 export function describeError(error: unknown): string {

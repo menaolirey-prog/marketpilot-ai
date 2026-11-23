@@ -4,7 +4,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,7 +29,7 @@ _KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 class SettingsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")  # una clave API enviada como campo extra se rechaza
 
-    provider: Literal["mock"]
+    provider: Literal["mock", "groq", "gemini"]
     model: str = Field(pattern=_MODEL)
     endpoint: str | None = Field(default=None, pattern=r"^https://[^\s]{1,500}$")
     secret_ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:/-]{1,200}$")
@@ -124,7 +124,47 @@ _LLM_ERRORS = {
     "UNKNOWN_PROVIDER": (409, "llm_not_configured"),
     "IN_PROGRESS": (409, "run_in_progress"),
     "TIMEOUT": (504, "llm_timeout"),
+    "RATE_LIMITED": (429, "provider_rate_limited"),
+    "PROVIDER_QUOTA": (429, "provider_quota_exhausted"),
+    "CIRCUIT_OPEN": (503, "provider_temporarily_disabled"),
+    "PROVIDER_NOT_ENABLED": (409, "provider_not_enabled"),
+    "MISSING_API_KEY": (409, "provider_not_enabled"),
 }
+
+
+class ProviderOut(BaseModel):
+    provider: str
+    kind: str
+    usable: bool
+    integration_status: str  # simulado | no_configurado | pendiente_de_validacion | habilitado
+    enabled: bool = False
+    free_tier_confirmed: bool = False
+    key_present: bool = False  # solo si la variable existe: la clave nunca se devuelve
+    default_model: str | None = None
+    verified_source: str | None = None
+    limits: dict[str, Any] = {}
+    circuit_open: bool = False
+
+
+def _provider_rows(request: Request) -> list[ProviderOut]:
+    out = []
+    for p in _llm(request).provider_status():
+        if p["kind"] == "simulado":
+            status = "simulado"
+        elif not p["enabled"]:
+            status = "no_configurado"
+        elif not p["usable"]:
+            status = "pendiente_de_validacion"
+        else:
+            status = "habilitado"
+        out.append(ProviderOut(**p, integration_status=status))
+    return out
+
+
+@router.get("/providers", response_model=list[ProviderOut])
+def providers(request: Request, access: Manager) -> list[ProviderOut]:
+    """Proveedores disponibles. Los reales solo se usan si el operador los habilitó y confirmó su nivel gratuito."""
+    return _provider_rows(request)
 
 
 def _db(exc: DBAPIError) -> Exception:
@@ -159,6 +199,16 @@ def get_settings(request: Request, access: Manager) -> SettingsOut | None:
 
 @router.put("/settings", response_model=SettingsOut)
 def put_settings(body: SettingsIn, request: Request, access: Manager) -> SettingsOut:
+    if body.provider != "mock":
+        status = next(p for p in _provider_rows(request) if p.provider == body.provider)
+        if not status.usable:
+            raise fail(
+                409, "provider_not_enabled"
+            )  # falla cerrada: sin política verificada ni clave
+        if body.endpoint is not None or body.secret_ref is not None:
+            raise fail(
+                422, "fixed_provider_endpoint"
+            )  # URL fija y clave del operador (variable de entorno)
     params = {**body.model_dump(), "t": access.tenant_id, "u": access.principal.user_id}
     try:
         with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:

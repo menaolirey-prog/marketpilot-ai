@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { describeError, llm, type LlmBudget, type LlmModel, type LlmRun, type LlmSettings, type LlmUsage } from "./api";
+import { describeError, llm, type LlmBudget, type LlmModel, type LlmRun, type LlmSettings, type LlmUsage, type ProviderStatus } from "./api";
 import { Loading } from "./components";
 import { ErrorState } from "./Screens";
 import { useSession } from "./session";
@@ -11,6 +11,59 @@ const STATUS_LABEL: Record<string, string> = {
   budget_rejected: "Rechazada por presupuesto",
   iniciado: "En curso",
 };
+
+const INTEGRATION_LABEL: Record<string, { text: string; tone: string }> = {
+  simulado: { text: "Simulado (sin red)", tone: "state-demo" },
+  no_configurado: { text: "No configurado", tone: "state-borrador" },
+  pendiente_de_validacion: { text: "Pendiente de validación", tone: "state-en_revision" },
+  habilitado: { text: "Habilitado por el operador", tone: "state-vigente" },
+};
+
+function ProvidersPanel({ providers }: { providers: ProviderStatus[] }) {
+  return (
+    <article className="panel">
+      <h3>Proveedores de IA</h3>
+      <p className="muted">
+        Las llamadas se hacen solo desde el servidor. Un proveedor real se usa únicamente si el operador lo habilitó, confirmó su nivel gratuito y configuró la
+        clave en el servidor. Las claves nunca se muestran.
+      </p>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Proveedor</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Modelo predeterminado</th>
+              <th scope="col">Nivel gratuito confirmado</th>
+              <th scope="col">Clave en servidor</th>
+              <th scope="col">Límites configurados</th>
+            </tr>
+          </thead>
+          <tbody>
+            {providers.map((p) => {
+              const label = INTEGRATION_LABEL[p.integration_status] ?? { text: p.integration_status, tone: "state-borrador" };
+              const limits = Object.entries(p.limits ?? {}).filter(([, v]) => v !== null);
+              return (
+                <tr key={p.provider}>
+                  <td>{p.provider}</td>
+                  <td>
+                    <span className={`badge ${label.tone}`}>{label.text}</span>
+                    {p.circuit_open ? <span className="badge state-vencida"> En pausa por fallas</span> : null}
+                  </td>
+                  <td>{p.default_model ?? "—"}</td>
+                  <td>{p.kind === "simulado" ? "—" : p.free_tier_confirmed ? "Sí" : "No"}</td>
+                  <td>{p.kind === "simulado" ? "—" : p.key_present ? "Presente" : "Ausente"}</td>
+                  <td className="small">{limits.length ? limits.map(([k, v]) => `${k}: ${v}`).join(" · ") : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">«Habilitado» indica configuración del operador; la validación con una solicitud real se registra aparte en el informe de evaluación.</p>
+    </article>
+  );
+}
 
 function UsageBar({ budget }: { budget: LlmBudget }) {
   const limit = budget.limit_tokens;
@@ -34,9 +87,12 @@ function UsageBar({ budget }: { budget: LlmBudget }) {
   );
 }
 
-function SettingsForm({ settings, models, onSaved }: { settings: LlmSettings | null; models: LlmModel[]; onSaved: () => void }) {
+function SettingsForm({ settings, models, providers, onSaved }: { settings: LlmSettings | null; models: LlmModel[]; providers: ProviderStatus[]; onSaved: () => void }) {
   const { run } = useSession();
   const [model, setModel] = useState(settings?.model ?? models[0]?.model ?? "");
+  const [provider, setProvider] = useState(settings?.provider ?? "mock");
+  const usable = providers.filter((p) => p.usable).map((p) => p.provider);
+  const real = provider !== "mock";
   const [maxTokens, setMaxTokens] = useState(settings?.max_tokens ?? 1024);
   const [timeout, setTimeoutS] = useState(settings?.timeout_seconds ?? 30);
   const [retries, setRetries] = useState(settings?.max_retries ?? 2);
@@ -51,13 +107,13 @@ function SettingsForm({ settings, models, onSaved }: { settings: LlmSettings | n
     try {
       await run((s) =>
         llm.putSettings(s, {
-          provider: "mock",
+          provider,
           model,
-          endpoint: settings?.endpoint ?? null,
+          endpoint: real ? null : (settings?.endpoint ?? null),
           max_tokens: maxTokens,
           timeout_seconds: timeout,
           max_retries: retries,
-          ...(secretRef.trim() ? { secret_ref: secretRef.trim() } : {}),
+          ...(!real && secretRef.trim() ? { secret_ref: secretRef.trim() } : {}),
         }),
       );
       setSecretRef("");
@@ -74,7 +130,17 @@ function SettingsForm({ settings, models, onSaved }: { settings: LlmSettings | n
     <form className="panel form" onSubmit={(e) => void save(e)}>
       <h3>Configuración de IA de la empresa</h3>
       {notice ? <p className={`notice notice-${notice.tone}`}>{notice.text}</p> : null}
-      <p className="muted">Proveedor: simulado (pruebas). Los modelos disponibles son los que tienen tarifa cargada por el operador.</p>
+      <label>
+        Proveedor
+        <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+          {(usable.length ? usable : ["mock"]).map((p) => (
+            <option key={p} value={p}>
+              {p === "mock" ? "Simulado (sin IA externa)" : p}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="muted">Solo se ofrecen los proveedores habilitados por el operador. Los modelos disponibles son los que tienen tarifa cargada.</p>
       <label>
         Modelo
         <select value={model} onChange={(e) => setModel(e.target.value)} required>
@@ -99,10 +165,10 @@ function SettingsForm({ settings, models, onSaved }: { settings: LlmSettings | n
           <input type="number" min={0} max={5} value={retries} onChange={(e) => setRetries(Number(e.target.value))} />
         </label>
       </div>
-      <label>
+      {real ? null : (<label>
         Referencia del secreto {settings?.has_secret ? "(ya configurada; déjala vacía para conservarla)" : ""}
         <input value={secretRef} onChange={(e) => setSecretRef(e.target.value)} placeholder="env:MARKETPILOT_SECRET_…" autoComplete="off" />
-      </label>
+      </label>)}
       <p className="muted">Nunca pegues una clave aquí: solo una referencia a tu gestor de secretos. Las claves no se guardan ni se muestran.</p>
       <button type="submit" className="btn btn-primary" disabled={busy || !model}>
         {busy ? "Guardando…" : "Guardar configuración"}
@@ -174,6 +240,7 @@ export function LlmView() {
   const [usage, setUsage] = useState<LlmUsage[]>([]);
   const [settings, setSettings] = useState<LlmSettings | null>(null);
   const [models, setModels] = useState<LlmModel[]>([]);
+  const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
@@ -185,6 +252,7 @@ export function LlmView() {
       if (canManage) {
         setSettings(await run((s) => llm.settings(s)));
         setModels(await run((s) => llm.models(s)));
+        setProviders(await run((s) => llm.providers(s)));
       }
       setError(null);
     } catch (e) {
@@ -291,9 +359,10 @@ export function LlmView() {
           </table>
         </div>
       )}
+      {canManage && providers.length ? <ProvidersPanel providers={providers} /> : null}
       {canManage ? (
         <div className="grid">
-          <SettingsForm key={settings?.model ?? "none"} settings={settings} models={models} onSaved={() => void load()} />
+          <SettingsForm key={settings?.model ?? "none"} settings={settings} models={models} providers={providers} onSaved={() => void load()} />
           <BudgetForm key={budget?.period ?? "none"} budget={budget} onSaved={() => void load()} />
         </div>
       ) : null}

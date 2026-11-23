@@ -15,9 +15,11 @@ Garantías (plan E3 / ARQUITECTURA §11-12):
 
 import hashlib
 import logging
+import os
+import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
@@ -28,8 +30,10 @@ from typing import Any
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import IntegrityError
 
+from marketpilot.core.config import ProviderPolicy
 from marketpilot.db.tenancy import Actor, tenant_transaction
 from marketpilot.llm.base import (
+    CircuitOpenError,
     LlmBudgetError,
     LlmConfigError,
     LlmError,
@@ -38,9 +42,15 @@ from marketpilot.llm.base import (
     LlmRequest,
     LlmTimeoutError,
     ProviderCallError,
+    ProviderQuotaError,
     estimate_tokens,
 )
-from marketpilot.llm.registry import PROVIDER_FACTORIES, ProviderFactory, build_llm_client
+from marketpilot.llm.registry import (
+    PROVIDER_FACTORIES,
+    REAL_PROVIDERS,
+    ProviderFactory,
+    build_llm_client,
+)
 from marketpilot.llm.secrets import EnvSecretResolver, SecretResolver
 
 logger = logging.getLogger("marketpilot.llm")
@@ -74,10 +84,148 @@ class LlmService:
         *,
         resolver: SecretResolver | None = None,
         factories: Mapping[str, ProviderFactory] = PROVIDER_FACTORIES,
+        policies: Mapping[str, ProviderPolicy] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        environ: Mapping[str, str] | None = None,
     ) -> None:
         self._engine = engine
         self._resolver = resolver or EnvSecretResolver()
         self._factories = factories
+        self._policies: Mapping[str, ProviderPolicy] = dict(policies or {})
+        self._sleep = sleep
+        self._environ = environ if environ is not None else os.environ
+        # Estado POR INSTANCIA (no global): semáforos de concurrencia y circuit breaker por proveedor.
+        self._lock = threading.Lock()
+        self._semaphores: dict[str, threading.BoundedSemaphore] = {}
+        self._failures: dict[str, int] = {}
+        self._open_until: dict[str, float] = {}
+
+    # ------------------------------------------------------------------ proveedores reales
+    def provider_status(self) -> list[dict[str, Any]]:
+        """Estado verificable de cada proveedor (sin revelar claves: solo si existe la variable)."""
+        out: list[dict[str, Any]] = [{"provider": "mock", "kind": "simulado", "usable": True}]
+        for name in sorted(REAL_PROVIDERS):
+            policy = self._policies.get(name)
+            limits: dict[str, Any] = {}
+            if policy:
+                limits = {
+                    k: getattr(policy, k)
+                    for k in (
+                        "requests_per_minute",
+                        "requests_per_day",
+                        "tokens_per_minute",
+                        "tokens_per_day",
+                        "max_concurrency",
+                    )
+                }
+            out.append(
+                {
+                    "provider": name,
+                    "kind": "real",
+                    "enabled": bool(policy and policy.enabled),
+                    "free_tier_confirmed": bool(policy and policy.free_tier_confirmed),
+                    "key_present": bool(policy and self._environ.get(policy.api_key_env)),
+                    "default_model": policy.default_model if policy else None,
+                    "verified_source": policy.verified_source if policy else None,
+                    "limits": limits,
+                    "circuit_open": self._open_until.get(name, 0) > time.monotonic(),
+                    "usable": self._usable(name),
+                }
+            )
+        return out
+
+    def _usable(self, provider: str) -> bool:
+        policy = self._policies.get(provider)
+        return bool(
+            policy
+            and policy.enabled
+            and policy.free_tier_confirmed
+            and self._environ.get(policy.api_key_env)
+        )
+
+    def _api_key_for(self, cfg: dict[str, Any]) -> str | None:
+        provider = cfg["provider"]
+        if provider not in REAL_PROVIDERS:
+            return self._resolver.resolve(cfg["secret_ref"]) if cfg["secret_ref"] else None
+        policy = self._policies.get(provider)
+        if policy is None or not policy.enabled or not policy.free_tier_confirmed:
+            raise LlmConfigError("PROVIDER_NOT_ENABLED")
+        key = self._environ.get(policy.api_key_env)
+        if not key:
+            raise LlmConfigError("MISSING_API_KEY")
+        return key
+
+    def _semaphore(self, provider: str) -> threading.BoundedSemaphore:
+        with self._lock:
+            if provider not in self._semaphores:
+                policy = self._policies.get(provider)
+                self._semaphores[provider] = threading.BoundedSemaphore(
+                    policy.max_concurrency if policy else 4
+                )
+            return self._semaphores[provider]
+
+    def _circuit_check(self, provider: str) -> None:
+        with self._lock:
+            if self._open_until.get(provider, 0) > time.monotonic():
+                raise CircuitOpenError()
+
+    def _circuit_record(self, provider: str, ok: bool) -> None:
+        policy = self._policies.get(provider)
+        if policy is None:
+            return
+        with self._lock:
+            if ok:
+                self._failures[provider] = 0
+                return
+            self._failures[provider] = self._failures.get(provider, 0) + 1
+            if self._failures[provider] >= policy.circuit_failures:
+                self._open_until[provider] = time.monotonic() + policy.circuit_cooldown_seconds
+                self._failures[provider] = 0
+
+    def _reserve_provider_quota(self, provider: str, tokens: int, moment: datetime) -> None:
+        """Cuota REAL del proveedor (límites del operador): contadores globales por ventana, atómicos."""
+        policy = self._policies.get(provider)
+        if policy is None:
+            return
+        windows = (
+            (
+                "minute",
+                moment.replace(second=0, microsecond=0),
+                policy.requests_per_minute,
+                policy.tokens_per_minute,
+            ),
+            (
+                "day",
+                moment.replace(hour=0, minute=0, second=0, microsecond=0),
+                policy.requests_per_day,
+                policy.tokens_per_day,
+            ),
+        )
+        with self._engine.begin() as conn:
+            for kind, start, max_requests, max_tokens in windows:
+                if max_requests is None and max_tokens is None:
+                    continue
+                if max_tokens is not None and tokens > max_tokens:
+                    raise ProviderQuotaError()
+                granted = conn.execute(
+                    text(
+                        "INSERT INTO llm_provider_usage (provider, window_kind, window_start, requests, tokens) "
+                        "VALUES (:p, :k, :s, 1, :t) ON CONFLICT (provider, window_kind, window_start) DO UPDATE SET "
+                        "requests = llm_provider_usage.requests + 1, tokens = llm_provider_usage.tokens + :t "
+                        "WHERE (CAST(:mr AS integer) IS NULL OR llm_provider_usage.requests + 1 <= :mr) "
+                        "AND (CAST(:mt AS bigint) IS NULL OR llm_provider_usage.tokens + :t <= :mt) RETURNING requests"
+                    ),
+                    {
+                        "p": provider,
+                        "k": kind,
+                        "s": start,
+                        "t": tokens,
+                        "mr": max_requests,
+                        "mt": max_tokens,
+                    },
+                ).one_or_none()
+                if granted is None:
+                    raise ProviderQuotaError()  # la transacción revierte cualquier incremento parcial
 
     # ------------------------------------------------------------------ API principal
     def run(
@@ -91,9 +239,13 @@ class LlmService:
         idempotency_key: str | None = None,
         campaign_id: uuid.UUID | None = None,
         now: datetime | None = None,
+        system: str | None = None,
+        json_schema: Mapping[str, Any] | None = None,
+        schema_name: str = "output",
+        context: Mapping[str, Any] | None = None,
     ) -> RunResult:
         moment = now or datetime.now(UTC)
-        input_hash = hashlib.sha256(prompt.encode()).hexdigest()
+        input_hash = hashlib.sha256(((system or "") + "\n" + prompt).encode()).hexdigest()
         start = self._start(
             tenant_id, user_id, agent, prompt_template, prompt, input_hash,
             idempotency_key, campaign_id, moment,
@@ -101,9 +253,18 @@ class LlmService:
         if isinstance(start, RunResult):
             return start
         run_id, cfg, price, reserved, reserved_amount = start
-        api_key = self._resolver.resolve(cfg["secret_ref"]) if cfg["secret_ref"] else None
+        extra = {
+            "system": system,
+            "json_schema": json_schema,
+            "schema_name": schema_name,
+            "context": dict(context or {}),
+        }
         try:
-            response, attempts, latency_ms = self._call(cfg, prompt, api_key)
+            api_key = self._api_key_for(cfg)
+            self._circuit_check(cfg["provider"])
+            if cfg["provider"] in REAL_PROVIDERS:
+                self._reserve_provider_quota(cfg["provider"], reserved, moment)
+            response, attempts, latency_ms = self._call(cfg, prompt, api_key, extra)
         except LlmError as exc:
             self._fail(tenant_id, run_id, exc.code, reserved, reserved_amount, moment, price)
             raise
@@ -263,19 +424,33 @@ class LlmService:
             raise LlmBudgetError(rejected)
         return run_id, cfg, price, reserve, reserve_amount
 
-    def _call(self, cfg: dict[str, Any], prompt: str, api_key: str | None) -> tuple[Any, int, int]:
+    def _call(
+        self,
+        cfg: dict[str, Any],
+        prompt: str,
+        api_key: str | None,
+        extra: Mapping[str, Any] | None = None,
+    ) -> tuple[Any, int, int]:
         client: LlmProvider = build_llm_client(cfg["provider"], self._factories)
-        request = LlmRequest(prompt, int(cfg["max_tokens"]), cfg["model"], cfg["endpoint"])
+        request = LlmRequest(
+            prompt, int(cfg["max_tokens"]), cfg["model"], cfg["endpoint"], **dict(extra or {})
+        )
+        provider = cfg["provider"]
+        policy = self._policies.get(provider)
+        max_backoff = policy.max_backoff_seconds if policy else 0.0
+        semaphore = self._semaphore(provider)
         timeout = float(cfg["timeout_seconds"])
         started = time.monotonic()
         last: LlmError | None = None
         for attempts in range(1, int(cfg["max_retries"]) + 2):
             pool = ThreadPoolExecutor(max_workers=1)
             try:
-                future = pool.submit(
-                    client.complete, request, api_key=api_key, timeout_seconds=timeout
-                )
-                response = future.result(timeout=timeout)
+                with semaphore:  # control de concurrencia por proveedor
+                    future = pool.submit(
+                        client.complete, request, api_key=api_key, timeout_seconds=timeout
+                    )
+                    response = future.result(timeout=timeout)
+                self._circuit_record(provider, True)
                 return response, attempts, int((time.monotonic() - started) * 1000)
             except FutureTimeout:
                 last = LlmTimeoutError()
@@ -285,8 +460,15 @@ class LlmService:
                 last = ProviderCallError()
             finally:
                 pool.shutdown(wait=False, cancel_futures=True)
+            if last.retryable:
+                self._circuit_record(provider, False)
             if not last.retryable:
                 break
+            # Backoff exponencial acotado; respeta Retry-After del proveedor si viene (también acotado).
+            wait = getattr(last, "retry_after", None)
+            delay = min(max_backoff, wait if wait is not None else 0.5 * (2 ** (attempts - 1)))
+            if delay > 0 and attempts < int(cfg["max_retries"]) + 1:
+                self._sleep(delay)
         final = last if last is not None else ProviderCallError()
         final.args = (final.code,)  # sin texto original
         raise final
