@@ -8,7 +8,7 @@ inventadas, referencias a KB) se aplican en cada agente.
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 Channel = Literal["email", "instagram", "facebook", "linkedin", "whatsapp", "sitio_web", "anuncios"]
 Text = Annotated[str, Field(min_length=1, max_length=600)]
@@ -142,6 +142,27 @@ def piece_texts(piece: ContentPiece) -> dict[str, str]:
     if piece.hashtags:
         out["hashtags"] = " ".join(piece.hashtags)
     return out
+
+
+MAX_SCHEMA_ERRORS = 10
+# Pista de longitudes para el prompt: el esquema estricto de Groq no las transporta (ver
+# llm.providers.strict_schema) y Pydantic las exige al validar.
+LENGTH_RULES = (
+    "- Longitudes máximas: nombres, roles, necesidades, diferenciadores, titulares, asuntos y llamadas a la "
+    "acción hasta 160 caracteres; el resto de textos hasta 600 caracteres. Sin textos vacíos."
+)
+
+
+def schema_error_findings(exc: ValidationError) -> list[dict[str, str]]:
+    """Diagnóstico SEGURO de un error de esquema: solo ruta del campo y tipo de error de Pydantic
+    (p. ej. `positioning.differentiators[1]` / `string_too_long`). Nunca el valor ni el texto."""
+    out: list[dict[str, str]] = []
+    for error in exc.errors(include_input=False, include_url=False, include_context=False):
+        path = ""
+        for part in error.get("loc", ()):
+            path += f"[{part}]" if isinstance(part, int) else (f".{part}" if path else str(part))
+        out.append({"ruta": path or "$", "tipo": str(error.get("type", "desconocido"))})
+    return out[:MAX_SCHEMA_ERRORS]
 
 
 def provider_schema(model: type[BaseModel]) -> dict[str, Any]:

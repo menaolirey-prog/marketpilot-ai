@@ -684,8 +684,9 @@ def test_rejected_strategy_reports_only_the_unsupported_numbers(
     strategy = results[0]
     assert strategy.outcome == "estructura_invalida"
     assert strategy.detail == (
-        "cifra_no_sustentada [summary: 97 (porcentaje_no_respaldado); "
-        "summary: 12.5 (porcentaje_no_respaldado); summary: 3 (cifra_no_respaldada)]"
+        "cifra_no_sustentada, afirmacion_no_respaldada [summary: 97 (porcentaje_no_respaldado); "
+        "summary: 12.5 (porcentaje_no_respaldado); summary: 3 (cifra_no_respaldada)] "
+        "[summary: garantia (garantizamos)]"
     )
     assert strategy.findings[0] == {
         "ruta": "summary", "cifra": "97", "categoria": "porcentaje", "codigo": "porcentaje_no_respaldado",
@@ -707,5 +708,87 @@ def test_unsupported_numbers_are_capped_and_valid_plans_have_none() -> None:
 
 def test_strategy_prompt_forbids_own_figures_in_every_text_field() -> None:
     system, _ = strategy_agent.build_prompt(CTX)
-    assert strategy_agent.PROMPT_VERSION == "strategy@3"
+    assert strategy_agent.PROMPT_VERSION == "strategy@4"
     assert "TODOS los campos de texto" in system and "porcentajes" in system
+
+
+# ------------------------------------- reintento único de la estrategia por json_validate_failed
+SCHEMA_400 = (400, json.dumps({"error": {"message": ECHO, "type": "invalid_request_error",
+                                         "code": "json_validate_failed"}}))  # fmt: skip
+
+
+def run_groq_clock(
+    monkeypatch: pytest.MonkeyPatch, opener: FakeOpener
+) -> tuple[list[vr.CallResult], FakeClock]:
+    monkeypatch.setattr(urllib.request, "build_opener", opener)
+    monkeypatch.setattr(vr, "PROVIDER_FACTORIES", {"groq": lambda: GroqProvider(REAL_POST_JSON)})
+    clock = FakeClock()
+    results = vr.run_provider("groq", POLICY, GROQ, budget=vr.DEFAULT_TOKEN_BUDGET,
+                              sleep=clock.sleep, clock=clock)  # fmt: skip
+    return results, clock
+
+
+def test_json_validate_failed_retries_the_strategy_once_and_then_content_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opener = FakeOpener(SCHEMA_400, _ok(_strategy_json()), _ok(_content_json(inject=False)))
+    results, clock = run_groq_clock(monkeypatch, opener)
+    assert opener.calls == 3  # cada solicitud cuenta por separado
+    assert [(r.agent, r.attempt, r.outcome) for r in results] == [
+        ("strategy", 1, "estructura_invalida"),
+        ("strategy", 2, "disponible_valido"),
+        ("content", 1, "disponible_valido"),
+    ]
+    assert results[0].provider_code == "json_validate_failed" and results[0].http_status == 400
+    # Cada solicitud reserva su propia cuota: el reintento espera a que se libere el minuto (8000 TPM).
+    assert results[1].waited_seconds > 0 and clock.sleeps
+    assert "strategy (reintento 1)" in vr.report(results, {}, [])
+    assert_no_leaks(results)
+
+
+def test_json_validate_failed_twice_stops_without_content(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = FakeOpener(SCHEMA_400, SCHEMA_400, _ok(_content_json(inject=False)))
+    results, _ = run_groq_clock(monkeypatch, opener)
+    assert opener.calls == 2  # una repetición como máximo
+    assert [(r.agent, r.attempt, r.outcome) for r in results] == [
+        ("strategy", 1, "estructura_invalida"),
+        ("strategy", 2, "estructura_invalida"),
+        ("content", 1, "omitido"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        (401, _groq_error("invalid_api_key", "invalid_request_error")),
+        (403, _groq_error("model_permission_blocked_project")),
+        (429, _groq_error("rate_limit_exceeded", "tokens")),
+        (503, "no disponible"),
+        (400, _groq_error("otro_codigo", "invalid_request_error")),
+    ],
+    ids=["401", "403", "429", "503", "400-otro"],
+)
+def test_no_retry_for_any_other_error(
+    monkeypatch: pytest.MonkeyPatch, first: tuple[int, str]
+) -> None:
+    opener = FakeOpener(first, _ok(_strategy_json()), _ok(_content_json(inject=False)))
+    results, _ = run_groq_clock(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+
+
+def test_no_retry_when_our_own_rules_reject_the_strategy(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = json.loads(_strategy_json())
+    plan["summary"] += " Garantizamos 97 % de empleo."
+    opener = FakeOpener(_ok(json.dumps(plan)), _ok(_strategy_json()), _ok("{}"))
+    results, _ = run_groq_clock(monkeypatch, opener)
+    assert_content_never_ran(results, opener)
+
+
+def test_schema_errors_are_reported_by_path_and_type_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = json.loads(_strategy_json())
+    plan["positioning"]["differentiators"][0] = "SECRETO-LARGO " * 20
+    opener = FakeOpener(_ok(json.dumps(plan)), _ok("{}"))
+    results, _ = run_groq_clock(monkeypatch, opener)
+    assert results[0].outcome == "estructura_invalida"
+    assert "positioning.differentiators[0]: string_too_long" in results[0].detail
+    assert "SECRETO-LARGO" not in vr.report(results, {}, [])

@@ -20,6 +20,34 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
+# Modelos de Groq con Structured Outputs en modo ESTRICTO (decodificación restringida: la salida cumple
+# el esquema y Groq no devuelve `json_validate_failed`). Fuente: console.groq.com/docs/structured-outputs
+# (consultada 2026-11-23). El resto de modelos usa el modo "best-effort" (strict: false).
+GROQ_STRICT_MODELS = frozenset({"openai/gpt-oss-20b", "openai/gpt-oss-120b"})
+# Requisitos documentados del modo estricto: todos los campos en `required` y
+# `additionalProperties: false` en cada objeto. La documentación NO dice si admite restricciones de
+# longitud, número de elementos, mínimos, patrones o `const`: se omiten del esquema ENVIADO (falla
+# cerrada ante un esquema rechazado). Pydantic las sigue aplicando al validar la respuesta.
+_STRICT_DROP = frozenset({"minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum",
+                          "exclusiveMinimum", "exclusiveMaximum", "pattern", "format", "default",
+                          "title", "description"})  # fmt: skip
+
+
+def strict_schema(node: Any) -> Any:
+    """Esquema compatible con el modo estricto de Groq (sin modificar el original)."""
+    if isinstance(node, list):
+        return [strict_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: strict_schema(v) for k, v in node.items() if k not in _STRICT_DROP and k != "const"}
+    if "const" in node:
+        out["enum"] = [node["const"]]
+    if isinstance(out.get("properties"), dict):
+        out["required"] = list(out["properties"])
+        out["additionalProperties"] = False
+    return out
+
+
 def _int(value: Any) -> int:
     return value if isinstance(value, int) and value >= 0 else 0
 
@@ -44,14 +72,13 @@ class GroqProvider:
             "temperature": request.temperature,
         }
         if request.json_schema is not None:
-            # Modo "best-effort": el esquema guía la salida; la validación definitiva es nuestra (Pydantic).
+            # Estricto si el modelo lo admite; si no, "best-effort". En ambos casos la validación
+            # definitiva es nuestra (Pydantic + reglas de negocio + verificador).
+            strict = request.model in GROQ_STRICT_MODELS
+            schema = strict_schema(request.json_schema) if strict else dict(request.json_schema)
             body["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {
-                    "name": request.schema_name,
-                    "schema": dict(request.json_schema),
-                    "strict": False,
-                },
+                "json_schema": {"name": request.schema_name, "schema": schema, "strict": strict},
             }
         data = self._transport(
             request.endpoint or GROQ_URL,

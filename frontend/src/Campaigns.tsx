@@ -154,6 +154,46 @@ function BriefForm({
 const emptyBrief = (): CampaignInput => ({ name: "", objective: "", audience: "", channels: [], budget_amount: null, budget_currency: null });
 
 // ------------------------------------------------------------------ detalle
+// Motivos de rechazo de una generación (solo códigos, rutas de campo y categorías: nunca el texto generado).
+const FAILURE_LABEL: Record<string, string> = {
+  cifra_no_sustentada: "Cifra sin respaldo en la información autorizada",
+  afirmacion_no_respaldada: "Afirmación comercial sin respaldo (testimonios, garantías, acceso, beneficios, resultados…)",
+  canal_fuera_del_brief: "Canal fuera del brief",
+  hecho_sin_fuente_autorizada: "Hecho sin fuente autorizada",
+  mensaje_con_fuente_no_autorizada: "Mensaje con fuente no autorizada",
+  presupuesto_no_suma: "El reparto no suma el presupuesto del brief",
+  presupuesto_inventado: "Presupuesto inventado",
+  json_validate_failed: "El proveedor rechazó su salida por no cumplir el esquema",
+};
+
+type Diagnostic = { ruta?: string; categoria?: string; codigo?: string; tipo?: string; cifra?: string; termino?: string };
+
+function FailureDetail({ events }: { events: CampaignDetail["events"] }) {
+  const last = [...events].reverse().find((e) => e.command === "GENERATION_FAILED");
+  if (!last) return null;
+  const p = last.payload as { reasons?: string[]; provider_code?: string; figure_findings?: Diagnostic[]; claim_findings?: Diagnostic[]; schema_errors?: Diagnostic[] };
+  const items: Diagnostic[] = [...(p.figure_findings ?? []), ...(p.claim_findings ?? []), ...(p.schema_errors ?? [])];
+  const reasons = [...(p.reasons ?? []), ...(p.provider_code ? [p.provider_code] : [])];
+  if (!reasons.length && !items.length) return null;
+  return (
+    <div className="notice notice-info">
+      <p>Motivo del rechazo (revisión humana obligatoria):</p>
+      <ul>
+        {reasons.map((r) => (
+          <li key={r}>{FAILURE_LABEL[r] ?? r}</li>
+        ))}
+        {items.map((d, i) => (
+          <li key={i} className="small">
+            <code>{d.ruta ?? "—"}</code>: {d.categoria ?? d.tipo ?? "—"}
+            {d.cifra ? ` · cifra ${d.cifra}` : ""}
+            {d.termino ? ` · «${d.termino}»` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) {
   const { run } = useSession();
   const [c, setC] = useState<CampaignDetail | null>(null);
@@ -237,6 +277,7 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
         </p>
       ) : null}
       {lastFailure ? <p className="notice notice-error">Última falla: {lastFailure}. {c.retry_count}/3 reintentos usados.</p> : null}
+      {lastFailure ? <FailureDetail events={c.events} /> : null}
 
       <ol className="stepper" aria-label="Progreso">
         {PATH.map((s, i) => (

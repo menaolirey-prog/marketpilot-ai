@@ -199,7 +199,7 @@ def test_findings_are_serializable_and_versioned() -> None:
     assert data and all(
         {"piece_id", "channel", "field", "category", "excerpt", "reason"} <= set(f) for f in data
     )
-    assert VERIFIER_VERSION == "det-1"
+    assert VERIFIER_VERSION == "det-2"
 
 
 # ------------------------------------------------------------------ normalización

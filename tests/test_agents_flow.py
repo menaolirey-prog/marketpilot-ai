@@ -124,7 +124,7 @@ def test_human_correction_is_reverified_and_approved_by_a_different_person(
     d = blocked_campaign(call, world.t1)
     content = latest(artifacts(call, "editor1", world.t1, d["id"]), "content")
     check = content["latest_check"]
-    assert check["result"] == "BLOQUEA" and check["verifier_version"] == "det-1"
+    assert check["result"] == "BLOQUEA" and check["verifier_version"] == "det-2"
     # Una corrección que mantiene un precio inventado vuelve a bloquearse.
     still_bad = corrected(content["body"], check["findings"])
     still_bad["pieces"][0]["body"] += " Ahora a 50 USD."

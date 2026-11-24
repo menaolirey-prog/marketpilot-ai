@@ -8,8 +8,10 @@ NO se ejecuta en CI ni por defecto. Llama a la red solo si se cumplen TODAS las 
   4. la clave en la variable indicada por la política (nunca en Git, en el frontend ni en la terminal).
 
 Perfil FIJO por proveedor (`PROFILES`): modelo gratuito, tope de entrada y de salida, tiempo límite y
-límite de tokens por minuto de referencia. Por proveedor, como máximo 1 StrategyPlan + 1 ContentBundle
-(2 llamadas), en secuencia, sin reintentos y con presupuesto interno; si la siguiente llamada no cabe
+límite de tokens por minuto de referencia. Por proveedor, como máximo 1 StrategyPlan + 1 ContentBundle,
+en secuencia y con presupuesto interno. Único reintento: UNA repetición de la estrategia si el proveedor
+la rechazó con HTTP 400 `json_validate_failed` (cada solicitud cuenta y reserva su propia cuota; nunca
+ante 401, 403, 429, 5xx, red ni salidas rechazadas por nuestras reglas). Si la siguiente llamada no cabe
 en el límite por minuto, se espera a que se libere la ventana. Un 429 DETIENE TODA la prueba (también
 los proveedores pendientes). Sin fallback a otro modelo, proveedor ni plan de pago. Las solicitudes no
 incluyen herramientas (`tools`, búsqueda, ejecución de código): nada con facturación adicional.
@@ -55,7 +57,10 @@ from marketpilot.llm.base import (
 )
 from marketpilot.llm.registry import PROVIDER_FACTORIES
 
-MAX_CALLS_PER_PROVIDER = 2
+MAX_CALLS_PER_PROVIDER = (
+    3  # estrategia + (como mucho) 1 reintento por json_validate_failed + contenido
+)
+MAX_STRATEGY_RETRIES = 1
 DEFAULT_TOKEN_BUDGET = 20_000  # presupuesto interno de la prueba (entrada + salida, por proveedor)
 WINDOW_SECONDS = 60.0
 
@@ -97,6 +102,7 @@ class CallResult:
     http_status: int | None = None  # código HTTP exacto del proveedor en errores (p. ej. 503)
     # Código tipificado de la lista permitida (p. ej. permissions_error).
     provider_code: str | None = None
+    attempt: int = 1  # 2 = reintento único por json_validate_failed
     # Metadatos HTTP seguros del error (content-type, cf-ray, id de solicitud, campos JSON permitidos).
     http_meta: dict[str, Any] | None = None
 
@@ -189,7 +195,13 @@ def run_provider(
     spent = 0
     results: list[CallResult] = []
     strategy_body: dict[str, Any] | None = None
-    for agent in ("strategy", "content")[:MAX_CALLS_PER_PROVIDER]:
+    queue = ["strategy", "content"]
+    retries = 0
+    calls = 0
+    while queue and calls < MAX_CALLS_PER_PROVIDER:
+        agent = queue.pop(0)
+        calls += 1
+        attempt = 1 + (retries if agent == "strategy" else 0)
         if agent == "content" and strategy_body is None:
             # Sin StrategyPlan válido (error, JSON inválido, timeout, tope...) NO se llama al contenido:
             # no se gasta otra solicitud de la cuota y queda registrado el motivo.
@@ -236,10 +248,20 @@ def run_provider(
             detail = exc.code + (f" ({extra})" if extra else "")
             meta = dict(exc.http_meta) if exc.http_meta else None
             results.append(CallResult(provider, agent, _classify(exc), detail, elapsed, waited_seconds=waited,
-                                      http_status=status, provider_code=pcode, http_meta=meta))  # fmt: skip
-            continue  # sin reintentos ni otros modelos; si fue la estrategia, el contenido se omite
+                                      http_status=status, provider_code=pcode, http_meta=meta,
+                                      attempt=attempt))  # fmt: skip
+            if (
+                agent == "strategy"
+                and isinstance(exc, InvalidOutputError)
+                and pcode == "json_validate_failed"
+                and retries < MAX_STRATEGY_RETRIES
+            ):
+                retries += 1
+                queue.insert(0, "strategy")  # única repetición; reserva su propia ventana TPM
+            continue  # sin otros reintentos ni otros modelos; sin estrategia, el contenido se omite
         r = CallResult(provider, agent, "disponible_valido", "", int((clock() - started) * 1000),
-                       response.tokens_in, response.tokens_out, waited_seconds=waited)  # fmt: skip
+                       response.tokens_in, response.tokens_out, waited_seconds=waited,
+                       attempt=attempt)  # fmt: skip
         spent += response.tokens_in + response.tokens_out
         try:
             parsed: StrategyPlan | ContentBundle = module.parse(response.text, actx)
@@ -258,6 +280,17 @@ def run_provider(
                     + "]"
                 )
                 r.findings = [dict(b) for b in blocked]
+            claims = getattr(exc, "claim_findings", None) or []
+            if claims:  # afirmaciones textuales: ruta, categoría y término clave de la lista
+                r.detail += (
+                    " ["
+                    + "; ".join(f"{c['ruta']}: {c['categoria']} ({c['termino']})" for c in claims)
+                    + "]"
+                )
+                r.findings += [dict(c) for c in claims]
+            schema = getattr(exc, "schema_errors", None) or []
+            if schema:  # solo ruta y tipo de error de Pydantic; nunca el valor
+                r.detail += " [" + "; ".join(f"{e['ruta']}: {e['tipo']}" for e in schema) + "]"
             results.append(r)
             continue
         r.spanish = spanish_check(_texts(parsed))
@@ -305,7 +338,8 @@ def report(results: list[CallResult], skipped: dict[str, str], dry: list[str]) -
                 if r.spanish
                 else "—"
             )
-            out.append(f"| {r.provider} | {r.agent} | {r.outcome} | {r.http_status or '—'} | {r.detail or '—'} | "
+            label = r.agent + (f" (reintento {r.attempt - 1})" if r.attempt > 1 else "")
+            out.append(f"| {r.provider} | {label} | {r.outcome} | {r.http_status or '—'} | {r.detail or '—'} | "
                        f"{r.waited_seconds:.0f} | {r.latency_ms} | {r.tokens_in} | {r.tokens_out} | {sp} | {len(r.findings)} |")  # fmt: skip
         stops = [r for r in results if r.outcome == "omitido"]
         if stops:
