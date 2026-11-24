@@ -291,7 +291,7 @@ def test_authorized_value_with_a_different_unit_is_blocked(text: str, value: str
 
 
 def test_unit_mismatch_in_a_kpi_is_reported_as_kpi_category() -> None:
-    plan = _plan(**{"kpis__0__measurement": "Llegar a 8 inscripciones."})
+    plan = _plan(AURORA, **{"kpis__0__measurement": "Llegar a 8 inscripciones."})
     found = [f.as_finding() for f in figures.blocked(plan, AURORA)]
     assert found == [
         {"ruta": "kpis[0].measurement", "cifra": "8", "categoria": "meta_kpi",
