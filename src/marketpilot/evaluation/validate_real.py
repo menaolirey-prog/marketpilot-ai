@@ -249,9 +249,15 @@ def run_provider(
                 "estructura_invalida",
                 ", ".join(getattr(exc, "reasons", [])) or "esquema",
             )
-            numbers = getattr(exc, "unsupported_numbers", None)
-            if numbers:  # solo números (datos ficticios), nunca el texto de la respuesta
-                r.detail += " [cifras: " + ", ".join(numbers) + "]"
+            # Cifras bloqueadas: solo ruta del campo, cifra, categoría y código; nunca el texto.
+            blocked = getattr(exc, "figure_findings", None) or []
+            if blocked:
+                r.detail += (
+                    " ["
+                    + "; ".join(f"{b['ruta']}: {b['cifra']} ({b['codigo']})" for b in blocked)
+                    + "]"
+                )
+                r.findings = [dict(b) for b in blocked]
             results.append(r)
             continue
         r.spanish = spanish_check(_texts(parsed))

@@ -1,23 +1,23 @@
 """Strategy Agent (E6): función pura `AgentContext -> prompt` y `texto -> StrategyPlan` validado.
 
 El LLM solo propone; las reglas de negocio se comprueban aquí de forma determinista y, si fallan,
-la salida se rechaza (INVALID_OUTPUT). Nunca se inventan cifras: toda cifra fuera del reparto de
-presupuesto debe existir en el brief o en la KB autorizada.
+la salida se rechaza (INVALID_OUTPUT). Nunca se inventan cifras: cada cifra se clasifica de forma
+determinista en `agents.figures` (verificada, derivada como propuesta, no comercial o bloqueada) y
+cualquier cifra bloqueada rechaza el plan.
 """
 
 import json
 from decimal import Decimal
-from typing import Any
 
 from pydantic import ValidationError
 
+from marketpilot.agents import figures
 from marketpilot.agents.context import AgentContext
 from marketpilot.agents.schemas import StrategyPlan, provider_schema
-from marketpilot.claims.textnorm import number_set
 from marketpilot.llm.base import InvalidOutputError
 
-PROMPT_VERSION = "strategy@2"
-MAX_REPORTED_NUMBERS = 10  # cifras no sustentadas que se adjuntan al error (diagnóstico)
+PROMPT_VERSION = "strategy@3"
+MAX_REPORTED_NUMBERS = 10  # cifras bloqueadas que se adjuntan al error (diagnóstico)
 SCHEMA = provider_schema(StrategyPlan)
 
 SYSTEM = """Eres el estratega de marketing de MarketPilot AI. Respondes SOLO con un objeto JSON que cumple el esquema.
@@ -33,6 +33,10 @@ Reglas obligatorias:
 - Cualquier OTRA cifra está prohibida en TODOS los campos de texto (incluidos kpis, hypotheses,
   recommendations y rationale): porcentajes, tasas, plazos, años, cantidades, metas o listas numeradas
   propias. Si te falta una cifra, exprésalo sin números o anótalo en "missing_information".
+- También se aceptan: el porcentaje que un importe de budget_allocation representa del presupuesto, escrito
+  junto a la palabra "presupuesto" y al canal (p. ej. "un tercio del presupuesto" o "el 50 % del presupuesto
+  para email"); enumeraciones de estructura ("Paso 1", "Fase 2"); y fechas u horas de PUBLICACIÓN de la
+  campaña en frases que no hablen del curso, sus clases, precios ni inscripciones.
 - "kpis": define qué medir y cómo medirlo; pon una meta numérica solo si el BRIEF la indica.
 - "budget_allocation": reparto PROPUESTO del presupuesto del brief solo entre los canales del brief; la suma debe
   ser exactamente el presupuesto. Si el brief no tiene presupuesto, déjalo vacío. "budget_basis" = "propuesta".
@@ -50,40 +54,6 @@ def build_prompt(ctx: AgentContext) -> tuple[str, str]:
         payload, ensure_ascii=False, indent=1
     )
     return SYSTEM, user
-
-
-def _allowed_numbers(ctx: AgentContext, plan: StrategyPlan) -> set[Decimal]:
-    corpus = (
-        json.dumps(ctx.brief.as_prompt_data(), ensure_ascii=False)
-        + " "
-        + " ".join(f.text_corpus() for f in ctx.facts)
-    )
-    allowed = number_set(corpus)
-    allowed |= {line.amount.normalize() for line in plan.budget_allocation}
-    return allowed
-
-
-def _text_fields(plan: StrategyPlan) -> list[str]:
-    data: dict[str, Any] = plan.model_dump(
-        mode="json", exclude={"budget_allocation", "verified_facts", "value_messages"}
-    )
-    texts: list[str] = []
-
-    def walk(node: Any) -> None:
-        if isinstance(node, str):
-            texts.append(node)
-        elif isinstance(node, dict):
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(data)
-    walk([f.statement for f in plan.verified_facts])
-    walk([m.message for m in plan.value_messages])
-    walk([line.rationale for line in plan.budget_allocation])
-    return texts
 
 
 def check(plan: StrategyPlan, ctx: AgentContext) -> list[str]:
@@ -108,18 +78,19 @@ def check(plan: StrategyPlan, ctx: AgentContext) -> list[str]:
             sum((line.amount for line in plan.budget_allocation), Decimal(0)) - budget
         ) > Decimal("0.01"):
             problems.append("presupuesto_no_suma")
-    if unsupported_numbers(plan, ctx):
+    if figures.blocked(plan, ctx):
         problems.append("cifra_no_sustentada")
     return problems
 
 
+def figure_findings(plan: StrategyPlan, ctx: AgentContext) -> list[dict[str, str]]:
+    """Cifras BLOQUEADAS con ruta, cifra, categoría y código (máx. MAX_REPORTED_NUMBERS; sin texto)."""
+    return [f.as_finding() for f in figures.blocked(plan, ctx)][:MAX_REPORTED_NUMBERS]
+
+
 def unsupported_numbers(plan: StrategyPlan, ctx: AgentContext) -> list[str]:
-    """Cifras de los textos del plan que no están en el brief ni en la KB (diagnóstico: solo números)."""
-    allowed = _allowed_numbers(ctx, plan)
-    found: set[Decimal] = set()
-    for text in _text_fields(plan):
-        found |= number_set(text) - allowed
-    return [format(n, "f") for n in sorted(found)][:MAX_REPORTED_NUMBERS]
+    """Cifras bloqueadas, sin repetir y en orden de aparición (diagnóstico: solo cifras)."""
+    return list(dict.fromkeys(f["cifra"] for f in figure_findings(plan, ctx)))
 
 
 def parse(raw: str, ctx: AgentContext) -> StrategyPlan:
@@ -131,6 +102,7 @@ def parse(raw: str, ctx: AgentContext) -> StrategyPlan:
     if problems:
         err = InvalidOutputError()
         err.reasons = problems  # type: ignore[attr-defined]
+        err.figure_findings = figure_findings(plan, ctx)  # type: ignore[attr-defined]
         err.unsupported_numbers = unsupported_numbers(plan, ctx)  # type: ignore[attr-defined]
         raise err
     return plan
