@@ -97,3 +97,4 @@ El informe incluye tokens reales informados por el proveedor, latencia, hallazgo
 - **Costo:** nulo mientras la cuenta no tenga facturación vinculada. Vincular facturación en Google convierte todo el uso en pago.
 - **Cuotas:** pequeñas y cambiantes (sobre todo Gemini Flash); una prueba puede agotar el día.
 - **API:** Google orienta a la Interactions API; `generateContent` podría quedar obsoleto más adelante (migración fuera de este alcance).
+- Cierre MVP (ver `docs/mvp-groq-demo.md`): Groq en modo estricto con esquema compatible; un único reintento de la estrategia solo ante HTTP 400 `json_validate_failed` (cada solicitud reserva su propia ventana TPM; máximo 3 solicitudes por proveedor: estrategia, reintento y contenido); diagnóstico de esquema por ruta y tipo; afirmaciones textuales sin respaldo (`afirmacion_no_respaldada`, verificador det-2).

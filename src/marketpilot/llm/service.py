@@ -14,6 +14,7 @@ Garantías (plan E3 / ARQUITECTURA §11-12):
 """
 
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -246,8 +247,12 @@ class LlmService:
     ) -> RunResult:
         moment = now or datetime.now(UTC)
         input_hash = hashlib.sha256(((system or "") + "\n" + prompt).encode()).hexdigest()
+        # La reserva (presupuesto del tenant y cuota por minuto del proveedor) se estima sobre TODO lo que
+        # se envía: prompt de sistema, prompt y esquema JSON (el proveedor los cuenta como entrada).
+        schema_text = json.dumps(json_schema) if json_schema else None
+        sized = "\n".join(p for p in (system, prompt, schema_text) if p)
         start = self._start(
-            tenant_id, user_id, agent, prompt_template, prompt, input_hash,
+            tenant_id, user_id, agent, prompt_template, sized, input_hash,
             idempotency_key, campaign_id, moment,
         )  # fmt: skip
         if isinstance(start, RunResult):

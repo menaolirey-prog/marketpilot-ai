@@ -69,7 +69,12 @@ def test_groq_request_format_and_usage() -> None:
         {"role": "user", "content": "datos"},
     ]
     assert body["response_format"]["type"] == "json_schema"
-    assert body["response_format"]["json_schema"]["schema"] == SCHEMA
+    # gpt-oss-120b admite el modo ESTRICTO: esquema con todos los campos requeridos y sin extras.
+    assert body["response_format"]["json_schema"]["strict"] is True
+    assert body["response_format"]["json_schema"]["schema"] == {
+        "type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"],
+        "additionalProperties": False,
+    }  # fmt: skip
     assert KEY not in json.dumps(body)
     assert (r.text, r.tokens_in, r.tokens_out) == ('{"a": "b"}', 12, 5)
 
@@ -261,3 +266,10 @@ def test_http_rejects_plain_http_and_oversized_responses(monkeypatch: pytest.Mon
     with pytest.raises(ProviderCallError) as exc:
         _post(monkeypatch, b"{" + b" " * (http.MAX_RESPONSE_BYTES + 1) + b"}")
     assert exc.value.code == "RESPONSE_TOO_LARGE"
+
+
+def test_groq_models_without_strict_mode_keep_best_effort_and_the_original_schema() -> None:
+    t = FakeTransport(GROQ_OK)
+    GroqProvider(t).complete(req(model="otro-modelo"), api_key=KEY, timeout_seconds=7)
+    fmt = t.calls[0][2]["response_format"]["json_schema"]
+    assert fmt["strict"] is False and fmt["schema"] == SCHEMA

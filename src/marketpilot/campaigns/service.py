@@ -8,6 +8,7 @@ Ningún texto del usuario ni del LLM decide transiciones: solo `Command` tipados
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -133,11 +134,32 @@ def _brief_params(fields: BriefFields) -> dict[str, Any]:
     }
 
 
+def _provider_rejected_schema(exc: LlmError) -> bool:
+    """HTTP 400 `json_validate_failed`: el PROVEEDOR rechazó su propia salida por no cumplir el esquema."""
+    return isinstance(exc, InvalidOutputError) and exc.provider_code == "json_validate_failed"
+
+
+def _seconds_to_next_minute() -> float:
+    """La cuota por minuto del proveedor se reserva por minuto de calendario (E3): el reintento espera
+    al minuto siguiente para reservar su propia cuota sin superar el TPM."""
+    now = datetime.now(UTC)
+    return 61.0 - now.second - now.microsecond / 1_000_000
+
+
 class CampaignService:
-    def __init__(self, engine: Engine, llm: LlmService) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        llm: LlmService,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        retry_wait: Callable[[], float] = _seconds_to_next_minute,
+    ) -> None:
         # El verificador de afirmaciones es determinista y obligatorio: no se puede sustituir ni omitir.
         self._engine = engine
         self._llm = llm
+        self._sleep = sleep
+        self._retry_wait = retry_wait
 
     # ------------------------------------------------------------------ alta y brief
     def create(
@@ -593,6 +615,15 @@ class CampaignService:
             except CampaignError:
                 return  # otra operación (p. ej. CANCEL) ganó la carrera
 
+    def _unchanged(
+        self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, state: State, version: int
+    ) -> bool:
+        with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
+            now = conn.execute(
+                text("SELECT state, row_version FROM campaigns WHERE id = :i"), {"i": campaign_id}
+            ).one_or_none()
+        return now is not None and (State(now.state), now.row_version) == (state, version)
+
     def _generate(
         self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, state: State, row: Any
     ) -> bool:
@@ -606,7 +637,10 @@ class CampaignService:
         output: BaseModel | None = None
         run_id: uuid.UUID | None = None
         failure: dict[str, Any] = {}
-        for attempt in (1, 2):  # un reintento si la salida no cumple el esquema o las reglas
+        # Como máximo DOS solicitudes por generación: el segundo intento solo ocurre si la salida no cumple
+        # el esquema o las reglas, o si el proveedor la rechazó con `json_validate_failed`. Cada intento es
+        # una ejecución E3 distinta (clave de idempotencia propia, cuota reservada por separado).
+        for attempt in (1, 2):
             try:
                 result = self._llm.run(
                     tenant_id, row.submitted_by or row.created_by, agent=agent, prompt_template=module.PROMPT_VERSION,
@@ -616,7 +650,16 @@ class CampaignService:
                 )  # fmt: skip
             except LlmError as exc:
                 failure = {"code": exc.code}
-                break
+                if exc.provider_code:
+                    failure["provider_code"] = (
+                        exc.provider_code
+                    )  # de una lista permitida (llm.http)
+                if attempt == 1 and _provider_rejected_schema(exc):
+                    self._sleep(max(0.0, min(self._retry_wait(), 61.0)))
+                    if not self._unchanged(tenant_id, campaign_id, state, row.row_version):
+                        return False  # cancelada o modificada durante la espera: sin otra solicitud
+                    continue
+                break  # 401, 403, 429, 5xx, red, cuota, presupuesto...: sin reintento
             if result.replay:
                 return False  # otra ejecución del orquestador atiende esta versión
             try:
@@ -625,6 +668,10 @@ class CampaignService:
                 break
             except InvalidOutputError as exc:
                 failure = {"code": exc.code, "reasons": list(getattr(exc, "reasons", []))[:10]}
+                # Diagnóstico seguro: solo rutas, tipos, cifras y códigos; nunca el texto generado.
+                for key in ("schema_errors", "figure_findings", "claim_findings"):
+                    if getattr(exc, key, None):
+                        failure[key] = list(getattr(exc, key))[:10]
         if output is None or run_id is None:
             code = str(failure.get("code", "INVALID_OUTPUT"))
             self._emit(

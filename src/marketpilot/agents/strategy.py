@@ -3,7 +3,9 @@
 El LLM solo propone; las reglas de negocio se comprueban aquí de forma determinista y, si fallan,
 la salida se rechaza (INVALID_OUTPUT). Nunca se inventan cifras: cada cifra se clasifica de forma
 determinista en `agents.figures` (verificada, derivada como propuesta, no comercial o bloqueada) y
-cualquier cifra bloqueada rechaza el plan.
+cualquier cifra bloqueada rechaza el plan. Las afirmaciones comerciales TEXTUALES de los campos que
+comunican la oferta (testimonios, garantías, acceso, beneficios, resultados...) se comprueban con las
+mismas reglas deterministas del verificador de contenido (`claims.verifier.unsupported_terms`).
 """
 
 import json
@@ -13,10 +15,16 @@ from pydantic import ValidationError
 
 from marketpilot.agents import figures
 from marketpilot.agents.context import AgentContext
-from marketpilot.agents.schemas import StrategyPlan, provider_schema
+from marketpilot.agents.schemas import (
+    LENGTH_RULES,
+    StrategyPlan,
+    provider_schema,
+    schema_error_findings,
+)
+from marketpilot.claims.verifier import unsupported_terms
 from marketpilot.llm.base import InvalidOutputError
 
-PROMPT_VERSION = "strategy@3"
+PROMPT_VERSION = "strategy@4"
 MAX_REPORTED_NUMBERS = 10  # cifras bloqueadas que se adjuntan al error (diagnóstico)
 SCHEMA = provider_schema(StrategyPlan)
 
@@ -42,6 +50,7 @@ Reglas obligatorias:
   ser exactamente el presupuesto. Si el brief no tiene presupuesto, déjalo vacío. "budget_basis" = "propuesta".
 - "channels" solo puede contener canales del brief. Lo que falte, decláralo en "missing_information".
 - Escribe en español neutro."""
+SYSTEM += "\n" + LENGTH_RULES
 
 
 def build_prompt(ctx: AgentContext) -> tuple[str, str]:
@@ -80,7 +89,35 @@ def check(plan: StrategyPlan, ctx: AgentContext) -> list[str]:
             problems.append("presupuesto_no_suma")
     if figures.blocked(plan, ctx):
         problems.append("cifra_no_sustentada")
+    if claim_findings(plan, ctx):
+        problems.append("afirmacion_no_respaldada")
     return problems
+
+
+def _claim_fields(plan: StrategyPlan) -> list[tuple[str, str]]:
+    """Campos que AFIRMAN algo de la oferta. No se revisan riesgos, hipótesis, supuestos, KPI,
+    necesidades del público ni información faltante: describen dudas o restricciones, no la oferta."""
+    fields = [("summary", plan.summary), ("positioning.statement", plan.positioning.statement)]
+    fields += [
+        (f"positioning.differentiators[{i}]", d)
+        for i, d in enumerate(plan.positioning.differentiators)
+    ]
+    fields += [
+        (f"value_messages[{i}].message", m.message) for i, m in enumerate(plan.value_messages)
+    ]
+    fields += [(f"channels[{i}].role", c.role) for i, c in enumerate(plan.channels)]
+    fields += [(f"recommendations[{i}]", r) for i, r in enumerate(plan.recommendations)]
+    return fields
+
+
+def claim_findings(plan: StrategyPlan, ctx: AgentContext) -> list[dict[str, str]]:
+    """Afirmaciones comerciales textuales SIN respaldo en la KB: ruta, categoría y término clave."""
+    out = [
+        {"ruta": path, "categoria": category, "termino": term, "codigo": "afirmacion_no_respaldada"}
+        for path, text in _claim_fields(plan)
+        for category, term in unsupported_terms(text, ctx.facts)
+    ]
+    return out[:MAX_REPORTED_NUMBERS]
 
 
 def figure_findings(plan: StrategyPlan, ctx: AgentContext) -> list[dict[str, str]]:
@@ -97,12 +134,15 @@ def parse(raw: str, ctx: AgentContext) -> StrategyPlan:
     try:
         plan = StrategyPlan.model_validate_json(raw)
     except ValidationError as exc:
-        raise InvalidOutputError() from exc
+        err = InvalidOutputError()
+        err.schema_errors = schema_error_findings(exc)  # type: ignore[attr-defined]
+        raise err from exc
     problems = check(plan, ctx)
     if problems:
         err = InvalidOutputError()
         err.reasons = problems  # type: ignore[attr-defined]
         err.figure_findings = figure_findings(plan, ctx)  # type: ignore[attr-defined]
         err.unsupported_numbers = unsupported_numbers(plan, ctx)  # type: ignore[attr-defined]
+        err.claim_findings = claim_findings(plan, ctx)  # type: ignore[attr-defined]
         raise err
     return plan

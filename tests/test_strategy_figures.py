@@ -226,7 +226,7 @@ def test_rejection_reports_path_figure_category_and_code_without_text() -> None:
     data["kpis"][0]["measurement"] = "Lograr 250 inscripciones."
     with pytest.raises(InvalidOutputError) as exc:
         strategy.parse(json.dumps(data), AURORA)
-    assert exc.value.reasons == ["cifra_no_sustentada"]  # type: ignore[attr-defined]
+    assert exc.value.reasons == ["cifra_no_sustentada", "afirmacion_no_respaldada"]  # type: ignore[attr-defined]
     n = len(data["recommendations"]) - 1
     assert exc.value.figure_findings == [  # type: ignore[attr-defined]
         {"ruta": "kpis[0].measurement", "cifra": "250", "categoria": "meta_kpi", "codigo": "meta_kpi_no_respaldada"},

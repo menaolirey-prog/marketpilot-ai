@@ -11,7 +11,10 @@ Qué detecta (sobre texto normalizado, español):
 - garantías, certificaciones/acreditaciones/titulaciones oficiales;
 - fechas y urgencias ("solo hoy", "últimos cupos"...);
 - superlativos y comparativos ("el mejor", "líder", "más barato que");
-- resultados y estadísticas ("empleo garantizado", "aumenta tus ventas");
+- resultados y estadísticas ("empleo garantizado", "aumenta tus ventas", "serás un experto");
+- testimonios, reseñas y casos de éxito (solo si la KB los contiene);
+- acceso o disponibilidad ("acceso inmediato", "de por vida", "24/7");
+- beneficios de la oferta que la KB no menciona ("flexibilidad horaria", "a tu ritmo", "mentoría");
 - cualquier otra cifra (debe existir en la KB, p. ej. "8 semanas");
 - enlaces (solo dominios autorizados en el perfil);
 - restricciones comerciales del perfil ("No prometer X" => X prohibido);
@@ -33,7 +36,7 @@ from marketpilot.agents.context import KbFact
 from marketpilot.agents.schemas import ContentBundle, ContentPiece, piece_texts
 from marketpilot.claims.textnorm import normalize, parse_amount
 
-VERIFIER_VERSION = "det-1"
+VERIFIER_VERSION = "det-2"
 
 _DOLLAR = frozenset({"USD", "MXN", "COP", "CLP", "ARS", "CAD", "AUD", "UYU"})
 _CURRENCY_WORDS: tuple[tuple[str, frozenset[str]], ...] = (
@@ -108,6 +111,29 @@ _TERMS: tuple[tuple[str, str, str | None], ...] = (
     (
         "resultado",
         r"\bempleo garantizado\b|\bconsigue(?:s)? (?:trabajo|empleo)\b|\baument\w* (?:tus|sus) (?:ventas|ingresos)\b|\bresultados garantizados\b|\btasa de\b|\b\d+\s?(?:alumnos|estudiantes|clientes|egresados|empresas|usuarios)\b",
+        None,
+    ),
+)
+# det-2: afirmaciones textuales sin cifras que antes podían pasar (fallo cerrado si la KB no las contiene).
+_TERMS += (
+    (
+        "resultado",
+        r"\boportunidades (?:laborales|de empleo)\b|\bconviertete en\b|\b(?:seras?|seas) (?:un |una )?(?:experto|experta|profesional|programador|programadora|desarrollador|desarrolladora)\b|\bdominaras?\b|\bresultados (?:reales|asegurados|comprobados)\b",
+        None,
+    ),
+    (
+        "testimonio",
+        r"\btestimoni\w*|\bresenas?\b|\bopiniones? de (?:nuestr[oa]s |l[oa]s )?(?:alumn[oa]s|estudiantes|clientes|egresad[oa]s)\b|\bcasos? de exito\b|\bhistorias? de exito\b|\bnuestr[oa]s (?:alumn[oa]s|estudiantes|clientes|egresad[oa]s) (?:dicen|opinan|cuentan|recomiendan)\b|\brecomendad[oa]s? por\b|\b(?:alumn[oa]s|estudiantes|clientes) satisfech[oa]s\b",
+        "testimoni|resena|opinion|caso de exito|historia de exito",
+    ),
+    (
+        "acceso",
+        r"\bacceso (?:inmediato|ilimitado|de por vida|permanente|total)\b|\bde por vida\b|\b24/7\b|\bde inmediato\b|\binmediatamente\b|\bal instante\b",
+        None,
+    ),
+    (
+        "beneficio",
+        r"\bflexib\w*|\ba tu (?:propio )?ritmo\b|\bhorarios? (?:libres?|flexibles?)\b|\bproyectos reales\b|\bclases en vivo\b|\bsoporte (?:personalizado|permanente)\b|\bmentor\w*|\bbolsa de (?:trabajo|empleo)\b|\bpracticas profesionales\b|\bcomunidad exclusiva\b",
         None,
     ),
 )
@@ -382,6 +408,34 @@ class _Checker:
                 self._ok(piece, "cifra", phrase, [f.version_id for f in candidates])
             else:
                 self._block(piece, field_name, "cifra", phrase, "cifra no respaldada por la KB")
+
+
+# Negación o advertencia ANTES del término en la misma frase ("sin promesas de empleo garantizado",
+# "evitar mencionar garantías"): en la ESTRATEGIA es una restricción, no una afirmación.
+_NEGATION = re.compile(
+    r"\b(?:no|sin|nunca|jamas|ni|evitar|evita|evitando|evitamos|prohibid[oa]s?)\b"
+)
+_NEGATION_WINDOW = 6  # palabras previas
+
+
+def unsupported_terms(text: str, facts: Sequence[KbFact]) -> list[tuple[str, str]]:
+    """Términos comerciales críticos de un texto de la ESTRATEGIA que la KB autorizada no respalda.
+
+    Mismas reglas que el contenido (`_TERMS`), salvo negaciones o advertencias previas en la frase.
+    Devuelve (categoría, término): una palabra clave de la lista, no el texto generado.
+    """
+    corpus = normalize(" \n".join(f.text_corpus() for f in facts))
+    out: list[tuple[str, str]] = []
+    for sentence in _sentences(text):
+        norm = normalize(sentence)
+        for category, pattern, support in _TERM_PATTERNS:
+            for m in pattern.finditer(norm):
+                before = " ".join(norm[: m.start()].split()[-_NEGATION_WINDOW:])
+                if _NEGATION.search(before):
+                    continue
+                if not _term_supported(m.group(0), support, corpus):
+                    out.append((category, m.group(0)[:40]))
+    return out
 
 
 def _term_supported(term: str, support: str | None, corpus: str) -> bool:
