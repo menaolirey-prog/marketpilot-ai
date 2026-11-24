@@ -209,3 +209,12 @@ def test_text_normalization_and_amount_parsing() -> None:
     assert parse_amount("1,234.56") == Decimal("1234.56")
     assert parse_amount("111,11") == Decimal("111.11")
     assert parse_amount("1.000") == Decimal("1000")
+
+
+def test_typographic_dashes_in_dates_are_read_as_dates() -> None:
+    # Regresión (validación real con Groq, intento 8): fechas escritas con guion U+2010.
+    hyphen, en_dash = chr(0x2010), chr(0x2013)
+    date = f"Empieza el 2026{hyphen}12{hyphen}07."
+    assert normalize(date) == "empieza el 2026-12-07."
+    assert categories(date) == set()
+    assert normalize(f"rango 10{en_dash}20") == "rango 10-20"

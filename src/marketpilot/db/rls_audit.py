@@ -34,6 +34,13 @@ SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "campaign_kb_refs": frozenset({"r", "a"}),
     "campaign_artifacts": frozenset({"r", "a", "w"}),
     "claim_checks": frozenset({"r", "a"}),
+    "agent_runs": frozenset({"r", "a", "w"}),
+    "agent_steps": frozenset({"r", "a"}),
+    "tool_calls": frozenset({"r", "a"}),
+    "sandbox_conversations": frozenset({"r", "a", "w"}),
+    "sandbox_messages": frozenset({"r", "a"}),
+    "research_sources": frozenset({"r", "a"}),
+    "research_reports": frozenset({"r", "a"}),
 }
 
 # Roles de confianza con políticas propias (nunca mezcladas con las de mp_app).
@@ -68,6 +75,13 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "llm_provider_usage": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "campaign_artifacts": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "claim_checks": frozenset({"SELECT", "INSERT"}),
+    "agent_runs": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "agent_steps": frozenset({"SELECT", "INSERT"}),
+    "tool_calls": frozenset({"SELECT", "INSERT"}),
+    "sandbox_conversations": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "sandbox_messages": frozenset({"SELECT", "INSERT"}),
+    "research_sources": frozenset({"SELECT", "INSERT"}),
+    "research_reports": frozenset({"SELECT", "INSERT"}),
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),

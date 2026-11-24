@@ -105,3 +105,7 @@ All stages target **USD 0**: existing open-source stack (FastAPI, PostgreSQL, Re
 workers and storage, free provider tiers only for authorised LIVE runs (limits verified in the
 provider console; they can change), GitHub Actions within the free allowance (to be verified for the
 private repository). Free-tier availability is never assumed permanent.
+
+## Status
+
+- Block 1 (P1.1–P1.3: tool calling, Sales Agent, Research Agent, traces): see [block1-ai-core.md](block1-ai-core.md).

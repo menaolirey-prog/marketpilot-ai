@@ -13,6 +13,7 @@ from marketpilot.llm.base import (
     LlmRequest,
     LlmResponse,
     ProviderCallError,
+    ToolCallRequest,
 )
 from marketpilot.llm.http import Transport, post_json
 
@@ -39,7 +40,13 @@ def strict_schema(node: Any) -> Any:
         return [strict_schema(v) for v in node]
     if not isinstance(node, dict):
         return node
-    out = {k: strict_schema(v) for k, v in node.items() if k not in _STRICT_DROP and k != "const"}
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        if key == "properties" and isinstance(value, dict):
+            # Property NAMES are data (e.g. a field called "description"): never dropped.
+            out[key] = {name: strict_schema(sub) for name, sub in value.items()}
+        elif key not in _STRICT_DROP and key != "const":
+            out[key] = strict_schema(value)
     if "const" in node:
         out["enum"] = [node["const"]]
     if isinstance(out.get("properties"), dict):
@@ -61,16 +68,26 @@ class GroqProvider:
     ) -> LlmResponse:
         if not api_key:
             raise LlmConfigError("MISSING_API_KEY")
-        messages: list[dict[str, str]] = []
+        if request.tools and request.json_schema is not None:
+            # Groq no admite herramientas junto con Structured Outputs: llamadas separadas (ADR-0003).
+            raise LlmConfigError("TOOLS_WITH_SCHEMA")
+        messages: list[dict[str, Any]] = []
         if request.system:
             messages.append({"role": "system", "content": request.system})
-        messages.append({"role": "user", "content": request.prompt})
+        if request.messages is not None:
+            messages.extend(dict(m) for m in request.messages)
+        else:
+            messages.append({"role": "user", "content": request.prompt})
         body: dict[str, Any] = {
             "model": request.model,
             "messages": messages,
             "max_completion_tokens": request.max_tokens,
             "temperature": request.temperature,
         }
+        if request.tools:
+            # Solo herramientas LOCALES ("function"); gpt-oss-120b no admite llamadas en paralelo.
+            body["tools"] = [dict(t) for t in request.tools]
+            body["tool_choice"] = request.tool_choice
         if request.json_schema is not None:
             # Estricto si el modelo lo admite; si no, "best-effort". En ambos casos la validación
             # definitiva es nuestra (Pydantic + reglas de negocio + verificador).
@@ -88,17 +105,41 @@ class GroqProvider:
         )
         try:
             choice = data["choices"][0]
-            text = choice["message"]["content"]
-        except (KeyError, IndexError, TypeError):
+            message = choice["message"]
+            text = message.get("content")
+        except (KeyError, IndexError, TypeError, AttributeError):
             raise ProviderCallError("BAD_RESPONSE") from None
         if choice.get("finish_reason") == "length":
             raise IncompleteOutputError()
-        if not isinstance(text, str) or not text.strip():
+        calls = _tool_calls(message.get("tool_calls")) if request.tools else ()
+        if not calls and (not isinstance(text, str) or not text.strip()):
             raise IncompleteOutputError()
         usage: Mapping[str, Any] = data.get("usage") or {}
         return LlmResponse(
-            text, _int(usage.get("prompt_tokens")), _int(usage.get("completion_tokens")), None
+            text if isinstance(text, str) else "",
+            _int(usage.get("prompt_tokens")),
+            _int(usage.get("completion_tokens")),
+            None,
+            tool_calls=calls,
         )
+
+
+def _tool_calls(raw: Any) -> tuple[ToolCallRequest, ...]:
+    """Llamadas propuestas por el modelo (sin ejecutarlas). Formato inválido -> BAD_RESPONSE."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > 8:
+        raise ProviderCallError("BAD_RESPONSE")
+    out = []
+    for item in raw:
+        fn = item.get("function") if isinstance(item, dict) else None
+        if not isinstance(fn, dict):
+            raise ProviderCallError("BAD_RESPONSE")
+        call_id, name, args = item.get("id"), fn.get("name"), fn.get("arguments")
+        if not (isinstance(call_id, str) and isinstance(name, str) and isinstance(args, str)):
+            raise ProviderCallError("BAD_RESPONSE")
+        out.append(ToolCallRequest(call_id, name, args))
+    return tuple(out)
 
 
 class GeminiProvider:
@@ -110,6 +151,9 @@ class GeminiProvider:
     ) -> LlmResponse:
         if not api_key:
             raise LlmConfigError("MISSING_API_KEY")
+        if request.tools or request.messages is not None:
+            # Herramientas no habilitadas para Gemini en esta versión: error explícito (sin fallback).
+            raise LlmConfigError("TOOLS_NOT_SUPPORTED")
         # Sin `temperature`: en los modelos Gemini 3.x es un parámetro desaconsejado (se usa el valor
         # por defecto). `maxOutputTokens` incluye los tokens de razonamiento ("thinking").
         config: dict[str, Any] = {"maxOutputTokens": request.max_tokens}

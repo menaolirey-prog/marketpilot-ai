@@ -104,6 +104,21 @@ class LlmRequest:
     # Datos estructurados del agente. Los proveedores reales NO los envían (ya van en el prompt);
     # solo el simulador los usa para responder de forma determinista.
     context: Mapping[str, Any] = field(default_factory=dict)
+    # Conversación con herramientas (formato chat). Si existe, sustituye a `prompt` como entrada.
+    messages: tuple[Mapping[str, Any], ...] | None = None
+    # Herramientas LOCALES ofrecidas al modelo (formato "function"). Nunca herramientas integradas
+    # del proveedor. No se combinan con `json_schema` en la misma solicitud (ADR-0003).
+    tools: tuple[Mapping[str, Any], ...] | None = None
+    tool_choice: str = "auto"
+
+
+@dataclass(frozen=True)
+class ToolCallRequest:
+    """Llamada a herramienta PROPUESTA por el modelo: no se ejecuta sin pasar por el ejecutor."""
+
+    id: str
+    name: str
+    arguments: str  # JSON en texto, tal como lo devuelve el proveedor
 
 
 @dataclass(frozen=True)
@@ -112,6 +127,7 @@ class LlmResponse:
     tokens_in: int
     tokens_out: int
     cost_actual: Decimal | None = None  # costo REAL que informa el proveedor (si lo hace)
+    tool_calls: tuple[ToolCallRequest, ...] = ()
 
 
 class LlmProvider(Protocol):

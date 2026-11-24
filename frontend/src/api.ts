@@ -471,3 +471,61 @@ export function describeError(error: unknown): string {
   if (error instanceof ApiError) return MESSAGES[error.code] ?? "Ocurrió un error inesperado.";
   return "Ocurrió un error inesperado.";
 }
+
+// ------------------------------------------------------------------ Agentes (bloque 1)
+export type RunMode = "LIVE" | "DEMO";
+export type AgentRun = {
+  id: string; agent: string; mode: RunMode; provider: string; model: string | null; status: string;
+  error_code: string | null; subject_type: string; subject_id: string | null; llm_calls: number;
+  tool_calls: number; retries: number; tokens_in: number; tokens_out: number; latency_ms: number;
+  started_at: string; finished_at: string | null;
+};
+export type AgentStep = {
+  seq: number; kind: string; name: string; status: string; latency_ms: number; tokens_in: number;
+  tokens_out: number; detail: Record<string, unknown>; created_at: string;
+};
+export type ToolCallRow = { tool: string; effect: string; outcome: string; arguments: Record<string, unknown>; latency_ms: number; created_at: string };
+export type RunDetail = AgentRun & { steps: AgentStep[]; tool_call_log: ToolCallRow[] };
+export type SandboxMessage = { id: string; role: string; body: string; run_id: string | null; created_at: string; mode: RunMode | null; run_status: string | null };
+export type Conversation = {
+  id: string; contact_name: string; status: string; handoff_reason: string | null; synthetic: boolean;
+  created_at: string; updated_at: string;
+};
+export type ConversationDetail = Conversation & {
+  messages: SandboxMessage[];
+  runs: { id: string; mode: RunMode; status: string; error_code: string | null; started_at: string }[];
+  last_run?: { id: string; status: string; error_code: string | null };
+};
+export type ResearchSource = {
+  id: string; title: string; competitor: string | null; source_kind: string; reference: string | null;
+  provenance: string; synthetic: boolean; created_at: string; excerpt: string; length: number;
+};
+export type ResearchFinding = { statement: string; source_id: string; evidence: string };
+export type ResearchReport = {
+  id: string; title: string; status: string; created_at: string; run_id: string; mode: RunMode; source_ids: string[];
+  body: {
+    summary: string; competitors: { name: string; value_propositions: ResearchFinding[]; messages: ResearchFinding[] }[];
+    opportunities: { statement: string; rationale: string; source_ids: string[]; kb_version_ids: string[] }[];
+    missing_information: string[]; validation: { problems: string[] }; synthetic_sources: boolean;
+  };
+};
+export type ReportSummary = { id: string; title: string; status: string; created_at: string; run_id: string; mode: RunMode; sources: number; synthetic: boolean };
+
+export const agents = {
+  conversations: (s: Session) => request<Conversation[]>("GET", "/v1/agents/conversations", s),
+  createConversation: (s: Session, contact_name: string) => request<ConversationDetail>("POST", "/v1/agents/conversations", s, { contact_name }),
+  conversation: (s: Session, id: string) => request<ConversationDetail>("GET", `/v1/agents/conversations/${id}`, s),
+  say: (s: Session, id: string, body: string) =>
+    request<ConversationDetail>("POST", `/v1/agents/conversations/${id}/messages`, s, { body, client_message_id: newKey() }),
+  operator: (s: Session, id: string, body: string, reopen: boolean) =>
+    request<ConversationDetail>("POST", `/v1/agents/conversations/${id}/operator`, s, { body, reopen }),
+  sources: (s: Session) => request<ResearchSource[]>("GET", "/v1/agents/research/sources", s),
+  createSource: (s: Session, body: { title: string; competitor: string | null; source_kind: string; reference: string | null; provenance: string; content: string; synthetic: boolean }) =>
+    request<{ id: string }>("POST", "/v1/agents/research/sources", s, body),
+  reports: (s: Session) => request<ReportSummary[]>("GET", "/v1/agents/research/reports", s),
+  report: (s: Session, id: string) => request<ResearchReport>("GET", `/v1/agents/research/reports/${id}`, s),
+  createReport: (s: Session, title: string, source_ids: string[]) =>
+    request<ResearchReport & { error_code?: string }>("POST", "/v1/agents/research/reports", s, { title, source_ids }),
+  runs: (s: Session) => request<AgentRun[]>("GET", "/v1/agents/runs", s),
+  run: (s: Session, id: string) => request<RunDetail>("GET", `/v1/agents/runs/${id}`, s),
+};
