@@ -250,3 +250,53 @@ def test_a_plan_with_authorized_proposed_and_planning_figures_is_accepted() -> N
     plan = strategy.parse(json.dumps(data), AURORA)
     kinds = {f.kind for f in figures.classify(plan, AURORA)}
     assert kinds == {"verificada", "derivada", "no_comercial"}
+
+
+# ------------------------------------------------- correspondencia valor-unidad
+@pytest.mark.parametrize(
+    "text",
+    [
+        "El curso cuesta 111.11 USD.",
+        "Precio de 111.11 dólares.",
+        "Precio: 111.11.",  # sin unidad: como antes
+        "Duración de 8 semanas.",
+        "Una semana más: el curso dura 8 semanas en total.",
+    ],
+)
+def test_authorized_figures_with_their_own_unit_still_pass(text: str) -> None:
+    assert [r[1] for r in _figs(text)] == ["verificada"]
+
+
+def test_budget_and_proposed_amounts_with_the_brief_currency_still_pass() -> None:
+    assert _figs("Presupuesto total de 600.00 USD.") == [
+        ("600", "verificada", "presupuesto_del_brief")
+    ]
+    assert _figs("200 dólares para email.", field="budget_allocation__0__rationale") == [
+        ("200", "derivada", "importe_propuesto")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("Ya formamos a 111.11 alumnos.", "111.11"),  # precio usado como cantidad
+        ("Con 8 sesiones de mentoría.", "8"),  # duración (semanas) usada como sesiones
+        ("Más de 600 egresados.", "600"),  # presupuesto usado como cantidad
+        ("Hasta 200 inscripciones.", "200"),  # importe propuesto usado como cantidad
+        ("El curso cuesta 111.11 EUR.", "111.11"),  # otra moneda
+    ],
+)
+def test_authorized_value_with_a_different_unit_is_blocked(text: str, value: str) -> None:
+    assert _figs(text) == [(value, "bloqueada", "unidad_no_respaldada")]
+
+
+def test_unit_mismatch_in_a_kpi_is_reported_as_kpi_category() -> None:
+    plan = _plan(**{"kpis__0__measurement": "Llegar a 8 inscripciones."})
+    found = [f.as_finding() for f in figures.blocked(plan, AURORA)]
+    assert found == [
+        {"ruta": "kpis[0].measurement", "cifra": "8", "categoria": "meta_kpi",
+         "codigo": "unidad_no_respaldada"}
+    ]  # fmt: skip
+    with pytest.raises(InvalidOutputError) as exc:
+        strategy.parse(plan.model_dump_json(), AURORA)
+    assert exc.value.reasons == ["cifra_no_sustentada"]  # type: ignore[attr-defined]

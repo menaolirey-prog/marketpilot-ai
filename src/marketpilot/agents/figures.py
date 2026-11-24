@@ -12,6 +12,11 @@ C. `no_comercial` — enumeraciones de estructura ("Paso 1", "2) ..."), identifi
 D. `bloqueada`    — todo lo demás: cifras comerciales, metas de KPI, porcentajes, fechas u horas que no
                     pueden clasificarse con seguridad. Falla cerrada: ante la duda, se bloquea.
 
+Correspondencia valor-unidad: una cifra autorizada solo vale con la unidad con la que aparece en la
+fuente ("111.11 USD", "8 semanas"); usada con otra unidad ("111.11 alumnos") se bloquea
+(`unidad_no_respaldada`). Si la fuente la cita sin unidad, cualquier unidad se bloquea (falla cerrada).
+Una cifra seguida de una palabra funcional o de puntuación no tiene unidad y se trata como antes.
+
 Los comentarios de revisión del brief son DATOS de un revisor, no hechos: no autorizan cifras. Las
 partes de una fecha autorizada (año, mes, día) no autorizan cifras sueltas.
 El diagnóstico solo expone ruta del campo, cifra, categoría y código; nunca el texto.
@@ -63,6 +68,15 @@ _COMMERCIAL = frozenset({"curso", "cursos", "clase", "clases", "sesion", "sesion
                          "estudiantes", "conversion", "tasa", "resultado", "resultados", "ventas",
                          "ingresos", "retorno", "roi", "cierre", "cierran", "vence", "plazo"})  # fmt: skip
 
+# Palabra que sigue a la cifra = su unidad, salvo palabras funcionales (entonces no hay unidad).
+_UNIT_AFTER = re.compile(r"\s*([a-z$]+)")
+_NOT_UNITS = frozenset({"y", "o", "e", "u", "de", "del", "en", "a", "al", "para", "por", "con", "sin",
+                        "que", "el", "la", "lo", "los", "las", "un", "una", "como", "se", "es", "son",
+                        "cada", "entre", "hasta", "desde", "segun", "mas", "menos", "ni"})  # fmt: skip
+# Alias de moneda (la KB y el brief usan códigos ISO).
+_CURRENCY = {"usd": {"usd", "us", "us$", "dolar", "dolares", "dls"}, "mxn": {"mxn", "peso", "pesos"},
+             "eur": {"eur", "euro", "euros"}}  # fmt: skip
+
 VERIFICADA, DERIVADA, NO_COMERCIAL, BLOQUEADA = (
     "verificada",
     "derivada",
@@ -101,6 +115,7 @@ class _Authorized:
     dates: set[date]
     proposed_amounts: set[Decimal]
     shares: list[tuple[set[str], Decimal]]  # (palabras del canal, % exacto del presupuesto)
+    units: dict[Decimal, set[str | None]]  # unidades con que cada cifra aparece en la fuente
 
 
 def _fmt(value: Decimal) -> str:
@@ -123,6 +138,19 @@ def _dates_in(text: str) -> set[date]:
     return out
 
 
+def _unit_after(text: str, end: int) -> str | None:
+    m = _UNIT_AFTER.match(text, end)
+    word = m.group(1) if m else None
+    return None if word is None or word in _NOT_UNITS else word
+
+
+def _same_unit(a: str, b: str) -> bool:
+    """Singular/plural ("semana"/"semanas", "mes"/"meses") y alias de moneda."""
+    if a == b or a in (b + "s", b + "es") or b in (a + "s", a + "es"):
+        return True
+    return any(a in names and b in names for names in _CURRENCY.values())
+
+
 def _authorized(ctx: AgentContext, plan: StrategyPlan) -> _Authorized:
     brief = ctx.brief
     brief_text = " ".join(
@@ -131,8 +159,14 @@ def _authorized(ctx: AgentContext, plan: StrategyPlan) -> _Authorized:
     kb_text = " ".join(f.text_corpus() for f in ctx.facts)
     corpus = normalize(brief_text + " " + kb_text)
     undated = _DMY_DATE.sub(" ", _ISO_DATE.sub(" ", corpus))
-    numbers = {v.normalize() for _, _, v in find_numbers(undated)}
+    units: dict[Decimal, set[str | None]] = {}
+    for _, end, v in find_numbers(undated):
+        units.setdefault(v.normalize(), set()).add(_unit_after(undated, end))
+    numbers = set(units)
     budget = {brief.budget_amount.normalize()} if brief.budget_amount is not None else set()
+    currency = normalize(brief.budget_currency or "") or None
+    for v in budget | {line.amount.normalize() for line in plan.budget_allocation}:
+        units.setdefault(v, set()).add(currency)
     dates = _dates_in(corpus)
     for fact in ctx.facts:
         for _, raw in fact.key_dates:
@@ -150,7 +184,7 @@ def _authorized(ctx: AgentContext, plan: StrategyPlan) -> _Authorized:
         for line in plan.budget_allocation:
             words = set(re.findall(r"[a-z]+", normalize(line.channel)))
             shares.append((words, line.amount * 100 / brief.budget_amount))
-    return _Authorized(numbers, budget, percents, dates, amounts, shares)
+    return _Authorized(numbers, budget, percents, dates, amounts, shares, units)
 
 
 def _text_fields(node: Any, path: str = "") -> list[tuple[str, str]]:
@@ -267,7 +301,15 @@ def _numbers(f: _Field, auth: _Authorized, is_kpi: bool) -> None:
         if not f.free(a, b):
             continue
         v, shown = value.normalize(), _fmt(value)
-        if v in auth.budget_numbers:
+        unit = _unit_after(f.text, b)
+        if (
+            unit is not None
+            and v in auth.units
+            and not any(u is not None and _same_unit(unit, u) for u in auth.units[v])
+        ):
+            category = "meta_kpi" if is_kpi else "cifra_comercial"
+            f.add(a, b, shown, BLOQUEADA, category, "unidad_no_respaldada")
+        elif v in auth.budget_numbers:
             f.add(a, b, shown, VERIFICADA, "presupuesto", "presupuesto_del_brief")
         elif v in auth.numbers:
             f.add(a, b, shown, VERIFICADA, "dato_kb_o_brief", "cifra_autorizada")
