@@ -5,6 +5,7 @@ determinista (marketpilot.claims.verifier), que es independiente del LLM. Nada s
 """
 
 import json
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -12,7 +13,7 @@ from marketpilot.agents.context import AgentContext
 from marketpilot.agents.schemas import ContentBundle, provider_schema
 from marketpilot.llm.base import InvalidOutputError
 
-PROMPT_VERSION = "content@1"
+PROMPT_VERSION = "content@2"
 SCHEMA = provider_schema(ContentBundle)
 CHANNEL_FORMAT = {
     "email": "correo",
@@ -36,10 +37,38 @@ Reglas obligatorias:
 - Escribe en español neutro, sin publicar nada: es un borrador para revisión humana."""
 
 
+def compact_strategy(strategy: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Lo que el redactor NECESITA de la estrategia aprobada (la completa sigue guardada en la BD).
+
+    Se conservan resumen, segmentos y necesidades, posicionamiento, mensajes de valor (con sus fuentes),
+    papel de cada canal, hechos verificados con su kb_version_id y riesgos como restricciones. Se omite
+    lo que no se redacta: hipótesis, supuestos, reparto del presupuesto, KPI, recomendaciones,
+    información faltante y justificaciones. El verificador usa la KB, no este resumen.
+    """
+    if not strategy:
+        return strategy
+    out: dict[str, Any] = {"resumen": strategy.get("summary")}
+    out["hechos_verificados"] = [
+        {"hecho": f.get("statement"), "kb_version_id": f.get("kb_version_id")}
+        for f in strategy.get("verified_facts", [])
+    ]
+    out["segmentos"] = [
+        {"nombre": s.get("name"), "necesidades": s.get("needs", [])}
+        for s in strategy.get("segments", [])
+    ]
+    out["posicionamiento"] = strategy.get("positioning")
+    out["mensajes_de_valor"] = strategy.get("value_messages", [])
+    out["canales"] = {c.get("channel"): c.get("role") for c in strategy.get("channels", [])}
+    out["restricciones"] = [
+        f"{r.get('risk')}: {r.get('mitigation')}" for r in strategy.get("risks", [])
+    ]
+    return out
+
+
 def build_prompt(ctx: AgentContext) -> tuple[str, str]:
     payload = {
         "BRIEF": ctx.brief.as_prompt_data(),
-        "ESTRATEGIA": ctx.strategy,
+        "ESTRATEGIA": compact_strategy(ctx.strategy),
         "DATOS_KB": [f.as_prompt_data() for f in ctx.facts],
         "FORMATOS_POR_CANAL": {
             c: CHANNEL_FORMAT[c] for c in ctx.brief.channels if c in CHANNEL_FORMAT
