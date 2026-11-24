@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import DBAPIError
 
+from marketpilot.agentic.trace import Trace, llm_mode
 from marketpilot.agents import content as content_agent
 from marketpilot.agents import strategy as strategy_agent
 from marketpilot.agents.context import AgentContext, CampaignBrief, load_facts
@@ -137,6 +138,10 @@ def _brief_params(fields: BriefFields) -> dict[str, Any]:
 def _provider_rejected_schema(exc: LlmError) -> bool:
     """HTTP 400 `json_validate_failed`: el PROVEEDOR rechazó su propia salida por no cumplir el esquema."""
     return isinstance(exc, InvalidOutputError) and exc.provider_code == "json_validate_failed"
+
+
+def _ms_since(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
 
 
 def _seconds_to_next_minute() -> float:
@@ -637,10 +642,21 @@ class CampaignService:
         output: BaseModel | None = None
         run_id: uuid.UUID | None = None
         failure: dict[str, Any] = {}
+        mode, provider, model = llm_mode(self._engine, tenant_id)
+        trace = Trace.start(
+            self._engine, tenant_id, Actor.system(), agent=agent, mode=mode, provider=provider,
+            model=model, subject_type="campaign", subject_id=campaign_id,
+            started_by=row.submitted_by or row.created_by,
+        )  # fmt: skip
         # Como máximo DOS solicitudes por generación: el segundo intento solo ocurre si la salida no cumple
         # el esquema o las reglas, o si el proveedor la rechazó con `json_validate_failed`. Cada intento es
         # una ejecución E3 distinta (clave de idempotencia propia, cuota reservada por separado).
         for attempt in (1, 2):
+            if attempt == 2:
+                trace.step(
+                    "retry", f"{agent}-2", "reintento", detail={"motivo": failure.get("code")}
+                )
+            started = time.monotonic()
             try:
                 result = self._llm.run(
                     tenant_id, row.submitted_by or row.created_by, agent=agent, prompt_template=module.PROMPT_VERSION,
@@ -649,6 +665,8 @@ class CampaignService:
                     campaign_id=campaign_id, context={"agent": agent, "agent_context": ctx},
                 )  # fmt: skip
             except LlmError as exc:
+                trace.step("llm", f"{agent}-{attempt}", exc.code, latency_ms=_ms_since(started),
+                           detail={"provider_code": exc.provider_code})  # fmt: skip
                 failure = {"code": exc.code}
                 if exc.provider_code:
                     failure["provider_code"] = (
@@ -657,14 +675,20 @@ class CampaignService:
                 if attempt == 1 and _provider_rejected_schema(exc):
                     self._sleep(max(0.0, min(self._retry_wait(), 61.0)))
                     if not self._unchanged(tenant_id, campaign_id, state, row.row_version):
+                        trace.finish("error", "CHANGED_DURING_RETRY_WAIT")
                         return False  # cancelada o modificada durante la espera: sin otra solicitud
                     continue
                 break  # 401, 403, 429, 5xx, red, cuota, presupuesto...: sin reintento
             if result.replay:
+                trace.finish("error", "REPLAY")
                 return False  # otra ejecución del orquestador atiende esta versión
+            trace.step("llm", f"{agent}-{attempt}", "ok", latency_ms=_ms_since(started),
+                       tokens_in=result.tokens_in, tokens_out=result.tokens_out,
+                       llm_run_id=result.run_id)  # fmt: skip
             try:
                 output = module.parse(result.text or "", ctx)
                 run_id = result.run_id
+                trace.step("validation", "esquema_y_reglas", "ok")
                 break
             except InvalidOutputError as exc:
                 failure = {"code": exc.code, "reasons": list(getattr(exc, "reasons", []))[:10]}
@@ -672,9 +696,14 @@ class CampaignService:
                 for key in ("schema_errors", "figure_findings", "claim_findings"):
                     if getattr(exc, key, None):
                         failure[key] = list(getattr(exc, key))[:10]
+                trace.step("validation", "esquema_y_reglas", "rechazado",
+                           detail={"motivos": failure.get("reasons", []),
+                                   "errores_esquema": len(failure.get("schema_errors", []))})  # fmt: skip
         if output is None or run_id is None:
+            trace.finish("error" if "reasons" not in failure else "bloqueado",
+                         str(failure.get("code", "INVALID_OUTPUT")))  # fmt: skip
             code = str(failure.get("code", "INVALID_OUTPUT"))
-            self._emit(
+            self._emit(  # una CampaignError aquí la atiende advance(); la traza ya está cerrada
                 tenant_id,
                 campaign_id,
                 row.row_version,
@@ -689,9 +718,20 @@ class CampaignService:
             artifact = self._store_artifact(conn, c, agent, produced, produced_run, snapshot)
             return {"artifact_id": str(artifact)}
 
-        self._emit(
-            tenant_id, campaign_id, row.row_version, ready, {"agent": agent}, on_transition=store
-        )
+        try:
+            self._emit(
+                tenant_id,
+                campaign_id,
+                row.row_version,
+                ready,
+                {"agent": agent},
+                on_transition=store,
+            )
+        except CampaignError:
+            trace.finish("error", "STALE_VERSION")
+            raise
+        trace.step("result", "artefacto", "guardado")
+        trace.finish("ok")
         return True
 
     def _validate(

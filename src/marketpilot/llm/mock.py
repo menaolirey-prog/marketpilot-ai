@@ -5,6 +5,7 @@ contenido pueda provocar fallos ni órdenes). Sin `script`, responde siempre bie
 """
 
 import hashlib
+import json
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -66,6 +67,18 @@ class MockProvider:
             raise RuntimeError(f"401 Unauthorized headers={{'Authorization': 'Bearer {api_key}'}}")
         agent = request.context.get("agent")
         agent_ctx = request.context.get("agent_context")
+        if agent in ("sales", "research") and step.kind == "ok":
+            from marketpilot.agents.simulated_tools import simulate  # import diferido: evita ciclos
+
+            sim_text, calls = simulate(request)
+            sized = request.prompt + json.dumps(list(request.messages or ()), default=str)
+            return LlmResponse(
+                text=sim_text,
+                tokens_in=estimate_tokens(sized),
+                tokens_out=min(request.max_tokens, estimate_tokens(sim_text) + 8 * len(calls)),
+                cost_actual=None,
+                tool_calls=calls,
+            )
         if step.kind == "invalid_json" and agent:
             text_out = '{"schema_version": "strategy.v1", "summary": '  # JSON truncado
         elif step.kind == "injected_output" and agent:

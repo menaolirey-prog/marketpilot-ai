@@ -20,7 +20,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
@@ -44,6 +44,7 @@ from marketpilot.llm.base import (
     LlmTimeoutError,
     ProviderCallError,
     ProviderQuotaError,
+    ToolCallRequest,
     estimate_tokens,
 )
 from marketpilot.llm.registry import (
@@ -68,6 +69,7 @@ class RunResult:
     cost_estimate: Decimal
     cost_actual: Decimal | None
     replay: bool = False
+    tool_calls: tuple[ToolCallRequest, ...] = ()
 
 
 def period_of(now: datetime) -> str:
@@ -244,16 +246,28 @@ class LlmService:
         json_schema: Mapping[str, Any] | None = None,
         schema_name: str = "output",
         context: Mapping[str, Any] | None = None,
+        messages: Sequence[Mapping[str, Any]] | None = None,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        tool_choice: str = "auto",
+        max_tokens: int | None = None,
     ) -> RunResult:
+        """`max_tokens`: per-agent output cap; the effective cap is min(tenant setting, this value)."""
         moment = now or datetime.now(UTC)
-        input_hash = hashlib.sha256(((system or "") + "\n" + prompt).encode()).hexdigest()
+        chat_text = (
+            json.dumps([list(messages or ()), list(tools or ())], default=str)
+            if messages or tools
+            else None
+        )
+        input_hash = hashlib.sha256(
+            ((system or "") + "\n" + prompt + "\n" + (chat_text or "")).encode()
+        ).hexdigest()
         # La reserva (presupuesto del tenant y cuota por minuto del proveedor) se estima sobre TODO lo que
-        # se envía: prompt de sistema, prompt y esquema JSON (el proveedor los cuenta como entrada).
+        # se envía: prompt de sistema, prompt, conversación, herramientas y esquema JSON.
         schema_text = json.dumps(json_schema) if json_schema else None
-        sized = "\n".join(p for p in (system, prompt, schema_text) if p)
+        sized = "\n".join(p for p in (system, prompt, schema_text, chat_text) if p)
         start = self._start(
             tenant_id, user_id, agent, prompt_template, sized, input_hash,
-            idempotency_key, campaign_id, moment,
+            idempotency_key, campaign_id, moment, max_tokens,
         )  # fmt: skip
         if isinstance(start, RunResult):
             return start
@@ -263,6 +277,9 @@ class LlmService:
             "json_schema": json_schema,
             "schema_name": schema_name,
             "context": dict(context or {}),
+            "messages": tuple(messages) if messages is not None else None,
+            "tools": tuple(tools) if tools is not None else None,
+            "tool_choice": tool_choice,
         }
         try:
             api_key = self._api_key_for(cfg)
@@ -324,12 +341,13 @@ class LlmService:
         idempotency_key: str | None,
         campaign_id: uuid.UUID | None,
         moment: datetime,
+        max_tokens_cap: int | None = None,
     ) -> "RunResult | tuple[uuid.UUID, dict[str, Any], Any, int, Decimal]":
         for _ in range(2):
             try:
                 return self._start_once(
                     tenant_id, user_id, agent, prompt_template, prompt, input_hash,
-                    idempotency_key, campaign_id, moment,
+                    idempotency_key, campaign_id, moment, max_tokens_cap,
                 )  # fmt: skip
             except IntegrityError:
                 # Otra ejecución con la misma clave ganó la carrera: se repite y se verá su fila.
@@ -347,6 +365,7 @@ class LlmService:
         idempotency_key: str | None,
         campaign_id: uuid.UUID | None,
         moment: datetime,
+        max_tokens_cap: int | None = None,
     ) -> "RunResult | tuple[uuid.UUID, dict[str, Any], Any, int, Decimal]":
         rejected: str | None = None
         with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
@@ -374,6 +393,9 @@ class LlmService:
             if cfg_row is None:
                 raise LlmConfigError("NOT_CONFIGURED")
             cfg = cfg_row._asdict()
+            if max_tokens_cap is not None and max_tokens_cap > 0:
+                # The agent may only LOWER the tenant's limit (smaller quota reservations).
+                cfg["max_tokens"] = min(int(cfg["max_tokens"]), int(max_tokens_cap))
             price = conn.execute(
                 text(
                     "SELECT version, currency, unit_price_in, unit_price_out FROM price_book "
@@ -539,4 +561,5 @@ class LlmService:
             response.tokens_out,
             cost,
             response.cost_actual,
+            tool_calls=tuple(getattr(response, "tool_calls", ()) or ()),
         )

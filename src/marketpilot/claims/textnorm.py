@@ -9,9 +9,14 @@ _NUMBER = re.compile(
 )
 
 
+# Guiones tipográficos que los modelos usan en fechas/rangos (U+2010..U+2013 y signo menos U+2212):
+# se leen como "-". El guion largo (U+2014) se mantiene: es puntuación, no parte de cifras.
+_DASHES = str.maketrans(dict.fromkeys(map(chr, (0x2010, 0x2011, 0x2012, 0x2013, 0x2212)), "-"))
+
+
 def normalize(text: str) -> str:
-    """Minúsculas, sin tildes, espacios simples (ñ -> n). Determinista."""
-    decomposed = unicodedata.normalize("NFKD", text.lower())
+    """Minúsculas, sin tildes, espacios simples (ñ -> n), guiones tipográficos -> "-". Determinista."""
+    decomposed = unicodedata.normalize("NFKD", text.lower().translate(_DASHES))
     stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", stripped).strip()
 

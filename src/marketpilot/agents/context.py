@@ -121,33 +121,41 @@ _FACTS_SQL = text(
 )
 
 
+def _fact(r: Any) -> KbFact:
+    content = r.content or {}
+    return KbFact(
+        version_id=str(r.version_id),
+        entry_id=str(r.entry_id),
+        kind=r.kind,
+        key=r.key,
+        version_no=r.version_no,
+        title=r.title,
+        description=r.description or "",
+        price_amount=r.price_amount,
+        price_currency=r.price_currency,
+        features=tuple(content.get("features", [])),
+        conditions=content.get("conditions", "") or "",
+        key_dates=tuple((d.get("label", ""), d.get("date", "")) for d in (r.key_dates or [])),
+        valid_until=r.valid_until,
+        tone=content.get("tone", "") or "",
+        value_proposition=content.get("value_proposition", "") or "",
+        target_audience=content.get("target_audience", "") or "",
+        authorized_links=tuple(content.get("authorized_links", [])),
+        restrictions=tuple(content.get("commercial_restrictions", [])),
+    )
+
+
 def load_facts(conn: Connection, campaign_id: uuid.UUID, snapshot_no: int) -> tuple[KbFact, ...]:
     """Versiones de la instantánea que SIGUEN autorizadas ahora (filtro en SQL)."""
-    facts = []
-    for r in conn.execute(_FACTS_SQL, {"c": campaign_id, "n": snapshot_no}):
-        content = r.content or {}
-        facts.append(
-            KbFact(
-                version_id=str(r.version_id),
-                entry_id=str(r.entry_id),
-                kind=r.kind,
-                key=r.key,
-                version_no=r.version_no,
-                title=r.title,
-                description=r.description or "",
-                price_amount=r.price_amount,
-                price_currency=r.price_currency,
-                features=tuple(content.get("features", [])),
-                conditions=content.get("conditions", "") or "",
-                key_dates=tuple(
-                    (d.get("label", ""), d.get("date", "")) for d in (r.key_dates or [])
-                ),
-                valid_until=r.valid_until,
-                tone=content.get("tone", "") or "",
-                value_proposition=content.get("value_proposition", "") or "",
-                target_audience=content.get("target_audience", "") or "",
-                authorized_links=tuple(content.get("authorized_links", [])),
-                restrictions=tuple(content.get("commercial_restrictions", [])),
-            )
-        )
-    return tuple(facts)
+    return tuple(_fact(r) for r in conn.execute(_FACTS_SQL, {"c": campaign_id, "n": snapshot_no}))
+
+
+_TENANT_FACTS_SQL = text(
+    "SELECT a.version_id, a.entry_id, a.kind, a.key, a.version_no, a.title, a.description, a.content, "
+    "a.price_amount, a.price_currency, a.key_dates, a.valid_until FROM kb_authorized a ORDER BY a.kind, a.key"
+)
+
+
+def load_tenant_facts(conn: Connection) -> tuple[KbFact, ...]:
+    """Toda la KB AUTORIZADA y vigente de la empresa de la transacción (RLS por empresa)."""
+    return tuple(_fact(r) for r in conn.execute(_TENANT_FACTS_SQL))

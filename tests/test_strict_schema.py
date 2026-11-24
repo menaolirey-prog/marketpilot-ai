@@ -108,3 +108,17 @@ def test_prompts_carry_the_length_rules_dropped_from_the_strict_schema() -> None
     for module in (strategy, content):
         assert "160 caracteres" in module.SYSTEM and "600 caracteres" in module.SYSTEM
     assert strategy.PROMPT_VERSION == "strategy@4" and content.PROMPT_VERSION == "content@3"
+
+
+def test_property_names_that_look_like_keywords_are_kept() -> None:
+    # Regresión (validación real con Groq, intento 7): un campo llamado "description" desaparecía del
+    # esquema enviado y el modelo lo omitía.
+    strict = strict_schema(strategy.SCHEMA)
+    segment = strict["properties"]["segments"]["items"]
+    assert "description" in segment["properties"] and "description" in segment["required"]
+    kpi = strict["properties"]["kpis"]["items"]
+    assert {"name", "description", "measurement"} <= set(kpi["required"])
+    custom = strict_schema(
+        {"type": "object", "properties": {"title": {"type": "string", "title": "x"}}}
+    )
+    assert custom["properties"] == {"title": {"type": "string"}} and custom["required"] == ["title"]

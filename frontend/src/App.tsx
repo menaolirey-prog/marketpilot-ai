@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loading, StateMessage } from "./components";
+import { AgentsView } from "./Agents";
 import { CampaignsView } from "./Campaigns";
 import { ApprovalsView, CatalogView, ProfileView } from "./Kb";
 import { LlmView } from "./Llm";
@@ -7,7 +8,7 @@ import { MembersView, TenantPicker, WorkspaceView } from "./Screens";
 import { SessionProvider, useSession } from "./session";
 import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
 
-type View = "workspace" | "profile" | "catalog" | "campaigns" | "approvals" | "llm" | "members";
+type View = "workspace" | "profile" | "catalog" | "campaigns" | "agents" | "approvals" | "llm" | "members";
 
 function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
   const { phase, me, tenant, selectTenant, logout } = useSession();
@@ -125,6 +126,7 @@ function Body() {
                 ["profile", "Información empresarial", true],
                 ["catalog", "Productos y servicios", true],
                 ["campaigns", "Campañas", true],
+                ["agents", "Agentes", true],
                 ["approvals", "Aprobaciones", tenant.role === "owner" || tenant.role === "approver"],
                 ["llm", "Uso de IA", ["owner", "admin", "approver"].includes(tenant.role)],
                 ["members", "Miembros", tenant.role === "owner" || tenant.role === "admin"],
@@ -145,6 +147,8 @@ function Body() {
             <CatalogView />
           ) : view === "campaigns" ? (
             <CampaignsView />
+          ) : view === "agents" ? (
+            <AgentsView />
           ) : view === "llm" ? (
             <LlmView />
           ) : view === "approvals" ? (
