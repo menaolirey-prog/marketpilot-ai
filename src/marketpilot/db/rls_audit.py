@@ -43,6 +43,7 @@ SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "research_reports": frozenset({"r", "a"}),
     "brand_kits": frozenset({"r", "a", "w"}),
     "creative_pieces": frozenset({"r", "a", "w"}),
+    "creative_reels": frozenset({"r", "a", "w"}),
 }
 
 # Roles de confianza con políticas propias (nunca mezcladas con las de mp_app).
@@ -86,6 +87,7 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "research_reports": frozenset({"SELECT", "INSERT"}),
     "brand_kits": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "creative_pieces": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "creative_reels": frozenset({"SELECT", "INSERT", "UPDATE"}),
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),
