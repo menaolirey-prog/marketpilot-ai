@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from sqlalchemy import Engine, create_engine
 
 from marketpilot import __version__
-from marketpilot.api import agents, campaigns, health, kb, llm, v1
+from marketpilot.api import agents, campaigns, creative, health, kb, llm, v1
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
@@ -91,6 +91,7 @@ def create_app(
     app.include_router(llm.router)
     app.include_router(campaigns.router)
     app.include_router(agents.router)
+    app.include_router(creative.router)
     return app
 
 
