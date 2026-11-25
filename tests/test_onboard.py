@@ -85,6 +85,17 @@ def test_real_company_gets_only_pending_unapproved_records(
                 ).scalar_one()
                 is False
             )
+        # La misma persona puede ser owner de una segunda empresa (usuario ya registrado).
+        second = loaded.company.model_copy(update={"slug": f"{slug}-b"})
+        tenant_b, same = onboard.tenant_for(
+            provisioner, second, owner, "owner@empresa.example", user
+        )
+        assert same == user and tenant_b != tenant
+        with pytest.raises(onboard.OnboardError, match="no corresponde"):
+            onboard.register(
+                app, tenant_b, user, loaded, IdentityRef("https://idp.example", "otro")
+            )
+        assert len(onboard.register(app, tenant_b, user, loaded, owner)) == 2
         with pytest.raises(onboard.OnboardError):  # otro usuario no puede registrar en esa empresa
             onboard.register(app, tenant, uuid.uuid4(), loaded)
     finally:
