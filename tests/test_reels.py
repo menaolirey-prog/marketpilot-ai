@@ -1,0 +1,121 @@
+"""Block 2.2: vertical MP4 reels from an approved carousel (real FFmpeg, PostgreSQL, no network)."""
+# ruff: noqa: F811
+
+import io
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine
+
+from marketpilot.creative import reel
+from marketpilot.creative import render as R
+from marketpilot.db.rls_audit import audit_all
+
+from .test_auth_api import Caller, Cast, admin, call, cast, client, detail, fetcher, idp  # noqa: F401
+from .test_campaigns import configure_llm, world  # noqa: F401
+from .test_creative import BODY, BRAND, KIT, _approved_campaign
+from .test_kb_api import approve, approved, create, product, submit_ready, team, vurl  # noqa: F401
+
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="requiere FFmpeg"
+)
+
+
+def test_scene_durations_always_produce_15_to_30_seconds() -> None:
+    for words in ([1] * 5, [8, 12, 6, 5, 4], [60, 60, 60, 60, 40]):
+        seconds = reel.durations([" ".join(["palabra"] * n) for n in words])
+        total = sum(seconds) - reel.FADE * 4
+        assert reel.MIN_SECONDS <= total <= reel.MAX_SECONDS
+        assert min(seconds) > 2 * reel.FADE
+    with pytest.raises(R.RenderError, match="invalid_scene_count"):
+        reel.durations(["una"])
+
+
+def test_command_limits_threads_and_never_adds_audio() -> None:
+    cmd = reel.command("ffmpeg", [Path("a"), Path("b")], [8.0, 8.0], Path("o.mp4"))
+    assert cmd[len(cmd) - 1 - cmd[::-1].index("-threads") + 1] == "2"  # encoder
+    assert "-an" in cmd and "xfade" in cmd[cmd.index("-filter_complex") + 1]
+    assert cmd[cmd.index("-filter_complex_threads") + 1] == "1"
+
+
+def test_subtitles_use_only_approved_text_and_never_truncate() -> None:
+    slides = R.slides_for("carrusel", "Titular", BODY, "Ver")
+    assert " ".join(reel.subtitle_for(s) for s in slides) == f"Titular {BODY} Ver"
+    png = R.render(BRAND, slides[0], "carrusel", "banda", (1, 5))
+    with pytest.raises(R.RenderError, match="subtitle_does_not_fit"):
+        reel.frame(BRAND, png, "palabra " * 200)
+
+
+def test_one_render_at_a_time_and_memory_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reel, "_tool", lambda name: name)
+    scenes = [(b"", "uno dos tres")] * 2
+    with reel._RENDER_LOCK, pytest.raises(R.RenderError, match="renderer_busy"):
+        reel.render_reel(BRAND, scenes)
+    monkeypatch.setattr(reel, "available_memory_mb", lambda: 50)
+    with pytest.raises(R.RenderError, match="insufficient_memory"):
+        reel.render_reel(BRAND, scenes)
+    assert reel._RENDER_LOCK.acquire(blocking=False)  # released after the failure
+    reel._RENDER_LOCK.release()
+
+
+@needs_ffmpeg
+def test_validation_rejects_a_file_that_is_not_a_valid_reel(tmp_path: Path) -> None:
+    fake = tmp_path / "x.mp4"
+    fake.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"0" * 2000)
+    with pytest.raises(R.RenderError, match="invalid_video"):
+        reel.validate(fake)
+
+
+@needs_ffmpeg
+@pytest.mark.integration
+def test_reel_flow_approval_download_and_isolation(
+    call: Caller, world: Cast, admin: Engine
+) -> None:
+    cid, ref = _approved_campaign(call, world.t1)
+
+    def post(who: str, path: str, body: Any = None, tenant: Any = world.t1) -> Any:
+        return call("POST", f"/v1/creative{path}", who, tenant, json=body)
+
+    kit = post("editor1", "/brand-kits", KIT).json()
+    assert post("approver1", f"/brand-kits/{kit['id']}/approve").status_code == 200
+    base = {"campaign_id": cid, "piece_ref": ref}
+    square = post("editor1", "/renders", {**base, "format": "post_cuadrado"}).json()["render_id"]
+    assert (
+        detail(post("editor1", "/reels", {"source_render_id": square})) == "source_must_be_carousel"
+    )
+    made = post("editor1", "/renders", {**base, "format": "carrusel"})
+    assert made.status_code == 201, made.text
+    source = {"source_render_id": made.json()["render_id"]}
+    assert detail(post("editor1", "/reels", source)) == "source_not_approved"
+    assert post("approver1", f"/renders/{source['source_render_id']}/approve").status_code == 200
+    assert post("viewer1", "/reels", source).status_code == 403
+
+    created = post("editor1", "/reels", source)
+    assert created.status_code == 201, created.text
+    rid = created.json()["reel_id"]
+    assert 15000 <= created.json()["duration_ms"] <= 30000
+    assert post("editor1", "/reels", source).json() == {"reel_id": rid, "replayed": True}
+    listed = call("GET", f"/v1/creative/campaigns/{cid}/reels", "viewer1", world.t1).json()
+    assert [(x["width"], x["height"], x["status"], len(x["storyboard"])) for x in listed] == [
+        (720, 1280, "borrador", 5)
+    ]
+    assert post("editor1", f"/reels/{rid}/approve").status_code == 403
+    assert post("approver1", f"/reels/{rid}/approve").status_code == 200
+
+    url = f"/v1/creative/reels/{rid}/download"
+    video = call("GET", url, "viewer1", world.t1)
+    assert video.headers["content-type"] == "video/mp4" and video.content[4:8] == b"ftyp"
+    assert "attachment" in video.headers["content-disposition"]
+    if os.environ.get("CREATIVE_OUT"):
+        Path(os.environ["CREATIVE_OUT"], "reel-aprobado.mp4").write_bytes(video.content)
+
+    assert call("GET", url, "other2", world.t2).status_code == 404
+    assert call("GET", f"/v1/creative/campaigns/{cid}/reels", "other2", world.t2).json() == []
+    assert post("other2", "/reels", source, tenant=world.t2).status_code == 404
+    assert post("other2", f"/reels/{rid}/approve", tenant=world.t2).status_code == 404
+    with admin.connect() as conn:
+        assert audit_all(conn) == []
+    assert io.BytesIO(video.content).getbuffer().nbytes < reel.MAX_BYTES
