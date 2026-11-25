@@ -6,18 +6,21 @@ import { StudioView } from "./Studio";
 import { ApprovalsView, CatalogView, ProfileView } from "./Kb";
 import { LlmView } from "./Llm";
 import { MembersView, TenantPicker, WorkspaceView } from "./Screens";
+import { useIsDemo } from "./demo";
 import { SessionProvider, useSession } from "./session";
 import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
 
 type View = "workspace" | "profile" | "catalog" | "campaigns" | "studio" | "agents" | "approvals" | "llm" | "members";
 
 function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
+  const demo = useIsDemo();
   const { phase, me, tenant, selectTenant, logout } = useSession();
   const selectable = me?.tenants.filter((t) => t.selectable) ?? [];
   return (
     <header className="topbar">
       <h1 className="brand">MarketPilot&nbsp;AI</h1>
       <div className="topbar-right">
+        {demo ? <span className="badge badge-muted" title="Empresa de demostración con datos sintéticos">Demo</span> : null}
         {phase.kind === "ready" && selectable.length > 1 ? (
           <label className="inline">
             <span className="sr-only">Empresa activa</span>

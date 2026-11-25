@@ -12,6 +12,7 @@ import {
   type RunMode,
 } from "./api";
 import { Loading } from "./components";
+import { useIsDemo } from "./demo";
 import { useSession } from "./session";
 
 // Etiquetas estrictas: LIVE = proveedor real; DEMO = proveedor simulado o datos sintéticos.
@@ -54,6 +55,7 @@ function useAsync() {
 }
 
 function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
+  const demo = useIsDemo();
   const { act, error, busy } = useAsync();
   const [items, setItems] = useState<Conversation[] | null>(null);
   const [open, setOpen] = useState<ConversationDetail | null>(null);
@@ -147,7 +149,7 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
             {open.status === "abierta" ? (
               <>
                 <div className="row wrap">
-                  {SAMPLE_MESSAGES.map((m) => (
+                  {(demo ? SAMPLE_MESSAGES : []).map((m) => (
                     <button key={m} type="button" className="btn btn-quiet small" disabled={busy} onClick={() => void send(m)}>
                       {m}
                     </button>
@@ -191,6 +193,7 @@ const SAMPLE_SOURCE = {
 };
 
 function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
+  const demo = useIsDemo();
   const { act, error, busy } = useAsync();
   const [sources, setSources] = useState<ResearchSource[] | null>(null);
   const [reports, setReports] = useState<ReportSummary[]>([]);
@@ -221,9 +224,11 @@ function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
       <aside className="panel">
         <h3>Fuentes aportadas</h3>
         <p className="muted small">Solo texto que tú aportas: las URL son referencias y nunca se descargan.</p>
-        <button type="button" className="btn small" disabled={busy} onClick={() => void addSource(SAMPLE_SOURCE)}>
-          Añadir fuente de ejemplo (SINTÉTICA)
-        </button>
+        {demo ? (
+          <button type="button" className="btn small" disabled={busy} onClick={() => void addSource(SAMPLE_SOURCE)}>
+            Añadir fuente de ejemplo (SINTÉTICA)
+          </button>
+        ) : null}
         <form className="form" onSubmit={(e) => { e.preventDefault(); void addSource({ ...SAMPLE_SOURCE, title: form.title, competitor: form.competitor || null, content: form.content, provenance: form.provenance, synthetic: false } as typeof SAMPLE_SOURCE).then(() => setForm({ title: "", competitor: "", content: "", provenance: "" })); }}>
           <label>Título<input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required maxLength={200} /></label>
           <label>Competidor<input value={form.competitor} onChange={(e) => setForm({ ...form, competitor: e.target.value })} maxLength={120} /></label>
