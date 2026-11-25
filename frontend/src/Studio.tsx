@@ -1,0 +1,342 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  campaigns,
+  creative,
+  describeError,
+  type BrandKit,
+  type BrandKitInput,
+  type Campaign,
+  type ContentPiece,
+  type CreativePiece,
+  type Reel,
+} from "./api";
+import { Loading } from "./components";
+import { useSession } from "./session";
+
+const FORMATS: [string, string][] = [
+  ["post_cuadrado", "Post cuadrado (1080×1080)"],
+  ["post_vertical", "Post vertical (1080×1350)"],
+  ["anuncio_horizontal", "Anuncio horizontal (1200×628)"],
+  ["carrusel", "Carrusel (5 láminas)"],
+];
+const FONTS = ["poppins", "inter", "montserrat", "lora", "playfairdisplay"];
+const formatLabel = (key: string) => FORMATS.find(([k]) => k === key)?.[1] ?? key;
+const EMPTY_KIT: BrandKitInput = { brand_name: "", background: "#fdfaf3", text_color: "#14213d", accent: "#d9480f", font: "poppins", logo_png_base64: null };
+
+type Session = { token: string; tenantId?: string };
+
+function StatusBadge({ status }: { status: string }) {
+  return <span className={`badge ${status === "aprobado" ? "state-vigente" : status === "reemplazado" ? "state-vencida" : "state-borrador"}`}>{status}</span>;
+}
+
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Los archivos exigen autenticación: se descargan con el token y se muestran desde una URL local temporal. */
+function usePreview(fetcher: (s: Session) => Promise<Blob>, key: string) {
+  const { run } = useSession();
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let created: string | null = null;
+    setUrl(null);
+    setFailed(false);
+    run(fetcher)
+      .then((blob) => {
+        if (!alive) return;
+        created = URL.createObjectURL(blob);
+        setUrl(created);
+      })
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+    // la clave identifica el archivo; el fetcher se recrea en cada render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, run]);
+  return { url, failed };
+}
+
+function PieceImage({ piece }: { piece: CreativePiece }) {
+  const { url, failed } = usePreview((s) => creative.pieceFile(s, piece.id), piece.id);
+  if (failed) return <p className="muted small">No se pudo cargar la vista previa.</p>;
+  if (!url) return <p className="muted small">Cargando vista previa…</p>;
+  return <img src={url} width={piece.width} height={piece.height} alt={`${formatLabel(piece.format)}, lámina ${piece.slide_no}`} />;
+}
+
+function ReelVideo({ reel }: { reel: Reel }) {
+  const { url, failed } = usePreview((s) => creative.reelFile(s, reel.id), reel.id);
+  if (failed) return <p className="muted small">No se pudo cargar el video.</p>;
+  if (!url) return <p className="muted small">Cargando video…</p>;
+  return <video className="reel-preview" src={url} controls preload="auto" playsInline aria-label="Vista previa del reel" />;
+}
+
+export function StudioView() {
+  const { run, tenant, me } = useSession();
+  const role = tenant?.role ?? "";
+  const canWrite = ["owner", "admin", "editor", "approver"].includes(role);
+  const canApprove = ["owner", "approver"].includes(role);
+  const mine = (createdBy: string) => createdBy === me?.user_id;
+
+  const [kits, setKits] = useState<BrandKit[] | null>(null);
+  const [approved, setApproved] = useState<Campaign[]>([]);
+  const [campaignId, setCampaignId] = useState("");
+  const [content, setContent] = useState<ContentPiece[]>([]);
+  const [pieceRef, setPieceRef] = useState("");
+  const [format, setFormat] = useState("post_cuadrado");
+  const [template, setTemplate] = useState("banda");
+  const [pieces, setPieces] = useState<CreativePiece[]>([]);
+  const [reels, setReels] = useState<Reel[]>([]);
+  const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+
+  const attempt = useCallback(async (label: string, work: () => Promise<void>, done?: string) => {
+    setBusy(label);
+    setNotice(null);
+    try {
+      await work();
+      if (done) setNotice({ tone: "ok", text: done });
+    } catch (e) {
+      setNotice({ tone: "error", text: describeError(e) });
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  const loadBase = useCallback(async () => {
+    setKits(await run((s) => creative.kits(s)));
+    const all = await run((s) => campaigns.list(s));
+    setApproved(all.filter((c) => c.state === "CONTENIDO_APROBADO"));
+  }, [run]);
+
+  const loadPieces = useCallback(
+    async (id: string) => {
+      setPieces(await run((s) => creative.pieces(s, id)));
+      setReels(await run((s) => creative.reels(s, id)));
+    },
+    [run],
+  );
+
+  // Al cambiar de empresa se descarta todo el estado de la anterior.
+  useEffect(() => {
+    setKits(null);
+    setCampaignId("");
+    setPieces([]);
+    setReels([]);
+    void attempt("load", loadBase);
+  }, [tenant?.id, attempt, loadBase]);
+
+  useEffect(() => {
+    setContent([]);
+    setPieceRef("");
+    setPieces([]);
+    setReels([]);
+    if (!campaignId) return;
+    void attempt("load", async () => {
+      const response = await run((s) => campaigns.artifacts(s, campaignId));
+      const artifact = response.artifacts.find((a) => a.kind === "content" && a.status === "aprobado");
+      const list = (artifact?.body as unknown as { pieces?: ContentPiece[] } | undefined)?.pieces ?? [];
+      setContent(list);
+      setPieceRef(list[0]?.id ?? "");
+      await loadPieces(campaignId);
+    });
+  }, [campaignId, run, attempt, loadPieces]);
+
+  const activeKit = kits?.find((k) => k.status === "aprobado");
+  const selected = content.find((p) => p.id === pieceRef);
+  const renders = Object.values(
+    pieces.reduce<Record<string, CreativePiece[]>>((groups, p) => {
+      (groups[p.render_id] ??= []).push(p);
+      return groups;
+    }, {}),
+  ).reverse();
+
+  async function submitKit(event: FormEvent) {
+    event.preventDefault();
+    await attempt("kit", async () => {
+      await run((s) => creative.createKit(s, form));
+      setForm(EMPTY_KIT);
+      await loadBase();
+    }, "Kit creado. Debe aprobarlo otra persona.");
+  }
+
+  function readLogo(file: File | undefined) {
+    if (!file) return setForm((f) => ({ ...f, logo_png_base64: null }));
+    const reader = new FileReader();
+    reader.onload = () => setForm((f) => ({ ...f, logo_png_base64: String(reader.result).split(",")[1] ?? null }));
+    reader.readAsDataURL(file);
+  }
+
+  const generate = () =>
+    attempt("png", async () => {
+      await run((s) => creative.render(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template }));
+      await loadPieces(campaignId);
+    }, "Piezas listas.");
+
+  const download = (name: string, fetcher: (s: Session) => Promise<Blob>) =>
+    attempt("download", async () => saveFile(await run(fetcher), name));
+
+  const act = (label: string, work: (s: Session) => Promise<unknown>, done: string) =>
+    attempt(label, async () => {
+      await run(work);
+      await Promise.all([loadBase(), campaignId ? loadPieces(campaignId) : Promise.resolve()]);
+    }, done);
+
+  return (
+    <section className="studio" aria-labelledby="studio-title">
+      <header className="page-head">
+        <div>
+          <h2 id="studio-title">Estudio creativo</h2>
+          <p className="muted">Piezas y reels creados solo con contenido aprobado. Nada se publica automáticamente.</p>
+        </div>
+      </header>
+
+      <div aria-live="polite">
+        {busy === "png" ? <p className="notice notice-info">Generando imágenes…</p> : null}
+        {busy === "reel" ? <p className="notice notice-info">Generando el reel. Puede tardar hasta un minuto o más; no cierres esta página.</p> : null}
+        {notice ? <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.text}</p> : null}
+      </div>
+
+      <article className="panel">
+        <h3>1. Kit de marca</h3>
+        {kits === null ? <Loading label="Cargando kit de marca…" /> : null}
+        {kits?.length === 0 ? <p className="muted">Todavía no hay ningún kit de marca.</p> : null}
+        <ul className="list">
+          {kits?.filter((k) => k.status !== "reemplazado").map((k) => (
+            <li key={k.id}>
+              <span className="swatch" style={{ background: k.background }} /> <span className="swatch" style={{ background: k.text_color }} />{" "}
+              <span className="swatch" style={{ background: k.accent }} /> <strong>{k.brand_name}</strong> · v{k.version_no} · {k.font}
+              {k.has_logo ? " · con logotipo" : ""} <StatusBadge status={k.status} />{" "}
+              {k.status === "borrador" && canApprove && !mine(k.created_by) ? (
+                <button type="button" className="btn" disabled={!!busy} onClick={() => void act("kit", (s) => creative.approveKit(s, k.id), "Kit aprobado.")}>
+                  Aprobar kit
+                </button>
+              ) : null}
+              {k.status === "borrador" && mine(k.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
+            </li>
+          ))}
+        </ul>
+        {canWrite ? (
+          <details>
+            <summary>Nueva versión del kit</summary>
+            <form className="form" onSubmit={(e) => void submitKit(e)}>
+              <div className="studio">
+                <div className="controls">
+                  <label>Nombre de la marca<input value={form.brand_name} onChange={(e) => setForm({ ...form, brand_name: e.target.value })} required maxLength={60} /></label>
+                  <label>Fuente<select value={form.font} onChange={(e) => setForm({ ...form, font: e.target.value })}>{FONTS.map((f) => <option key={f} value={f}>{f}</option>)}</select></label>
+                </div>
+                <div className="controls">
+                  <label>Fondo<input type="color" value={form.background} onChange={(e) => setForm({ ...form, background: e.target.value.toLowerCase() })} /></label>
+                  <label>Texto<input type="color" value={form.text_color} onChange={(e) => setForm({ ...form, text_color: e.target.value.toLowerCase() })} /></label>
+                  <label>Acento<input type="color" value={form.accent} onChange={(e) => setForm({ ...form, accent: e.target.value.toLowerCase() })} /></label>
+                  <label>Logotipo (PNG, opcional)<input type="file" accept="image/png" onChange={(e) => readLogo(e.target.files?.[0])} /></label>
+                </div>
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={!!busy || !form.brand_name.trim()}>Guardar kit</button>
+            </form>
+          </details>
+        ) : null}
+      </article>
+
+      <article className="panel">
+        <h3>2. Contenido aprobado</h3>
+        {approved.length === 0 ? <p className="muted">No hay campañas con contenido aprobado. Apruébalo primero en «Campañas».</p> : null}
+        <div className="controls">
+          <label>Campaña
+            <select value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
+              <option value="">Elige una campaña…</option>
+              {approved.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <label>Pieza de texto
+            <select value={pieceRef} onChange={(e) => setPieceRef(e.target.value)} disabled={!content.length}>
+              {content.map((p) => <option key={p.id} value={p.id}>{p.channel} · variante {p.variant}</option>)}
+            </select>
+          </label>
+          <label>Formato
+            <select value={format} onChange={(e) => setFormat(e.target.value)}>{FORMATS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          </label>
+          <label>Plantilla
+            <select value={template} onChange={(e) => setTemplate(e.target.value)}>
+              <option value="banda">Banda</option>
+              <option value="marco">Marco</option>
+            </select>
+          </label>
+          {canWrite ? (
+            <button type="button" className="btn btn-primary" disabled={!!busy || !activeKit || !pieceRef} onClick={() => void generate()}>
+              {busy === "png" ? "Generando…" : "Generar PNG"}
+            </button>
+          ) : null}
+        </div>
+        {!activeKit && kits !== null ? <p className="muted small">Para generar hace falta un kit de marca aprobado.</p> : null}
+        {selected ? (
+          <p className="muted small">
+            <strong>{selected.headline ?? selected.subject ?? ""}</strong> {selected.body} <em>{selected.cta}</em>
+          </p>
+        ) : null}
+      </article>
+
+      {campaignId ? (
+        <article className="panel">
+          <h3>3. Piezas</h3>
+          {renders.length === 0 ? <p className="muted">Todavía no hay piezas para esta campaña.</p> : null}
+          {renders.map((group) => {
+            const first = group[0]!;
+            const reel = reels.find((r) => r.source_render_id === first.render_id);
+            return (
+              <section key={first.render_id} aria-label={formatLabel(first.format)}>
+                <h4>{formatLabel(first.format)} · {first.piece_ref} · {first.template} <StatusBadge status={first.status} /></h4>
+                <div className="gallery">
+                  {group.map((p) => (
+                    <figure key={p.id}>
+                      <PieceImage piece={p} />
+                      <button type="button" className="btn" disabled={!!busy} onClick={() => void download(`${p.format}-${p.slide_no}.png`, (s) => creative.pieceFile(s, p.id))}>
+                        Descargar PNG{group.length > 1 ? ` ${p.slide_no}` : ""}
+                      </button>
+                    </figure>
+                  ))}
+                </div>
+                <div className="row wrap">
+                  {group.length > 1 ? (
+                    <button type="button" className="btn" disabled={!!busy} onClick={() => void download(`${first.format}.zip`, (s) => creative.renderZip(s, first.render_id))}>Descargar ZIP</button>
+                  ) : null}
+                  {first.status === "borrador" && canApprove && !mine(first.created_by) ? (
+                    <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("approve", (s) => creative.approveRender(s, first.render_id), "Piezas aprobadas.")}>Aprobar piezas</button>
+                  ) : null}
+                  {first.status === "borrador" && mine(first.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
+                  {first.format === "carrusel" && first.status === "aprobado" && !reel && canWrite ? (
+                    <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("reel", (s) => creative.createReel(s, first.render_id), "Reel listo.")}>
+                      {busy === "reel" ? "Generando reel…" : "Generar reel MP4"}
+                    </button>
+                  ) : null}
+                </div>
+                {reel ? (
+                  <div>
+                    <h4>Reel · {(reel.duration_ms / 1000).toFixed(1)} s · sin audio <StatusBadge status={reel.status} /></h4>
+                    <ReelVideo reel={reel} />
+                    <div className="row wrap">
+                      <button type="button" className="btn" disabled={!!busy} onClick={() => void download("reel.mp4", (s) => creative.reelFile(s, reel.id))}>Descargar MP4</button>
+                      {reel.status === "borrador" && canApprove && !mine(reel.created_by) ? (
+                        <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("approve", (s) => creative.approveReel(s, reel.id), "Reel aprobado.")}>Aprobar reel</button>
+                      ) : null}
+                      {reel.status === "borrador" && mine(reel.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            );
+          })}
+        </article>
+      ) : null}
+    </section>
+  );
+}

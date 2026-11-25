@@ -467,7 +467,30 @@ const MESSAGES: Record<string, string> = {
   artifact_is_immutable: "Un contenido generado no se modifica: se crea una versión nueva.",
 };
 
+const CREATIVE_MESSAGES: Record<string, string> = {
+  low_contrast: "El contraste entre el texto y el fondo es insuficiente.",
+  logo_invalid_png: "El logotipo debe ser un PNG válido.",
+  logo_too_large: "El logotipo es demasiado grande (máximo 2000 px y 1 MB).",
+  brand_kit_not_approved: "Falta un kit de marca aprobado por otra persona.",
+  content_not_approved: "La campaña no tiene contenido aprobado.",
+  claims_not_verified: "El contenido ya no supera la verificación de afirmaciones.",
+  content_changed: "El contenido cambió desde que se generó la pieza.",
+  not_enough_text_for_carousel: "El carrusel necesita titular y al menos tres frases en el texto aprobado.",
+  text_does_not_fit: "El texto aprobado no cabe en este formato sin recortarlo.",
+  subtitle_does_not_fit: "El texto no cabe en los subtítulos del reel.",
+  source_not_approved: "El carrusel debe estar aprobado antes de crear el reel.",
+  renderer_busy: "Ya hay un reel generándose. Espera a que termine.",
+  insufficient_memory: "No hay memoria suficiente para generar el reel ahora.",
+  ffmpeg_not_available: "El generador de video no está disponible.",
+  render_timeout: "El video tardó demasiado en generarse.",
+  author_cannot_approve: "No puedes aprobar algo que creaste tú.",
+  rate_limited: "Demasiadas solicitudes seguidas. Espera un minuto.",
+  agent_busy: "Hay otras generaciones en curso. Espera unos segundos.",
+};
+
 export function describeError(error: unknown): string {
+  const creativeMessage = error instanceof ApiError ? CREATIVE_MESSAGES[error.code] : undefined;
+  if (creativeMessage) return creativeMessage;
   if (error instanceof ApiError) return MESSAGES[error.code] ?? "Ocurrió un error inesperado.";
   return "Ocurrió un error inesperado.";
 }
@@ -528,4 +551,46 @@ export const agents = {
     request<ResearchReport & { error_code?: string }>("POST", "/v1/agents/research/reports", s, { title, source_ids }),
   runs: (s: Session) => request<AgentRun[]>("GET", "/v1/agents/runs", s),
   run: (s: Session, id: string) => request<RunDetail>("GET", `/v1/agents/runs/${id}`, s),
+};
+
+// ------------------------------------------------------------------ Estudio creativo
+export type BrandKit = {
+  id: string; version_no: number; status: string; brand_name: string; background: string; text_color: string;
+  accent: string; font: string; has_logo: boolean; created_by: string;
+};
+export type BrandKitInput = Pick<BrandKit, "brand_name" | "background" | "text_color" | "accent" | "font"> & { logo_png_base64: string | null };
+export type CreativePiece = {
+  id: string; render_id: string; format: string; template: string; piece_ref: string; slide_no: number;
+  width: number; height: number; status: string; created_by: string; created_at: string;
+};
+export type Reel = { id: string; source_render_id: string; duration_ms: number; status: string; created_by: string };
+
+async function requestBlob(path: string, session: Session): Promise<Blob> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${session.token}` };
+  if (session.tenantId) headers["X-Tenant-Id"] = session.tenantId;
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { headers });
+  } catch {
+    throw new ApiError(0, "network");
+  }
+  if (!response.ok) throw new ApiError(response.status, "unknown");
+  return response.blob();
+}
+
+export const creative = {
+  kits: (s: Session) => request<BrandKit[]>("GET", "/v1/creative/brand-kits", s),
+  createKit: (s: Session, body: BrandKitInput) => request<BrandKit>("POST", "/v1/creative/brand-kits", s, body),
+  approveKit: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/brand-kits/${id}/approve`, s),
+  pieces: (s: Session, campaign: string) => request<CreativePiece[]>("GET", `/v1/creative/campaigns/${campaign}/pieces`, s),
+  render: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string }) =>
+    request<{ render_id: string; replayed: boolean }>("POST", "/v1/creative/renders", s, body),
+  approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),
+  reels: (s: Session, campaign: string) => request<Reel[]>("GET", `/v1/creative/campaigns/${campaign}/reels`, s),
+  createReel: (s: Session, source_render_id: string) =>
+    request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, { source_render_id }),
+  approveReel: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/reels/${id}/approve`, s),
+  pieceFile: (s: Session, id: string) => requestBlob(`/v1/creative/pieces/${id}/download`, s),
+  renderZip: (s: Session, id: string) => requestBlob(`/v1/creative/renders/${id}/zip`, s),
+  reelFile: (s: Session, id: string) => requestBlob(`/v1/creative/reels/${id}/download`, s),
 };

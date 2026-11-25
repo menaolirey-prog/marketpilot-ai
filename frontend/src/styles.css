@@ -576,3 +576,14 @@ h4 {
 .msg-agente { justify-self: end; }
 .msg-operador { justify-self: end; border-style: dashed; }
 .msg-sistema { justify-self: center; font-size: 0.85em; opacity: 0.8; }
+
+/* Estudio creativo: usa los tokens existentes (claro/oscuro). */
+.studio { display: grid; gap: 1rem; }
+.studio .controls { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+.studio .controls label { display: grid; gap: 0.25rem; min-width: 0; flex: 1 1 13rem; }
+.studio .controls select, .studio .controls input { width: 100%; min-width: 0; box-sizing: border-box; }
+.swatch { display: inline-block; width: 1rem; height: 1rem; border: 1px solid var(--border); border-radius: 4px; vertical-align: middle; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0.75rem; }
+.gallery figure { margin: 0; display: grid; gap: 0.35rem; align-content: start; }
+.gallery img, .gallery video { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.reel-preview { max-width: 280px; width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
