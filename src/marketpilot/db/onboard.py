@@ -59,12 +59,12 @@ class OnboardError(Exception):
 
 
 def tenant_for(provisioner: Engine, company: CompanyIn, owner: IdentityRef,
-               email: str) -> tuple[uuid.UUID, uuid.UUID]:  # fmt: skip
+               email: str, existing_user_id: uuid.UUID | None = None) -> tuple[uuid.UUID, uuid.UUID]:  # fmt: skip
     """(tenant_id, owner user_id) of a new real tenant (existing provisioning, audited)."""
     try:
         created = provision.provision_tenant(
             provisioner, name=company.name, slug=company.slug, owner=owner, owner_email=email,
-            operator="onboard-cli", is_demo=False,
+            operator="onboard-cli", is_demo=False, existing_user_id=existing_user_id,
         )  # fmt: skip
         return created.tenant_id, created.user_id
     except Exception as exc:
@@ -73,7 +73,10 @@ def tenant_for(provisioner: Engine, company: CompanyIn, owner: IdentityRef,
         ) from None
 
 
-def register(app: Engine, tenant_id: uuid.UUID, user_id: uuid.UUID, package: Package) -> list[str]:
+def register(
+    app: Engine, tenant_id: uuid.UUID, user_id: uuid.UUID, package: Package,
+    identity: IdentityRef | None = None,
+) -> list[str]:  # fmt: skip
     """Creates the missing KB entries as PENDING drafts with their evidence; returns the new keys."""
     access = SimpleNamespace(tenant_id=tenant_id, principal=SimpleNamespace(user_id=user_id))
     request = SimpleNamespace(client=None)
@@ -88,6 +91,14 @@ def register(app: Engine, tenant_id: uuid.UUID, user_id: uuid.UUID, package: Pac
         ).scalar_one_or_none()
         if tenant is None or role != "owner":
             raise OnboardError("el usuario indicado no es owner de esa empresa")
+        if identity is not None:
+            found = conn.execute(
+                text("SELECT idp_issuer, idp_subject FROM users WHERE id = :u"), {"u": user_id}
+            ).one_or_none()
+            if found is None or tuple(found) != (identity.issuer, identity.subject):
+                raise OnboardError(
+                    "--owner-user-id no corresponde a esa identidad: no se registra nada"
+                )
         if tenant.is_demo:
             raise OnboardError(
                 "la empresa es de demostración: no se mezclan datos reales con la demo"
@@ -136,6 +147,11 @@ def main(argv: list[str] | None = None, environ: Any = None) -> int:
     parser.add_argument("--owner-issuer", required=True)
     parser.add_argument("--owner-subject", required=True)
     parser.add_argument("--owner-email", required=True)
+    parser.add_argument(
+        "--owner-user-id",
+        type=uuid.UUID,
+        help="usuario YA registrado que será owner (se comprueba que su identidad coincide)",
+    )
     parser.add_argument("--check", action="store_true", help="solo valida el paquete")
     args = parser.parse_args(argv)
     try:
@@ -147,8 +163,10 @@ def main(argv: list[str] | None = None, environ: Any = None) -> int:
         prov = create_engine(env["MARKETPILOT_PROVISIONER_DATABASE_URL"])
         try:
             owner = IdentityRef(args.owner_issuer, args.owner_subject)
-            tenant_id, user_id = tenant_for(prov, package.company, owner, args.owner_email)
-            created = register(app, tenant_id, user_id, package)
+            tenant_id, user_id = tenant_for(
+                prov, package.company, owner, args.owner_email, args.owner_user_id
+            )
+            created = register(app, tenant_id, user_id, package, owner)
         finally:
             app.dispose()
             prov.dispose()

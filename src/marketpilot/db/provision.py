@@ -51,6 +51,7 @@ def provision_tenant(
     owner_email: str,
     operator: str,
     is_demo: bool = False,
+    existing_user_id: uuid.UUID | None = None,
 ) -> Provisioned:
     """Crea tenant, usuario y membresía owner con su auditoría, de forma atómica.
 
@@ -58,7 +59,7 @@ def provision_tenant(
     """
     if not _OPERATOR_RE.fullmatch(operator):
         raise ValueError("operator inválido")
-    tenant_id, user_id = uuid.uuid4(), uuid.uuid4()
+    tenant_id, user_id = uuid.uuid4(), existing_user_id or uuid.uuid4()
     audit = text(
         "INSERT INTO audit_log (tenant_id, actor, action, entity, entity_id) "
         "VALUES (:t, :actor, :action, :entity, :entity_id)"
@@ -69,19 +70,20 @@ def provision_tenant(
             text("INSERT INTO tenants (id, name, slug, is_demo) VALUES (:i, :n, :s, :d)"),
             {"i": tenant_id, "n": name, "s": slug, "d": is_demo},
         )
-        conn.execute(
-            text(
-                "INSERT INTO users (id, idp_issuer, idp_subject, email) VALUES (:i, :iss, :sub, :e)"
-            ),
-            {"i": user_id, "iss": owner.issuer, "sub": owner.subject, "e": owner_email.lower()},
-        )
+        if existing_user_id is None:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, idp_issuer, idp_subject, email) VALUES (:i, :iss, :sub, :e)"
+                ),
+                {"i": user_id, "iss": owner.issuer, "sub": owner.subject, "e": owner_email.lower()},
+            )
         conn.execute(
             text("INSERT INTO memberships (tenant_id, user_id, role) VALUES (:t, :u, 'owner')"),
             {"t": tenant_id, "u": user_id},
         )
         for action, entity, entity_id in (
             ("tenant.provisioned", "tenant", str(tenant_id)),
-            ("user.provisioned", "user", str(user_id)),
+            *([] if existing_user_id else [("user.provisioned", "user", str(user_id))]),
             ("membership.owner_granted", "membership", f"{tenant_id}:{user_id}"),
         ):
             conn.execute(
