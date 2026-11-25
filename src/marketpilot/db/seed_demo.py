@@ -38,7 +38,7 @@ def seed_demo(conn: Connection, issuer: str, subject_prefix: str = "demo") -> uu
     tenant = uuid.uuid4()
     conn.execute(
         text(
-            "INSERT INTO tenants (id, name, slug, is_demo) VALUES (:i, 'Academia Aurora (DEMO ficticia)', :s, true)"
+            "INSERT INTO tenants (id, name, slug, is_demo) VALUES (:i, 'Academia Aurora (demo)', :s, true)"
         ),
         {"i": tenant, "s": SLUG},
     )
