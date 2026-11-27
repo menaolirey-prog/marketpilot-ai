@@ -3,6 +3,7 @@ import { ApiError, campaigns, describeError, type Campaign, type CampaignDetail,
 import { ArtifactsPanel } from "./Artifacts";
 import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
+import { Icon } from "./icons";
 import { useSession } from "./session";
 
 const STATE_LABEL: Record<string, string> = {
@@ -263,7 +264,11 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
           {notice.text}
         </p>
       ) : null}
-      {c.simulated_generation ? (
+      {!c.generation_provider ? (
+        <p className="notice notice-info">
+          Todavía no se ha generado nada en esta campaña. La generación usa el proveedor definido en «Configuración»; sin proveedor configurado no se genera.
+        </p>
+      ) : c.simulated_generation ? (
         <p className="notice notice-info">
           Generación con el proveedor <strong>simulado</strong> (sin IA externa): estrategia y contenido son de demostración, construidos solo con la base de
           conocimiento aprobada. Registros, costos, verificación de afirmaciones y aprobaciones son reales.
@@ -405,6 +410,9 @@ export function CampaignsView() {
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
+  const [layout, setLayout] = useState<"cards" | "table">("cards");
 
   const load = useCallback(async () => {
     try {
@@ -422,6 +430,28 @@ export function CampaignsView() {
 
   if (error) return <ErrorState error={error} />;
   if (!items) return <Loading label="Cargando campañas…" />;
+  if (open) {
+    return (
+      <section aria-label="Detalle de campaña">
+        <button type="button" className="btn btn-quiet" onClick={() => setOpen(null)}>
+          <Icon name="back" /> Volver a las campañas
+        </button>
+        <CampaignView key={open} id={open} onChanged={() => void load()} />
+      </section>
+    );
+  }
+  const needle = query.trim().toLocaleLowerCase("es");
+  const shown = items.filter(
+    (c) => (!stateFilter || c.state === stateFilter) && (!needle || `${c.name} ${c.objective} ${c.audience}`.toLocaleLowerCase("es").includes(needle)),
+  );
+  const states = [...new Set(items.map((c) => c.state))];
+  const channels = (c: Campaign) => c.channels.map((ch) => CHANNEL_LABEL[ch] ?? ch).join(", ");
+  const badges = (c: Campaign) => (
+    <>
+      <StateBadge state={c.state} />
+      {c.needs_revalidation ? <span className="badge state-vencida">Revalidar</span> : null}
+    </>
+  );
   return (
     <section aria-labelledby="camp-title">
       <header className="page-head">
@@ -431,13 +461,13 @@ export function CampaignsView() {
         </div>
         {canWrite ? (
           <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-            Nueva campaña
+            <Icon name="plus" /> Nueva campaña
           </button>
         ) : null}
       </header>
       {creating ? (
         <>
-          {notice ? <p className="notice notice-error">{notice}</p> : null}
+          {notice ? <p className="notice notice-error" role="alert">{notice}</p> : null}
           <BriefForm
             initial={emptyBrief()}
             busy={busy}
@@ -461,39 +491,72 @@ export function CampaignsView() {
       {items.length === 0 ? (
         <StateMessage title="Aún no hay campañas">{canWrite ? "Crea la primera campaña con su objetivo, audiencia y canales." : "Todavía no hay campañas para mostrar."}</StateMessage>
       ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Campaña</th>
-                <th scope="col">Estado</th>
-                <th scope="col">Canales</th>
-                <th scope="col">Presupuesto</th>
-                <th scope="col">Actualizada</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((c) => (
-                <tr key={c.id} className={open === c.id ? "row-selected" : ""}>
-                  <td>
-                    <button type="button" className="link" onClick={() => setOpen(open === c.id ? null : c.id)}>
-                      {c.name}
-                    </button>
-                  </td>
-                  <td>
-                    <StateBadge state={c.state} />
-                    {c.needs_revalidation ? <span className="badge state-vencida"> Revalidar</span> : null}
-                  </td>
-                  <td>{c.channels.map((ch) => CHANNEL_LABEL[ch] ?? ch).join(", ")}</td>
-                  <td>{money(c)}</td>
-                  <td>{new Date(c.updated_at).toLocaleDateString("es")}</td>
-                </tr>
+        <>
+          <div className="toolbar">
+            <label className="search">
+              <span className="sr-only">Buscar campañas</span>
+              <Icon name="search" size={16} />
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por nombre, objetivo o audiencia" />
+            </label>
+            <select aria-label="Filtrar por estado" value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>
+              <option value="">Todos los estados</option>
+              {states.map((s) => <option key={s} value={s}>{STATE_LABEL[s] ?? s}</option>)}
+            </select>
+            <div className="segmented" role="group" aria-label="Vista">
+              <button type="button" aria-pressed={layout === "cards"} onClick={() => setLayout("cards")}><Icon name="grid" size={15} /> Tarjetas</button>
+              <button type="button" aria-pressed={layout === "table"} onClick={() => setLayout("table")}><Icon name="rows" size={15} /> Tabla</button>
+            </div>
+            <span className="muted small" role="status">{shown.length} de {items.length}</span>
+          </div>
+          {shown.length === 0 ? (
+            <StateMessage
+              title="Sin resultados"
+              action={<button type="button" className="btn" onClick={() => { setQuery(""); setStateFilter(""); }}>Quitar filtros</button>}
+            >
+              Ninguna campaña coincide con la búsqueda.
+            </StateMessage>
+          ) : layout === "cards" ? (
+            <ul className="tenant-list">
+              {shown.map((c) => (
+                <li key={c.id}>
+                  <button type="button" className="tenant-card" onClick={() => setOpen(c.id)}>
+                    <span className="tenant-name">{c.name}</span>
+                    <span className="tenant-meta">{badges(c)}</span>
+                    <span>{c.objective || "Sin objetivo definido"}</span>
+                    <span className="muted small">{channels(c) || "Sin canales"} · Presupuesto: {money(c)}</span>
+                    <span className="card-meta">Actualizada el {new Date(c.updated_at).toLocaleDateString("es")}</span>
+                  </button>
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </ul>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Campaña</th>
+                    <th scope="col">Estado</th>
+                    <th scope="col">Canales</th>
+                    <th scope="col">Presupuesto</th>
+                    <th scope="col">Actualizada</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((c) => (
+                    <tr key={c.id}>
+                      <td><button type="button" className="link" onClick={() => setOpen(c.id)}>{c.name}</button></td>
+                      <td>{badges(c)}</td>
+                      <td>{channels(c)}</td>
+                      <td>{money(c)}</td>
+                      <td>{new Date(c.updated_at).toLocaleDateString("es")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
-      {open ? <CampaignView key={open} id={open} onChanged={() => void load()} /> : null}
     </section>
   );
 }

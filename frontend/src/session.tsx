@@ -28,7 +28,7 @@ const TENANT_KEY = "mp.tenant";
 
 function storedTenant(): string | null {
   try {
-    return window.sessionStorage.getItem(TENANT_KEY);
+    return window.localStorage.getItem(TENANT_KEY);
   } catch {
     return null;
   }
@@ -57,7 +57,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setMe(result);
         const usable = result.tenants.filter((t) => t.selectable);
         const saved = storedTenant();
-        const preferred = usable.find((t) => t.id === saved) ?? (usable.length === 1 ? usable[0] : undefined);
+        // Sin elección previa: la única empresa disponible o, si solo una no es de demostración, esa.
+        const real = usable.filter((t) => !/demo/i.test(t.slug));
+        const fallback = usable.length === 1 ? usable[0] : real.length === 1 ? real[0] : undefined;
+        const preferred = usable.find((t) => t.id === saved) ?? fallback;
         setTenantId(preferred?.id ?? null);
         setPhase({ kind: "ready" });
       } catch (error) {
@@ -135,11 +138,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       logout: () => {
         token.current = null;
         window.clearTimeout(timer.current);
-        try {
-          window.sessionStorage.removeItem(TENANT_KEY);
-        } catch {
-          /* nada que limpiar */
-        }
         setMe(null);
         setTenantId(null);
         setPhase({ kind: "anonymous" });
@@ -147,7 +145,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       selectTenant: (id: string) => {
         setTenantId(id);
         try {
-          window.sessionStorage.setItem(TENANT_KEY, id);
+          window.localStorage.setItem(TENANT_KEY, id); // solo el identificador; el servidor revalida la pertenencia
         } catch {
           /* sin persistencia */
         }

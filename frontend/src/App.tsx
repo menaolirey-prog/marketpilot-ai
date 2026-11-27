@@ -1,63 +1,195 @@
-import { useEffect, useState } from "react";
-import { Loading, StateMessage } from "./components";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentsView } from "./Agents";
 import { CampaignsView } from "./Campaigns";
-import { StudioView } from "./Studio";
+import { Loading, RoleBadge, StateMessage } from "./components";
+import { Dashboard } from "./Dashboard";
+import { useIsDemo } from "./demo";
+import { Icon } from "./icons";
 import { ApprovalsView, CatalogView, ProfileView } from "./Kb";
 import { LlmView } from "./Llm";
 import { MembersView, TenantPicker, WorkspaceView } from "./Screens";
-import { useIsDemo } from "./demo";
 import { SessionProvider, useSession } from "./session";
+import { StudioView } from "./Studio";
 import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
+import type { View } from "./views";
 
-type View = "workspace" | "profile" | "catalog" | "campaigns" | "studio" | "agents" | "approvals" | "llm" | "members";
+const NAV: [View, string, string, string[] | null][] = [
+  ["dashboard", "Dashboard", "dashboard", null],
+  ["campaigns", "Campañas", "campaigns", null],
+  ["studio", "Estudio creativo", "studio", null],
+  ["agents", "Agentes IA", "agents", null],
+  ["profile", "Información empresarial", "company", null],
+  ["catalog", "Productos y servicios", "catalog", null],
+  ["approvals", "Aprobaciones", "approvals", ["owner", "approver"]],
+  ["members", "Equipo", "team", ["owner", "admin"]],
+  ["settings", "Configuración", "settings", null],
+];
+const COLLAPSE_KEY = "mp.sidebar";
 
-function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
-  const demo = useIsDemo();
-  const { phase, me, tenant, selectTenant, logout } = useSession();
-  const selectable = me?.tenants.filter((t) => t.selectable) ?? [];
+function readCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function Brand() {
   return (
-    <header className="topbar">
-      <h1 className="brand">MarketPilot&nbsp;AI</h1>
-      <div className="topbar-right">
-        {demo ? <span className="badge badge-muted" title="Empresa de demostración con datos sintéticos">Demo</span> : null}
-        {phase.kind === "ready" && selectable.length > 1 ? (
-          <label className="inline">
-            <span className="sr-only">Empresa activa</span>
-            <select value={tenant?.id ?? ""} onChange={(e) => selectTenant(e.target.value)}>
-              {tenant ? null : <option value="">Elige una empresa…</option>}
-              {selectable.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        <button
-          type="button"
-          className="btn btn-quiet"
-          onClick={onToggleTheme}
-          aria-label={theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro"}
-        >
-          {theme === "dark" ? "Tema claro" : "Tema oscuro"}
-        </button>
-        {phase.kind === "ready" ? (
-          <button type="button" className="btn btn-quiet" onClick={logout}>
-            Cerrar sesión
-          </button>
-        ) : null}
-      </div>
-    </header>
+    <h1 className="brand">
+      <span className="brand-mark"><Icon name="campaigns" size={16} /></span>
+      MarketPilot&nbsp;AI
+    </h1>
   );
 }
 
-function Body() {
-  const { phase, login, logout, tenant } = useSession();
-  const [view, setView] = useState<View>("workspace");
+type ThemeProps = { theme: Theme; onToggleTheme: () => void };
 
-  useEffect(() => setView("workspace"), [tenant?.id]);
+function ThemeButton({ theme, onToggleTheme }: ThemeProps) {
+  const label = theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro";
+  return (
+    <button type="button" className="btn btn-quiet icon-btn" onClick={onToggleTheme} aria-label={label} title={label}>
+      <Icon name={theme === "dark" ? "sun" : "moon"} />
+    </button>
+  );
+}
 
+/** Configuración: accesos del usuario y, si el rol lo permite, proveedor de IA, presupuesto y consumo. */
+function SettingsView({ onOpenMembers }: { onOpenMembers: () => void }) {
+  const { tenant } = useSession();
+  const showAi = ["owner", "admin", "approver"].includes(tenant?.role ?? "");
+  return (
+    <>
+      <WorkspaceView onOpenMembers={onOpenMembers} />
+      {showAi ? <LlmView /> : <p className="muted">El proveedor de IA y el consumo solo son visibles para propietarios, administradores y aprobadores.</p>}
+    </>
+  );
+}
+
+function Page({ view, onNavigate }: { view: View; onNavigate: (v: View) => void }): ReactNode {
+  switch (view) {
+    case "dashboard":
+      return <Dashboard onNavigate={onNavigate} />;
+    case "campaigns":
+      return <CampaignsView />;
+    case "studio":
+      return <StudioView />;
+    case "agents":
+      return <AgentsView />;
+    case "profile":
+      return <ProfileView />;
+    case "catalog":
+      return <CatalogView />;
+    case "approvals":
+      return <ApprovalsView />;
+    case "members":
+      return <MembersView />;
+    case "settings":
+      return <SettingsView onOpenMembers={() => onNavigate("members")} />;
+  }
+}
+
+function Workbench(props: ThemeProps) {
+  const { me, tenant, selectTenant, logout } = useSession();
+  const demo = useIsDemo();
+  const [view, setView] = useState<View>("dashboard");
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [open, setOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const selectable = me?.tenants.filter((t) => t.selectable) ?? [];
+
+  useEffect(() => setView("dashboard"), [tenant?.id]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      menuButton.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  function navigate(next: View) {
+    setView(next);
+    setOpen(false);
+    window.scrollTo(0, 0);
+  }
+
+  function toggleCollapsed() {
+    const next = !collapsed;
+    try {
+      window.localStorage.setItem(COLLAPSE_KEY, next ? "1" : "0");
+    } catch {
+      /* sin persistencia */
+    }
+    setCollapsed(next);
+  }
+
+  const items = NAV.filter(([, , , roles]) => tenant !== null && (!roles || roles.includes(tenant.role)));
+  const collapseLabel = collapsed ? "Expandir el menú lateral" : "Contraer el menú lateral";
+
+  return (
+    <div className={`app${collapsed ? " is-collapsed" : ""}${open ? " is-open" : ""}`}>
+      <a className="skip" href="#contenido">Saltar al contenido</a>
+      <aside className="sidebar" id="sidebar">
+        <div className="brand-row">
+          <Brand />
+          <button type="button" className="btn btn-quiet icon-btn collapse-btn" onClick={toggleCollapsed} aria-label={collapseLabel} title={collapseLabel} aria-expanded={!collapsed}>
+            <Icon name="collapse" />
+          </button>
+        </div>
+        <div className="company">
+          {selectable.length > 1 ? (
+            <select aria-label="Empresa activa" value={tenant?.id ?? ""} onChange={(e) => selectTenant(e.target.value)}>
+              {tenant ? null : <option value="">Elige una empresa…</option>}
+              {selectable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          ) : (
+            <strong>{tenant?.name}</strong>
+          )}
+          {demo ? <span className="badge state-demo" title="Empresa de demostración con datos sintéticos">Demo: datos ficticios</span> : null}
+        </div>
+        <nav className="nav" aria-label="Secciones">
+          {items.map(([key, label, icon]) => (
+            <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => navigate(key)} title={collapsed ? label : undefined} aria-label={label}>
+              <Icon name={icon} />
+              <span className="nav-label">{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <div className="who">
+            {tenant ? <RoleBadge role={tenant.role} /> : null}
+            {me ? <span className="muted small" title={me.user_id}>Usuario {me.user_id.slice(0, 8)}</span> : null}
+          </div>
+          <div className="side-actions">
+            <ThemeButton {...props} />
+            <button type="button" className="btn btn-quiet icon-btn" onClick={logout} aria-label="Cerrar sesión" title="Cerrar sesión">
+              <Icon name="logout" />
+            </button>
+          </div>
+        </div>
+      </aside>
+      <button type="button" className="scrim" aria-label="Cerrar el menú" tabIndex={-1} onClick={() => setOpen(false)} />
+      <div className="content">
+        <div className="mobile-bar">
+          <button ref={menuButton} type="button" className="btn icon-btn" aria-label="Abrir el menú" aria-controls="sidebar" aria-expanded={open} onClick={() => setOpen(true)}>
+            <Icon name="menu" />
+          </button>
+          <strong>{tenant?.name ?? "MarketPilot AI"}</strong>
+        </div>
+        {/* la clave descarta todo el estado de la empresa anterior */}
+        <main id="contenido" tabIndex={-1} key={tenant?.id ?? "none"}>
+          {tenant ? <Page view={view} onNavigate={navigate} /> : <TenantPicker />}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function PublicScreen() {
+  const { phase, login, logout } = useSession();
   switch (phase.kind) {
     case "booting":
       return <Loading label="Iniciando…" />;
@@ -79,11 +211,7 @@ function Body() {
         <StateMessage
           title="Tu sesión ha expirado"
           tone="warning"
-          action={
-            <button type="button" className="btn btn-primary" onClick={() => void login()}>
-              Iniciar sesión de nuevo
-            </button>
-          }
+          action={<button type="button" className="btn btn-primary" onClick={() => void login()}>Iniciar sesión de nuevo</button>}
         >
           Por seguridad la sesión caduca. Vuelve a identificarte para continuar.
         </StateMessage>
@@ -93,11 +221,7 @@ function Body() {
         <StateMessage
           title={phase.reason === "user_disabled" ? "Cuenta deshabilitada" : "Cuenta sin alta en la plataforma"}
           tone="warning"
-          action={
-            <button type="button" className="btn" onClick={logout}>
-              Volver
-            </button>
-          }
+          action={<button type="button" className="btn" onClick={logout}>Volver</button>}
         >
           {phase.reason === "user_disabled"
             ? "Tu cuenta está deshabilitada. Contacta con el administrador."
@@ -108,64 +232,30 @@ function Body() {
       return (
         <section className="signin">
           <h2>Accede a tu espacio de trabajo</h2>
-          {phase.notice ? (
-            <p className="notice notice-error" role="alert">
-              {phase.notice}
-            </p>
-          ) : null}
+          {phase.notice ? <p className="notice notice-error" role="alert">{phase.notice}</p> : null}
           <p className="muted">Te identificarás con el proveedor de identidad de tu organización.</p>
-          <button type="button" className="btn btn-primary" onClick={() => void login()}>
-            Iniciar sesión
-          </button>
+          <button type="button" className="btn btn-primary" onClick={() => void login()}>Iniciar sesión</button>
         </section>
       );
     case "ready":
-      if (!tenant) return <TenantPicker />;
-      return (
-        <>
-          <nav className="tabs" aria-label="Secciones">
-            {(
-              [
-                ["workspace", "Espacio de trabajo", true],
-                ["profile", "Información empresarial", true],
-                ["catalog", "Productos y servicios", true],
-                ["campaigns", "Campañas", true],
-                ["studio", "Estudio creativo", true],
-                ["agents", "Agentes", true],
-                ["approvals", "Aprobaciones", tenant.role === "owner" || tenant.role === "approver"],
-                ["llm", "Uso de IA", ["owner", "admin", "approver"].includes(tenant.role)],
-                ["members", "Miembros", tenant.role === "owner" || tenant.role === "admin"],
-              ] as [View, string, boolean][]
-            )
-              .filter(([, , visible]) => visible)
-              .map(([key, label]) => (
-                <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => setView(key)}>
-                  {label}
-                </button>
-              ))}
-          </nav>
-          {view === "members" ? (
-            <MembersView />
-          ) : view === "profile" ? (
-            <ProfileView />
-          ) : view === "catalog" ? (
-            <CatalogView />
-          ) : view === "campaigns" ? (
-            <CampaignsView />
-          ) : view === "studio" ? (
-            <StudioView />
-          ) : view === "agents" ? (
-            <AgentsView />
-          ) : view === "llm" ? (
-            <LlmView />
-          ) : view === "approvals" ? (
-            <ApprovalsView />
-          ) : (
-            <WorkspaceView onOpenMembers={() => setView("members")} />
-          )}
-        </>
-      );
+      return null;
   }
+}
+
+function Shell(props: ThemeProps) {
+  const { phase } = useSession();
+  if (phase.kind === "ready") return <Workbench {...props} />;
+  return (
+    <>
+      <header className="public-bar">
+        <Brand />
+        <ThemeButton {...props} />
+      </header>
+      <main>
+        <PublicScreen />
+      </main>
+    </>
+  );
 }
 
 export function App() {
@@ -183,10 +273,7 @@ export function App() {
 
   return (
     <SessionProvider>
-      <Header theme={theme} onToggleTheme={toggle} />
-      <main>
-        <Body />
-      </main>
+      <Shell theme={theme} onToggleTheme={toggle} />
     </SessionProvider>
   );
 }

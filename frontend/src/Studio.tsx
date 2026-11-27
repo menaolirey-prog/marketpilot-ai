@@ -20,6 +20,8 @@ const FORMATS: [string, string][] = [
   ["anuncio_horizontal", "Anuncio horizontal (1200×628)"],
   ["carrusel", "Carrusel (5 láminas)"],
 ];
+const SHAPES: Record<string, [number, number]> = { post_cuadrado: [56, 56], post_vertical: [52, 65], anuncio_horizontal: [72, 38], carrusel: [56, 56] };
+const TEMPLATES: [string, string, string][] = [["banda", "Editorial clara", "mini-light"], ["marco", "Editorial oscura", "mini-dark"]];
 const FONTS = ["poppins", "inter", "montserrat", "lora", "playfairdisplay"];
 const formatLabel = (key: string) => FORMATS.find(([k]) => k === key)?.[1] ?? key;
 const EMPTY_KIT: BrandKitInput = { brand_name: "", background: "#fdfaf3", text_color: "#14213d", accent: "#d9480f", font: "poppins", logo_png_base64: null };
@@ -171,6 +173,7 @@ export function StudioView() {
   const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [tab, setTab] = useState<"piezas" | "marca" | "fotos">("piezas");
 
   const attempt = useCallback(async (label: string, work: () => Promise<void>, done?: string) => {
     setBusy(label);
@@ -282,8 +285,14 @@ export function StudioView() {
         {notice ? <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.text}</p> : null}
       </div>
 
-      <article className="panel">
-        <h3>1. Kit de marca</h3>
+      <nav className="tabs" aria-label="Estudio">
+        {([["piezas", "Diseño y galería"], ["marca", "Kit de marca"], ["fotos", "Fotografías"]] as const).map(([key, label]) => (
+          <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)}>{label}</button>
+        ))}
+      </nav>
+
+      {tab === "marca" ? <article className="panel">
+        <h3>Kit de marca</h3>
         {kits === null ? <Loading label="Cargando kit de marca…" /> : null}
         {kits?.length === 0 ? <p className="muted">Todavía no hay ningún kit de marca.</p> : null}
         <ul className="list">
@@ -321,9 +330,9 @@ export function StudioView() {
             </form>
           </details>
         ) : null}
-      </article>
+      </article> : null}
 
-      <PhotoLibrary
+      {tab === "fotos" ? <PhotoLibrary
         photos={photos}
         canWrite={canWrite}
         canApprove={canApprove}
@@ -334,10 +343,10 @@ export function StudioView() {
           await loadBase();
         }, "Fotografía cargada. Debe aprobarla otra persona.")}
         onApprove={(id) => void act("photo", (s) => creative.approvePhoto(s, id), "Fotografía aprobada.")}
-      />
+      /> : null}
 
-      <article className="panel">
-        <h3>2. Contenido aprobado</h3>
+      {tab === "piezas" ? <article className="panel">
+        <h3>Nueva pieza a partir de contenido aprobado</h3>
         {approved.length === 0 ? <p className="muted">No hay campañas con contenido aprobado. Apruébalo primero en «Campañas».</p> : null}
         <div className="controls">
           <label>Campaña
@@ -351,45 +360,60 @@ export function StudioView() {
               {content.map((p) => <option key={p.id} value={p.id}>{p.channel} · variante {p.variant}</option>)}
             </select>
           </label>
-          <label>Formato
-            <select value={format} onChange={(e) => setFormat(e.target.value)}>{FORMATS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-          </label>
-          <label>Plantilla
-            <select value={template} onChange={(e) => setTemplate(e.target.value)}>
-              <option value="banda">Editorial clara</option>
-              <option value="marco">Editorial oscura</option>
-            </select>
-          </label>
           <label>Fotografía
             <select value={photoId} onChange={(e) => setPhotoId(e.target.value)}>
               <option value="">Sin fotografía</option>
               {photos.filter((p) => p.status === "aprobado").map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
             </select>
           </label>
-          {canWrite ? (
-            <button type="button" className="btn btn-primary" disabled={!!busy || !activeKit || !pieceRef} onClick={() => void generate()}>
-              {busy === "png" ? "Generando…" : "Generar PNG"}
-            </button>
-          ) : null}
         </div>
+        <fieldset className="picker">
+          <legend>Formato</legend>
+          <div className="options">
+            {FORMATS.map(([key, label]) => (
+              <label key={key} className="option">
+                <input type="radio" name="formato" value={key} checked={format === key} onChange={() => setFormat(key)} />
+                <span className="shape-box" aria-hidden="true"><span className="shape" style={{ width: SHAPES[key]?.[0], height: SHAPES[key]?.[1] }} /></span>
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="picker">
+          <legend>Plantilla</legend>
+          <div className="options">
+            {TEMPLATES.map(([key, label, tone]) => (
+              <label key={key} className="option">
+                <input type="radio" name="plantilla" value={key} checked={template === key} onChange={() => setTemplate(key)} />
+                <span className={`mini ${tone}`} aria-hidden="true"><i /><i /><i /><i /></span>
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
         {!activeKit && kits !== null ? <p className="muted small">Para generar hace falta un kit de marca aprobado.</p> : null}
         {selected ? (
           <p className="muted small">
             <strong>{selected.headline ?? selected.subject ?? ""}</strong> {selected.body} <em>{selected.cta}</em>
           </p>
         ) : null}
-      </article>
+        {canWrite ? (
+          <button type="button" className="btn btn-primary" disabled={!!busy || !activeKit || !pieceRef} onClick={() => void generate()}>
+            {busy === "png" ? "Generando…" : "Generar PNG"}
+          </button>
+        ) : null}
+      </article> : null}
 
-      {campaignId ? (
+      {tab === "piezas" && campaignId ? (
         <article className="panel">
-          <h3>3. Piezas</h3>
+          <h3>Galería de la campaña</h3>
           {renders.length === 0 ? <p className="muted">Todavía no hay piezas para esta campaña.</p> : null}
           {renders.map((group) => {
             const first = group[0]!;
             const reel = reels.find((r) => r.source_render_id === first.render_id);
             return (
-              <section key={first.render_id} aria-label={formatLabel(first.format)}>
-                <h4>{formatLabel(first.format)} · {first.piece_ref} · {first.template} <StatusBadge status={first.status} /></h4>
+              <section key={first.render_id} className="render-group" aria-label={formatLabel(first.format)}>
+                <h4>{formatLabel(first.format)} · {first.piece_ref} · {TEMPLATES.find(([k]) => k === first.template)?.[1] ?? first.template} <StatusBadge status={first.status} /></h4>
                 <div className="gallery">
                   {group.map((p) => (
                     <figure key={p.id}>

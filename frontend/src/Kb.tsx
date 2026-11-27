@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, describeError, kb, type KbEntry, type KbEvent, type KbFields, type KbVersion } from "./api";
 import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
+import { Icon } from "./icons";
 import { useSession } from "./session";
 
 type Kind = "business_profile" | "product" | "service";
@@ -106,6 +107,8 @@ function FieldsForm({
 
   return (
     <form className="panel form" onSubmit={submit}>
+      <fieldset className="group">
+      <legend>{isProfile ? "Empresa" : "Identificación"}</legend>
       <label>
         {isProfile ? "Nombre comercial" : "Nombre"}
         <input value={f.title} onChange={(e) => set("title", e.target.value)} required maxLength={200} />
@@ -114,6 +117,9 @@ function FieldsForm({
         Descripción
         <textarea value={f.description} onChange={(e) => set("description", e.target.value)} rows={3} maxLength={5000} />
       </label>
+      </fieldset>
+      <fieldset className="group">
+      <legend>{isProfile ? "Audiencia y mensaje" : "Oferta y condiciones"}</legend>
       {isProfile ? (
         <>
           <label>
@@ -127,23 +133,6 @@ function FieldsForm({
           <label>
             Tono de comunicación
             <input value={f.tone} onChange={(e) => set("tone", e.target.value)} maxLength={500} />
-          </label>
-          <label>
-            Enlaces autorizados (uno por línea)
-            <textarea
-              value={f.authorized_links.join("\n")}
-              onChange={(e) => set("authorized_links", lines(e.target.value))}
-              rows={2}
-              placeholder="https://…"
-            />
-          </label>
-          <label>
-            Restricciones comerciales (una por línea)
-            <textarea
-              value={f.commercial_restrictions.join("\n")}
-              onChange={(e) => set("commercial_restrictions", lines(e.target.value))}
-              rows={3}
-            />
           </label>
         </>
       ) : (
@@ -182,6 +171,31 @@ function FieldsForm({
           </label>
         </>
       )}
+      </fieldset>
+      {isProfile ? (
+      <fieldset className="group">
+      <legend>Enlaces y restricciones comerciales</legend>
+          <label>
+            Enlaces autorizados (uno por línea)
+            <textarea
+              value={f.authorized_links.join("\n")}
+              onChange={(e) => set("authorized_links", lines(e.target.value))}
+              rows={2}
+              placeholder="https://…"
+            />
+          </label>
+          <label>
+            Restricciones comerciales (una por línea)
+            <textarea
+              value={f.commercial_restrictions.join("\n")}
+              onChange={(e) => set("commercial_restrictions", lines(e.target.value))}
+              rows={3}
+            />
+          </label>
+      </fieldset>
+      ) : null}
+      <fieldset className="group">
+      <legend>Vigencia</legend>
       <div className="row">
         <label>
           Vigente desde
@@ -200,6 +214,7 @@ function FieldsForm({
           </>
         )}
       </div>
+      </fieldset>
       <div className="row">
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? "Guardando…" : submitLabel}
@@ -654,6 +669,8 @@ export function ProfileView() {
 // ------------------------------------------------------------------ catálogo
 export function CatalogView() {
   const { run, tenant } = useSession();
+  const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
   const canWrite = ["editor", "approver", "admin", "owner"].includes(tenant?.role ?? "viewer");
   const [entries, setEntries] = useState<KbEntry[] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -678,6 +695,20 @@ export function CatalogView() {
 
   if (error) return <ErrorState error={error} />;
   if (!entries) return <Loading label="Cargando el catálogo…" />;
+  if (open) {
+    return (
+      <section aria-label="Detalle del registro">
+        <button type="button" className="btn btn-quiet" onClick={() => setOpen(null)}>
+          <Icon name="back" /> Volver al catálogo
+        </button>
+        <EntryDetail key={open} entryId={open} kind={entries.find((e) => e.id === open)?.kind === "service" ? "service" : "product"} onChanged={() => void load()} />
+      </section>
+    );
+  }
+  const needle = query.trim().toLocaleLowerCase("es");
+  const shown = entries.filter(
+    (e) => (!kindFilter || e.kind === kindFilter) && (!needle || (e.latest?.fields.title ?? "").toLocaleLowerCase("es").includes(needle)),
+  );
   return (
     <section aria-labelledby="cat-title">
       <header className="page-head">
@@ -725,6 +756,20 @@ export function CatalogView() {
           {canWrite ? "Crea el primer producto o servicio para empezar." : "Todavía no hay productos o servicios aprobados."}
         </StateMessage>
       ) : (
+        <>
+        <div className="toolbar">
+          <label className="search">
+            <span className="sr-only">Buscar en el catálogo</span>
+            <Icon name="search" size={16} />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por nombre" />
+          </label>
+          <select aria-label="Filtrar por tipo" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
+            <option value="">Productos y servicios</option>
+            <option value="product">Solo productos</option>
+            <option value="service">Solo servicios</option>
+          </select>
+          <span className="muted small" role="status">{shown.length} de {entries.length}</span>
+        </div>
         <div className="table-wrap">
           <table>
             <thead>
@@ -737,7 +782,7 @@ export function CatalogView() {
               </tr>
             </thead>
             <tbody>
-              {entries.map((e) => (
+              {shown.map((e) => (
                 <tr key={e.id} className={open === e.id ? "row-selected" : ""}>
                   <td>
                     <button type="button" className="link" onClick={() => setOpen(open === e.id ? null : e.id)}>
@@ -763,8 +808,8 @@ export function CatalogView() {
             </tbody>
           </table>
         </div>
+        </>
       )}
-      {open ? <EntryDetail key={open} entryId={open} kind={entries.find((e) => e.id === open)?.kind === "service" ? "service" : "product"} onChanged={() => void load()} /> : null}
     </section>
   );
 }
