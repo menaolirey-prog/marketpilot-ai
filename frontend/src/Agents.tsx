@@ -380,6 +380,56 @@ function TracesPanel({ focus }: { focus: string | null }) {
   );
 }
 
+/** Estado real de cada agente: qué funciona, con qué límites y qué todavía no existe. */
+const AGENTS: { id: string; name: string; does: string; limit: string; tab: "sales" | "research" | null }[] = [
+  { id: "strategy", name: "Estrategia", does: "Propone la estrategia de una campaña con la información aprobada.", limit: "Se ejecuta desde cada campaña y requiere un proveedor de IA configurado.", tab: null },
+  { id: "content", name: "Contenido", does: "Redacta las piezas de una estrategia aprobada; las afirmaciones se verifican.", limit: "Se ejecuta desde cada campaña y requiere un proveedor de IA configurado.", tab: null },
+  { id: "sales", name: "Ventas", does: "Responde consultas con herramientas y deriva a una persona.", limit: "Solo sandbox: la conexión con WhatsApp, correo u otros canales no está implementada.", tab: "sales" },
+  { id: "research", name: "Investigación", does: "Elabora informes a partir de las fuentes que aportes.", limit: "La búsqueda autónoma en internet no está implementada.", tab: "research" },
+];
+
+function AgentCenter({ onOpen }: { onOpen: (tab: "sales" | "research" | "traces") => void }) {
+  const { run } = useSession();
+  const [runs, setRuns] = useState<AgentRun[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    run((s) => agents.runs(s))
+      .then((list) => alive && setRuns(list))
+      .catch(() => alive && setRuns(null));
+    return () => {
+      alive = false;
+    };
+  }, [run]);
+  return (
+    <div className="panel agent-list">
+      <ul className="rows">
+        {AGENTS.map((a) => {
+          const last = runs?.find((r) => r.agent === a.id);
+          return (
+            <li key={a.id}>
+              <div className="desc">
+                <h3>
+                  {a.name} <span className={`badge ${a.id === "sales" ? "state-en_revision" : "state-vigente"}`}>{a.id === "sales" ? "Solo sandbox" : "Implementado"}</span>
+                </h3>
+                <p>{a.does}</p>
+                <p className="muted small">{a.limit}</p>
+                {runs ? (
+                  <p className="muted small">{last ? `Última ejecución: ${new Date(last.started_at).toLocaleString("es")} (${last.mode}, ${last.status})` : "Sin ejecuciones recientes."}</p>
+                ) : null}
+              </div>
+              {a.tab ? (
+                <button type="button" className="btn" onClick={() => onOpen(a.tab!)}>Abrir {a.name.toLowerCase()}</button>
+              ) : (
+                <button type="button" className="btn" onClick={() => onOpen("traces")}>Ver trazas</button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function AgentsView() {
   const [tab, setTab] = useState<"sales" | "research" | "traces">("sales");
   const [focus, setFocus] = useState<string | null>(null);
@@ -391,10 +441,11 @@ export function AgentsView() {
     <section aria-labelledby="agents-title">
       <header className="page-head">
         <div>
-          <h2 id="agents-title">Agentes</h2>
+          <h2 id="agents-title">Agentes IA</h2>
           <p className="muted">Agente de ventas con herramientas, investigación con fuentes aportadas y trazas de cada ejecución.</p>
         </div>
       </header>
+      <AgentCenter onOpen={setTab} />
       <nav className="tabs" aria-label="Agentes">
         {([["sales", "Ventas (sandbox)"], ["research", "Investigación"], ["traces", "Trazas"]] as const).map(([k, label]) => (
           <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setTab(k)}>

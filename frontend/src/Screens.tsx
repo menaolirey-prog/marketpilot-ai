@@ -59,9 +59,9 @@ export function WorkspaceView({ onOpenMembers }: { onOpenMembers: () => void }) 
     <section aria-labelledby="ws-title">
       <header className="page-head">
         <div>
-          <h2 id="ws-title">{data.name}</h2>
+          <h2 id="ws-title">Configuración</h2>
           <p className="muted">
-            {data.slug} {data.is_demo ? <span className="badge badge-muted">Demostración</span> : null}
+            {data.name} · {data.slug} {data.is_demo ? <span className="badge badge-muted">Demostración</span> : null}
           </p>
         </div>
         <RoleBadge role={data.role} />
@@ -74,10 +74,6 @@ export function WorkspaceView({ onOpenMembers }: { onOpenMembers: () => void }) 
               <li key={p}>{PERMISSION_LABEL[p] ?? p}</li>
             ))}
           </ul>
-        </article>
-        <article className="panel">
-          <h3>Base de conocimiento de negocio</h3>
-          <p className="muted">Perfil de la empresa, productos y servicios con evidencia y aprobación.</p>
         </article>
         {canManage ? (
           <article className="panel">
@@ -135,7 +131,7 @@ export function MembersView() {
     <section aria-labelledby="mem-title">
       <header className="page-head">
         <div>
-          <h2 id="mem-title">Miembros</h2>
+          <h2 id="mem-title">Equipo</h2>
           <p className="muted">{members.length} {members.length === 1 ? "persona" : "personas"} con acceso a {tenant?.name}.</p>
         </div>
       </header>
