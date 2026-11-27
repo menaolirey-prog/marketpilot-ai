@@ -47,6 +47,84 @@ class RenderIn(_In):
     piece_ref: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,40}$")]
     format: Literal["post_cuadrado", "post_vertical", "anuncio_horizontal", "carrusel"]
     template: Literal["banda", "marco"] = "banda"
+    photo_id: uuid.UUID | None = None
+
+
+class PhotoIn(_In):
+    title: Annotated[str, Field(min_length=1, max_length=120)]
+    provenance: Annotated[str, Field(min_length=5, max_length=500)]
+    rights_confirmed: Literal[True]  # the uploader declares the company may use the photo
+    image_base64: Annotated[str, Field(max_length=5_600_000)]
+
+
+@router.get("/photos")
+def list_photos(request: Request, access: Reader) -> list[dict[str, Any]]:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, title, provenance, width, height, status, created_by, approved_by, created_at "
+                "FROM brand_photos ORDER BY created_at DESC LIMIT 200"
+            )
+        )
+        return [dict(r._mapping) for r in rows]
+
+
+@router.post("/photos", status_code=201)
+def create_photo(body: PhotoIn, request: Request, access: Writer) -> dict[str, Any]:
+    try:
+        image, width, height = R.clean_photo(base64.b64decode(body.image_base64, validate=True))
+    except binascii.Error:
+        raise fail(422, "photo_invalid") from None
+    except R.RenderError as exc:
+        raise fail(422, exc.code) from None
+    try:
+        with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+            photo_id = conn.execute(
+                text(
+                    "INSERT INTO brand_photos (tenant_id, title, provenance, rights_confirmed, image, "
+                    "width, height, sha256, created_by) VALUES (:t, :ti, :p, true, :img, :w, :h, :sha, :u) "
+                    "RETURNING id"
+                ),
+                {"t": access.tenant_id, "ti": body.title, "p": body.provenance, "img": image,
+                 "w": width, "h": height, "sha": hashlib.sha256(image).hexdigest(),
+                 "u": access.principal.user_id},
+            ).scalar_one()  # fmt: skip
+            audit(conn, access, request, "creative.photo_uploaded", "brand_photo", photo_id)
+    except IntegrityError:
+        raise fail(409, "photo_duplicated") from None
+    return {"id": photo_id, "status": "borrador", "width": width, "height": height}
+
+
+@router.post("/photos/{photo_id}/approve")
+def approve_photo(photo_id: uuid.UUID, request: Request, access: Approver) -> dict[str, Any]:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        photo = conn.execute(
+            text("SELECT status, created_by FROM brand_photos WHERE id = :i FOR UPDATE"),
+            {"i": photo_id},
+        ).one_or_none()
+        if photo is None:
+            raise fail(404, "photo_not_found")
+        if photo.created_by == access.principal.user_id:
+            raise fail(403, "author_cannot_approve")
+        if photo.status != "borrador":
+            raise fail(409, "invalid_status")
+        conn.execute(
+            text("UPDATE brand_photos SET status = 'aprobado', approved_by = :u WHERE id = :i"),
+            {"u": access.principal.user_id, "i": photo_id},
+        )
+        audit(conn, access, request, "creative.photo_approved", "brand_photo", photo_id)
+    return {"id": photo_id, "status": "aprobado"}
+
+
+@router.get("/photos/{photo_id}/download")
+def download_photo(photo_id: uuid.UUID, request: Request, access: Reader) -> Response:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        image = conn.execute(
+            text("SELECT image FROM brand_photos WHERE id = :i"), {"i": photo_id}
+        ).scalar_one_or_none()
+    if image is None:
+        raise fail(404, "photo_not_found")
+    return _file(bytes(image), "image/jpeg", "foto.jpg")
 
 
 @router.get("/brand-kits")
@@ -153,7 +231,7 @@ def list_pieces(campaign_id: uuid.UUID, request: Request, access: Reader) -> lis
         rows = conn.execute(
             text(
                 "SELECT id, campaign_id, render_id, format, template, piece_ref, slide_no, width, height, "
-                "sha256, status, brand_kit_id, artifact_id, created_by, approved_by, created_at, "
+                "sha256, status, photo_id, brand_kit_id, artifact_id, created_by, approved_by, created_at, "
                 "octet_length(png) AS bytes FROM creative_pieces WHERE campaign_id = :c "
                 "ORDER BY created_at, slide_no"
             ),
@@ -169,14 +247,17 @@ def _existing(
         rows = conn.execute(
             text(
                 "SELECT render_id FROM creative_pieces WHERE artifact_id = :a AND brand_kit_id = :k "
-                "AND format = :f AND template = :tp AND piece_ref = :p"
+                "AND format = :f AND template = :tp AND piece_ref = :p "
+                "AND photo_id IS NOT DISTINCT FROM CAST(:ph AS uuid)"
             ),
             key,
         ).scalars().all()  # fmt: skip
     return {"render_id": rows[0], "slides": len(rows), "replayed": True} if rows else None
 
 
-def _images(kit: Any, piece: dict[str, Any], fmt: str, template: str) -> list[bytes]:
+def _images(
+    kit: Any, piece: dict[str, Any], fmt: str, template: str, photo: bytes | None
+) -> list[bytes]:
     logo = bytes(kit.logo) if kit.logo is not None else None
     brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
     try:
@@ -185,7 +266,14 @@ def _images(kit: Any, piece: dict[str, Any], fmt: str, template: str) -> list[by
             piece.get("cta", ""),
         )  # fmt: skip
         return [
-            R.render(brand, s, fmt, template, (i, len(slides)) if fmt == "carrusel" else None)
+            R.render(
+                brand,
+                s,
+                fmt,
+                template,
+                (i, len(slides)) if fmt == "carrusel" else None,
+                photo if i == 1 else None,  # the photo goes on the single piece or the cover
+            )
             for i, s in enumerate(slides, 1)
         ]
     except R.RenderError as exc:
@@ -208,17 +296,30 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
             ).one_or_none()
         if kit is None:
             raise fail(409, "brand_kit_not_approved")
+        photo = None
+        if body.photo_id is not None:
+            with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
+                row = conn.execute(
+                    text("SELECT image, status FROM brand_photos WHERE id = :i"),
+                    {"i": body.photo_id},
+                ).one_or_none()
+            if row is None:
+                raise fail(404, "photo_not_found")
+            if row.status != "aprobado":
+                raise fail(409, "photo_not_approved")
+            photo = bytes(row.image)
         key = {
             "a": artifact.id,
             "k": kit.id,
             "f": body.format,
             "tp": body.template,
             "p": body.piece_ref,
+            "ph": body.photo_id,
         }
         existing = _existing(request, access, key)
         if existing:
             return existing
-        images = _images(kit, piece, body.format, body.template)
+        images = _images(kit, piece, body.format, body.template, photo)
         render_id = uuid.uuid4()
         width, height = R.SIZES[body.format]
         try:
@@ -228,8 +329,8 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
                         text(
                             "INSERT INTO creative_pieces (tenant_id, campaign_id, artifact_id, "
                             "brand_kit_id, render_id, format, template, piece_ref, slide_no, width, "
-                            "height, png, sha256, created_by) VALUES (:t, :c, :a, :k, :r, :f, :tp, :p, "
-                            ":n, :w, :h, :png, :sha, :u)"
+                            "height, png, sha256, created_by, photo_id) VALUES (:t, :c, :a, :k, :r, :f, :tp, :p, "
+                            ":n, :w, :h, :png, :sha, :u, :ph)"
                         ),
                         {**key, "t": access.tenant_id, "c": body.campaign_id, "r": render_id, "n": i,
                          "w": width, "h": height, "png": png, "sha": hashlib.sha256(png).hexdigest(),

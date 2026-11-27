@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 FONTS_DIR = Path(__file__).parent / "fonts"
 # family -> (regular file, bold file, variable weight)
@@ -30,6 +30,8 @@ SIZES = {
 MIN_FONT = 28
 MIN_CONTRAST = 4.5
 MAX_LOGO_PIXELS = 2000
+GAP = 34
+MAX_PHOTO_INPUT, MIN_PHOTO_SIDE, MAX_PHOTO_BYTES = 6000, 600, 2 * 1024 * 1024
 
 
 class RenderError(Exception):
@@ -131,88 +133,168 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str] | No
     return [*lines, line] if line else lines
 
 
-def _fit(slide: Slide, family: str, width: int, height: int, base: int) -> list[_Block]:
-    """Largest sizes (headline ~1.8x body) at which every block fits; never below MIN_FONT."""
+def _fit(
+    slide: Slide, family: str, width: int, height: int, base: int, factor: float
+) -> list[_Block]:
+    """Largest sizes (headline = factor x body) at which every block fits; never below MIN_FONT."""
     for size in range(base, MIN_FONT - 1, -2):
         blocks = []
-        for value, factor, bold in ((slide.headline, 1.8, True), (slide.body, 1.0, False)):
+        for value, scale, bold in ((slide.headline, factor, True), (slide.body, 1.0, False)):
             if not value:
                 continue
-            px = int(size * factor)
+            px = int(size * scale)
             font = _font(family, px, bold)
             lines = _wrap(value, font, width)
             if lines is None:
                 break
-            blocks.append(_Block(lines, font, int(px * 1.3)))
+            blocks.append(_Block(lines, font, int(px * (1.18 if bold else 1.42))))
         else:
-            if sum(b.height for b in blocks) + 36 * max(0, len(blocks) - 1) <= height:
+            if sum(b.height for b in blocks) + GAP * max(0, len(blocks) - 1) <= height:
                 return blocks
     raise RenderError("text_does_not_fit")
 
 
 def _cta(brand: Brand, value: str, width: int) -> _Block:
-    for size in range(40, MIN_FONT - 1, -2):
+    for size in range(38, MIN_FONT - 1, -2):
         font = _font(brand.font, size, True)
         lines = _wrap(value, font, width)
         if lines is not None and len(lines) <= 3:
-            return _Block(lines, font, int(size * 1.3))
+            return _Block(lines, font, int(size * 1.32))
     raise RenderError("text_does_not_fit")
 
 
+def clean_photo(raw: bytes) -> tuple[bytes, int, int]:
+    """Validates a JPEG/PNG photo, applies orientation and re-encodes it as JPEG without metadata."""
+    try:
+        with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG"]) as img:
+            if max(img.size) > MAX_PHOTO_INPUT or min(img.size) < MIN_PHOTO_SIDE:
+                raise RenderError("photo_bad_size")
+            upright = ImageOps.exif_transpose(img).convert("RGB")
+    except RenderError:
+        raise
+    except Exception:
+        raise RenderError("photo_invalid") from None
+    upright.thumbnail((2000, 2000))
+    out = io.BytesIO()
+    upright.save(out, "JPEG", quality=86, optimize=True)
+    if out.tell() > MAX_PHOTO_BYTES:
+        raise RenderError("photo_bad_size")
+    return out.getvalue(), upright.width, upright.height
+
+
+def _logo(img: Image.Image, brand: Brand, x: int, y: int, box: tuple[int, int], dark: bool) -> int:
+    """Official logo, never recoloured; on dark layouts it sits on a white plate. Returns height."""
+    draw = ImageDraw.Draw(img)
+    if not brand.logo:
+        ink = _rgb(brand.background if dark else brand.text_color)
+        draw.text((x, y + 28), brand.name, font=_font(brand.font, 38, True), fill=ink, anchor="lm")
+        return 56
+    logo = Image.open(io.BytesIO(brand.logo)).convert("RGBA")
+    logo.thumbnail(box)
+    pad = 18 if dark else 0
+    if dark:
+        draw.rounded_rectangle(
+            (x, y, x + logo.width + 2 * pad, y + logo.height + 2 * pad),
+            radius=14,
+            fill=(255, 255, 255),
+        )
+    img.paste(logo, (x + pad, y + pad), logo)
+    return logo.height + 2 * pad
+
+
 def render(
-    brand: Brand, slide: Slide, fmt: str, template: str, number: tuple[int, int] | None = None
+    brand: Brand,
+    slide: Slide,
+    fmt: str,
+    template: str,
+    number: tuple[int, int] | None = None,
+    photo: bytes | None = None,
 ) -> bytes:
     if contrast(brand.text_color, brand.background) < MIN_CONTRAST:
         raise RenderError("low_contrast")
     w, h = SIZES[fmt]
     wide = w > h
-    margin = 72 if wide else 88
-    img = Image.new("RGB", (w, h), _rgb(brand.background))
-    draw = ImageDraw.Draw(img)
+    # Closing slide (only the call to action): always a dark cover with the CTA as the headline.
+    closing = bool(slide.cta) and not slide.headline and not slide.body
+    if closing:
+        slide, template = Slide(headline=slide.cta), "marco"
+    dark = template == "marco"
+    margin = 64 if wide else 88
+    paper = _rgb(brand.text_color if dark else brand.background)
+    ink = _rgb(brand.background if dark else brand.text_color)
     accent = _rgb(brand.accent)
-    ink = _rgb(brand.text_color)
-    if template == "banda":
-        draw.rectangle((0, 0, w, 18), fill=accent)
-        draw.rectangle((0, h - 18, w, h), fill=accent)
-        draw.ellipse((w - 190, -230, w + 230, 190), fill=accent)
-    else:
-        draw.rounded_rectangle((28, 28, w - 28, h - 28), radius=36, outline=accent, width=10)
-    left = margin
-    if brand.logo:
-        logo = Image.open(io.BytesIO(brand.logo)).convert("RGBA")
-        logo.thumbnail((240, 96))
-        img.paste(logo, (left, margin), logo)
-        left += logo.width + 24
-    draw.text(
-        (left, margin + 48), brand.name, font=_font(brand.font, 34, True), fill=ink, anchor="lm"
-    )
+    label = _rgb(on_accent(brand.accent))
+    img = Image.new("RGB", (w, h), paper)
+    draw = ImageDraw.Draw(img)
 
-    cta = _cta(brand, slide.cta, w - 2 * margin - 72) if slide.cta else None
-    cta_height = cta.height + 48 if cta else 0
-    footer = 56 if number else 0
-    area_top = margin + 96 + 40
-    area_bottom = h - margin - footer - (cta_height + 32 if cta else 0)
-    blocks = _fit(slide, brand.font, w - 2 * margin, area_bottom - area_top, 40 if wide else 48)
-    total = sum(b.height for b in blocks) + 36 * max(0, len(blocks) - 1)
-    y = area_top + max(0, (area_bottom - area_top - total) // 2)
-    for block in blocks:
-        for line in block.lines:
-            draw.text((margin, y), line, font=block.font, fill=ink)
-            y += block.step
-        y += 36
-    if cta:
-        box_w = int(max(cta.font.getlength(line) for line in cta.lines)) + 72
-        y0 = h - margin - footer - cta_height
-        draw.rounded_rectangle(
-            (margin, y0, margin + box_w, y0 + cta_height), radius=24, fill=accent
-        )
-        label = _rgb(on_accent(brand.accent))
+    cover = bool(slide.headline) and not slide.body and not slide.cta
+    footer_h = (150 if wide else 210) if slide.cta else (28 if wide else 44)
+    text_w = w - 2 * margin
+    photo_bottom = 0
+    if photo is not None:
+        picture = Image.open(io.BytesIO(photo)).convert("RGB")
+        if wide:
+            panel = int(w * 0.40)
+            img.paste(ImageOps.fit(picture, (panel, h)), (w - panel, 0))
+            draw.rectangle((w - panel - 10, 0, w - panel, h), fill=accent)
+            text_w = w - panel - 10 - 2 * margin
+        else:
+            top, tall = (190 if h < 1200 else 220), int(h * 0.30)
+            img.paste(ImageOps.fit(picture, (w, tall)), (0, top))
+            draw.rectangle((0, top + tall, w, top + tall + 10), fill=accent)
+            photo_bottom = top + tall + 10
+
+    logo_h = _logo(img, brand, margin, 40 if wide else 56, (300, 100) if wide else (390, 128), dark)
+    area_top = max((40 if wide else 56) + logo_h + (28 if wide else 56), photo_bottom + 40)
+
+    # Footer: solid band with the call to action (the only coloured block that carries text).
+    panel_w = int(w * 0.40) + 10 if wide and photo is not None else 0
+    footer_top = h - footer_h
+    if slide.cta:
+        cta = _cta(brand, slide.cta, w - panel_w - 2 * margin - 64)
+        box_h = cta.height + 36
+        footer_h = max(footer_h, box_h + 48)
+        footer_top = h - footer_h
+        band = _rgb("#ffffff") if dark else _rgb(brand.text_color)
+        draw.rectangle((0, footer_top, w - panel_w, h), fill=band if not dark else paper)
+        box_w = int(max(cta.font.getlength(line) for line in cta.lines)) + 64
+        y0 = footer_top + (footer_h - box_h) // 2
+        draw.rounded_rectangle((margin, y0, margin + box_w, y0 + box_h), radius=16, fill=accent)
         for i, line in enumerate(cta.lines):
-            draw.text((margin + 36, y0 + 24 + i * cta.step), line, font=cta.font, fill=label)
+            draw.text((margin + 32, y0 + 18 + i * cta.step), line, font=cta.font, fill=label)
+    else:
+        draw.rectangle((0, h - (14 if wide else 20), w - panel_w, h), fill=accent)
+
+    kicker = 0
+    if number and not cover and slide.body:
+        kicker = 96
+    area_bottom = footer_top - (24 if wide else 48)
+    rule = 40
+    if slide.headline or slide.body:
+        base = 40 if wide else (62 if slide.body and not slide.headline else 50)
+        factor = 2.1 if cover else 1.75
+        available = area_bottom - area_top - rule - kicker
+        blocks = _fit(slide, brand.font, text_w, available, base, factor)
+        total = rule + kicker + sum(b.height for b in blocks) + GAP * max(0, len(blocks) - 1)
+        y = area_top + max(0, int((area_bottom - area_top - total) * 0.42))
+        if kicker and number:
+            page = f"{number[0]:02d}"
+            draw.text((margin, y), page, font=_font(brand.font, 72, True), fill=accent)
+            y += kicker
+        draw.rectangle((margin, y, margin + 112, y + 10), fill=accent)
+        y += rule
+        for block in blocks:
+            for line in block.lines:
+                draw.text((margin, y), line, font=block.font, fill=ink)
+                y += block.step
+            y += GAP
     if number:
         page = f"{number[0]}/{number[1]}"
+        on_band = bool(slide.cta) and not dark
+        colour = _rgb(brand.background) if on_band else ink
+        y_num = h - footer_h // 2 if slide.cta else h - (56 if wide else 72)
         draw.text(
-            (w - margin, h - margin), page, font=_font(brand.font, 30, True), fill=ink, anchor="rs"
+            (w - margin, y_num), page, font=_font(brand.font, 30, True), fill=colour, anchor="rm"
         )
     out = io.BytesIO()
     img.save(out, "PNG", optimize=True)

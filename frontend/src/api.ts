@@ -470,6 +470,10 @@ const MESSAGES: Record<string, string> = {
 const CREATIVE_MESSAGES: Record<string, string> = {
   low_contrast: "El contraste entre el texto y el fondo es insuficiente.",
   logo_invalid_png: "El logotipo debe ser un PNG válido.",
+  photo_invalid: "La fotografía debe ser un JPG o PNG válido.",
+  photo_bad_size: "La fotografía debe medir entre 600 y 6000 px y pesar como máximo 2 MB al optimizarse.",
+  photo_not_approved: "La fotografía necesita la aprobación de otra persona.",
+  photo_duplicated: "Esa fotografía ya está cargada.",
   logo_too_large: "El logotipo es demasiado grande (máximo 2000 px y 1 MB).",
   brand_kit_not_approved: "Falta un kit de marca aprobado por otra persona.",
   content_not_approved: "La campaña no tiene contenido aprobado.",
@@ -558,6 +562,7 @@ export type BrandKit = {
   id: string; version_no: number; status: string; brand_name: string; background: string; text_color: string;
   accent: string; font: string; has_logo: boolean; created_by: string;
 };
+export type BrandPhoto = { id: string; title: string; provenance: string; status: string; created_by: string; width: number; height: number };
 export type BrandKitInput = Pick<BrandKit, "brand_name" | "background" | "text_color" | "accent" | "font"> & { logo_png_base64: string | null };
 export type CreativePiece = {
   id: string; render_id: string; format: string; template: string; piece_ref: string; slide_no: number;
@@ -583,13 +588,18 @@ export const creative = {
   createKit: (s: Session, body: BrandKitInput) => request<BrandKit>("POST", "/v1/creative/brand-kits", s, body),
   approveKit: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/brand-kits/${id}/approve`, s),
   pieces: (s: Session, campaign: string) => request<CreativePiece[]>("GET", `/v1/creative/campaigns/${campaign}/pieces`, s),
-  render: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string }) =>
+  render: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null }) =>
     request<{ render_id: string; replayed: boolean }>("POST", "/v1/creative/renders", s, body),
   approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),
   reels: (s: Session, campaign: string) => request<Reel[]>("GET", `/v1/creative/campaigns/${campaign}/reels`, s),
   createReel: (s: Session, source_render_id: string) =>
     request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, { source_render_id }),
   approveReel: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/reels/${id}/approve`, s),
+  photos: (s: Session) => request<BrandPhoto[]>("GET", "/v1/creative/photos", s),
+  uploadPhoto: (s: Session, body: { title: string; provenance: string; rights_confirmed: true; image_base64: string }) =>
+    request<unknown>("POST", "/v1/creative/photos", s, body),
+  approvePhoto: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/photos/${id}/approve`, s),
+  photoFile: (s: Session, id: string) => requestBlob(`/v1/creative/photos/${id}/download`, s),
   pieceFile: (s: Session, id: string) => requestBlob(`/v1/creative/pieces/${id}/download`, s),
   renderZip: (s: Session, id: string) => requestBlob(`/v1/creative/renders/${id}/zip`, s),
   reelFile: (s: Session, id: string) => requestBlob(`/v1/creative/reels/${id}/download`, s),

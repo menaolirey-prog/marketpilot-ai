@@ -5,6 +5,7 @@ import {
   describeError,
   type BrandKit,
   type BrandKitInput,
+  type BrandPhoto,
   type Campaign,
   type ContentPiece,
   type CreativePiece,
@@ -79,6 +80,76 @@ function ReelVideo({ reel }: { reel: Reel }) {
   return <video className="reel-preview" src={url} controls preload="auto" playsInline aria-label="Vista previa del reel" />;
 }
 
+function PhotoThumb({ photo }: { photo: BrandPhoto }) {
+  const { url, failed } = usePreview((s) => creative.photoFile(s, photo.id), photo.id);
+  if (failed) return <p className="muted small">No se pudo cargar.</p>;
+  if (!url) return <p className="muted small">Cargando…</p>;
+  return <img src={url} width={photo.width} height={photo.height} alt={photo.title} />;
+}
+
+type PhotoBody = { title: string; provenance: string; rights_confirmed: true; image_base64: string };
+
+function PhotoLibrary({ photos, canWrite, canApprove, mine, busy, onUpload, onApprove }: {
+  photos: BrandPhoto[];
+  canWrite: boolean;
+  canApprove: boolean;
+  mine: (id: string) => boolean;
+  busy: boolean;
+  onUpload: (body: PhotoBody) => Promise<void>;
+  onApprove: (id: string) => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [provenance, setProvenance] = useState("");
+  const [rights, setRights] = useState(false);
+  const [image, setImage] = useState("");
+
+  function read(file: File | undefined) {
+    if (!file) return setImage("");
+    const reader = new FileReader();
+    reader.onload = () => setImage(String(reader.result).split(",")[1] ?? "");
+    reader.readAsDataURL(file);
+  }
+
+  return (
+    <article className="panel">
+      <h3>Fotografías de la empresa</h3>
+      {photos.length === 0 ? <p className="muted">Todavía no hay fotografías.</p> : null}
+      <div className="gallery">
+        {photos.map((p) => (
+          <figure key={p.id}>
+            <PhotoThumb photo={p} />
+            <figcaption className="small">
+              {p.title} <StatusBadge status={p.status} />
+              <span className="muted"> · {p.provenance}</span>
+            </figcaption>
+            {p.status === "borrador" && canApprove && !mine(p.created_by) ? (
+              <button type="button" className="btn" disabled={busy} onClick={() => onApprove(p.id)}>Aprobar foto</button>
+            ) : null}
+          </figure>
+        ))}
+      </div>
+      {canWrite ? (
+        <details>
+          <summary>Cargar fotografía</summary>
+          <form className="form" onSubmit={(e) => {
+            e.preventDefault();
+            if (!rights || !image) return;
+            void onUpload({ title, provenance, rights_confirmed: true, image_base64: image });
+          }}>
+            <label>Título<input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={120} /></label>
+            <label>Procedencia (quién la tomó o de dónde se obtuvo)<input value={provenance} onChange={(e) => setProvenance(e.target.value)} required minLength={5} maxLength={500} /></label>
+            <label>Archivo JPG o PNG<input type="file" accept="image/jpeg,image/png" onChange={(e) => read(e.target.files?.[0])} required /></label>
+            <label className="check"><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
+              Confirmo que la empresa tiene derecho a usar esta fotografía y el consentimiento de las personas visibles.
+            </label>
+            <button type="submit" className="btn btn-primary" disabled={busy || !rights || !image}>Cargar fotografía</button>
+          </form>
+        </details>
+      ) : null}
+    </article>
+  );
+}
+
 export function StudioView() {
   const { run, tenant, me } = useSession();
   const role = tenant?.role ?? "";
@@ -94,6 +165,8 @@ export function StudioView() {
   const [format, setFormat] = useState("post_cuadrado");
   const [template, setTemplate] = useState("banda");
   const [pieces, setPieces] = useState<CreativePiece[]>([]);
+  const [photos, setPhotos] = useState<BrandPhoto[]>([]);
+  const [photoId, setPhotoId] = useState("");
   const [reels, setReels] = useState<Reel[]>([]);
   const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
   const [busy, setBusy] = useState<string | null>(null);
@@ -114,6 +187,7 @@ export function StudioView() {
 
   const loadBase = useCallback(async () => {
     setKits(await run((s) => creative.kits(s)));
+    setPhotos(await run((s) => creative.photos(s)));
     const all = await run((s) => campaigns.list(s));
     setApproved(all.filter((c) => c.state === "CONTENIDO_APROBADO"));
   }, [run]);
@@ -132,6 +206,8 @@ export function StudioView() {
     setCampaignId("");
     setPieces([]);
     setReels([]);
+    setPhotos([]);
+    setPhotoId("");
     void attempt("load", loadBase);
   }, [tenant?.id, attempt, loadBase]);
 
@@ -178,7 +254,7 @@ export function StudioView() {
 
   const generate = () =>
     attempt("png", async () => {
-      await run((s) => creative.render(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template }));
+      await run((s) => creative.render(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null }));
       await loadPieces(campaignId);
     }, "Piezas listas.");
 
@@ -247,6 +323,19 @@ export function StudioView() {
         ) : null}
       </article>
 
+      <PhotoLibrary
+        photos={photos}
+        canWrite={canWrite}
+        canApprove={canApprove}
+        mine={mine}
+        busy={!!busy}
+        onUpload={(body) => attempt("photo", async () => {
+          await run((s) => creative.uploadPhoto(s, body));
+          await loadBase();
+        }, "Fotografía cargada. Debe aprobarla otra persona.")}
+        onApprove={(id) => void act("photo", (s) => creative.approvePhoto(s, id), "Fotografía aprobada.")}
+      />
+
       <article className="panel">
         <h3>2. Contenido aprobado</h3>
         {approved.length === 0 ? <p className="muted">No hay campañas con contenido aprobado. Apruébalo primero en «Campañas».</p> : null}
@@ -267,8 +356,14 @@ export function StudioView() {
           </label>
           <label>Plantilla
             <select value={template} onChange={(e) => setTemplate(e.target.value)}>
-              <option value="banda">Banda</option>
-              <option value="marco">Marco</option>
+              <option value="banda">Editorial clara</option>
+              <option value="marco">Editorial oscura</option>
+            </select>
+          </label>
+          <label>Fotografía
+            <select value={photoId} onChange={(e) => setPhotoId(e.target.value)}>
+              <option value="">Sin fotografía</option>
+              {photos.filter((p) => p.status === "aprobado").map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
             </select>
           </label>
           {canWrite ? (

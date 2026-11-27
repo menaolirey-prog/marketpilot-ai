@@ -24,7 +24,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Engine, create_engine, text
 
-from marketpilot.api.kb import EvidenceIn, KbFields, _create_entry, _slug
+from marketpilot.api.kb import EditDraft, EvidenceIn, KbFields, _apply_edit, _create_entry, _slug
 from marketpilot.db import provision
 from marketpilot.db.identity import IdentityRef
 from marketpilot.db.tenancy import Actor, tenant_transaction
@@ -43,6 +43,8 @@ class CompanyIn(_M):
 
 class EntryIn(_M):
     kind: Literal["business_profile", "product", "service"]
+    # Clave existente a actualizar (por defecto se deriva del título).
+    key: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")
     fields: KbFields
     evidence: list[EvidenceIn] = Field(min_length=1, max_length=10)
 
@@ -75,9 +77,10 @@ def tenant_for(provisioner: Engine, company: CompanyIn, owner: IdentityRef,
 
 def register(
     app: Engine, tenant_id: uuid.UUID, user_id: uuid.UUID, package: Package,
-    identity: IdentityRef | None = None,
+    identity: IdentityRef | None = None, update: bool = False,
 ) -> list[str]:  # fmt: skip
-    """Creates the missing KB entries as PENDING drafts with their evidence; returns the new keys."""
+    """Creates missing KB entries as PENDING drafts with their evidence; with `update`, also edits
+    existing drafts not yet submitted. Approved or submitted versions are never touched."""
     access = SimpleNamespace(tenant_id=tenant_id, principal=SimpleNamespace(user_id=user_id))
     request = SimpleNamespace(client=None)
     actor = Actor(user_id, "owner")
@@ -104,18 +107,46 @@ def register(
                 "la empresa es de demostración: no se mezclan datos reales con la demo"
             )
         for entry in package.entries:
-            key = "profile" if entry.kind == "business_profile" else _slug(entry.fields.title)
-            exists = conn.execute(
-                text("SELECT 1 FROM kb_entries WHERE kind = :k AND key = :key"),
+            key = (
+                "profile"
+                if entry.kind == "business_profile"
+                else entry.key or _slug(entry.fields.title)
+            )
+            existing = conn.execute(
+                text("SELECT id FROM kb_entries WHERE kind = :k AND key = :key"),
                 {"k": entry.kind, "key": key},
-            ).first()
-            if exists:
-                continue
-            entry_id = _create_entry(conn, access, request, entry.kind, key, entry.fields)  # type: ignore[arg-type]
-            version = conn.execute(
-                text("SELECT id FROM kb_entry_versions WHERE entry_id = :e"), {"e": entry_id}
-            ).scalar_one()
-            for evidence in entry.evidence:
+            ).scalar_one_or_none()
+            if existing is not None:
+                if not update:
+                    continue
+                latest = conn.execute(
+                    text(
+                        "SELECT id, status, submitted_at FROM kb_entry_versions WHERE entry_id = :e "
+                        "ORDER BY version_no DESC LIMIT 1"
+                    ),
+                    {"e": existing},
+                ).one()
+                if latest.status != "PENDIENTE" or latest.submitted_at is not None:
+                    logger.info("sin cambios (enviado o aprobado): %s:%s", entry.kind, key)
+                    continue
+                known = set(
+                    conn.execute(
+                        text("SELECT reference FROM kb_evidence WHERE version_id = :v"),
+                        {"v": latest.id},
+                    ).scalars()
+                )
+                new_evidence = [e for e in entry.evidence if e.reference not in known]
+                if not new_evidence:
+                    continue  # ya actualizado con estas evidencias (idempotente)
+                _apply_edit(conn, access, request, existing, EditDraft(fields=entry.fields))  # type: ignore[arg-type]
+                version, evidences = latest.id, new_evidence
+            else:
+                entry_id = _create_entry(conn, access, request, entry.kind, key, entry.fields)  # type: ignore[arg-type]
+                version = conn.execute(
+                    text("SELECT id FROM kb_entry_versions WHERE entry_id = :e"), {"e": entry_id}
+                ).scalar_one()
+                evidences = entry.evidence
+            for evidence in evidences:
                 conn.execute(
                     text(
                         "INSERT INTO kb_evidence (tenant_id, version_id, evidence_type, reference, "
@@ -152,6 +183,11 @@ def main(argv: list[str] | None = None, environ: Any = None) -> int:
         type=uuid.UUID,
         help="usuario YA registrado que será owner (se comprueba que su identidad coincide)",
     )
+    parser.add_argument(
+        "--update-tenant",
+        type=uuid.UUID,
+        help="empresa existente: actualiza borradores sin enviar (requiere --owner-user-id)",
+    )
     parser.add_argument("--check", action="store_true", help="solo valida el paquete")
     args = parser.parse_args(argv)
     try:
@@ -163,10 +199,15 @@ def main(argv: list[str] | None = None, environ: Any = None) -> int:
         prov = create_engine(env["MARKETPILOT_PROVISIONER_DATABASE_URL"])
         try:
             owner = IdentityRef(args.owner_issuer, args.owner_subject)
-            tenant_id, user_id = tenant_for(
-                prov, package.company, owner, args.owner_email, args.owner_user_id
-            )
-            created = register(app, tenant_id, user_id, package, owner)
+            if args.update_tenant:
+                if args.owner_user_id is None:
+                    raise OnboardError("--update-tenant requiere --owner-user-id")
+                tenant_id, user_id = args.update_tenant, args.owner_user_id
+            else:
+                tenant_id, user_id = tenant_for(
+                    prov, package.company, owner, args.owner_email, args.owner_user_id
+                )
+            created = register(app, tenant_id, user_id, package, owner, bool(args.update_tenant))
         finally:
             app.dispose()
             prov.dispose()
@@ -176,7 +217,9 @@ def main(argv: list[str] | None = None, environ: Any = None) -> int:
     except KeyError as exc:
         logger.error("falta la variable de entorno %s", exc)
         return 2
-    logger.info("tenant_id=%s registros pendientes creados: %d", tenant_id, len(created))
+    logger.info(
+        "tenant_id=%s registros pendientes creados o actualizados: %d", tenant_id, len(created)
+    )
     for item in package.pending_confirmation:
         logger.info("PENDIENTE DE CONFIRMAR: %s", item)
     return 0
