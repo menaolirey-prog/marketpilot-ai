@@ -40,7 +40,9 @@ def test_every_format_exports_with_and_without_photo(template: str) -> None:
 def test_the_browser_does_not_inherit_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("GROQ_API_KEY", "MP_APP_PASSWORD", "MARKETPILOT_DATABASE_URL"):
         monkeypatch.setenv(name, "x")
-    assert not {"GROQ_API_KEY", "MP_APP_PASSWORD", "MARKETPILOT_DATABASE_URL"} & set(H.browser_env())
+    assert not {"GROQ_API_KEY", "MP_APP_PASSWORD", "MARKETPILOT_DATABASE_URL"} & set(
+        H.browser_env()
+    )
 
 
 def test_text_that_does_not_fit_is_rejected_never_cut() -> None:
