@@ -47,6 +47,7 @@ from marketpilot.llm.base import (
     ToolCallRequest,
     estimate_tokens,
 )
+from marketpilot.llm.redact import redact_contacts
 from marketpilot.llm.registry import (
     PROVIDER_FACTORIES,
     REAL_PROVIDERS,
@@ -253,6 +254,16 @@ class LlmService:
     ) -> RunResult:
         """`max_tokens`: per-agent output cap; the effective cap is min(tenant setting, this value)."""
         moment = now or datetime.now(UTC)
+        # Salida única hacia los proveedores: ningún correo ni teléfono viaja en lo enviado.
+        prompt = redact_contacts(prompt)
+        system = redact_contacts(system) if system else system
+        if messages:
+            messages = [
+                {**m, "content": redact_contacts(m["content"])}
+                if isinstance(m.get("content"), str)
+                else m
+                for m in messages
+            ]
         chat_text = (
             json.dumps([list(messages or ()), list(tools or ())], default=str)
             if messages or tools
