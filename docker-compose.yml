@@ -38,6 +38,7 @@ services:
       MP_MIGRATOR_PASSWORD: ${MP_MIGRATOR_PASSWORD:?defina MP_MIGRATOR_PASSWORD en .env}
       MP_AUTH_PASSWORD: ${MP_AUTH_PASSWORD:?defina MP_AUTH_PASSWORD en .env}
       MP_PROVISIONER_PASSWORD: ${MP_PROVISIONER_PASSWORD:?defina MP_PROVISIONER_PASSWORD en .env}
+      MP_SCHEDULER_PASSWORD: ${MP_SCHEDULER_PASSWORD:?defina MP_SCHEDULER_PASSWORD en .env}
     depends_on:
       db:
         condition: service_healthy
@@ -72,6 +73,8 @@ services:
       # Capa de autenticación (rol mp_auth, pool propio). Sin emisores configurados, /v1 responde 503.
       MARKETPILOT_AUTH_DATABASE_URL: postgresql+psycopg://mp_auth:${MP_AUTH_PASSWORD:?}@db:5432/${POSTGRES_DB}
       MARKETPILOT_OIDC_ISSUERS: ${MARKETPILOT_OIDC_ISSUERS:-[]}
+      # Cola de publicaciones (solo canal DEMO): un hilo dentro de la API con el rol mp_scheduler.
+      MARKETPILOT_SCHEDULER_DATABASE_URL: postgresql+psycopg://mp_scheduler:${MP_SCHEDULER_PASSWORD:?}@db:5432/${POSTGRES_DB}
       # Proveedores LLM reales: deshabilitados salvo política explícita del operador (ver README).
       MARKETPILOT_LLM_PROVIDERS: ${MARKETPILOT_LLM_PROVIDERS:-{}}
       GROQ_API_KEY: ${GROQ_API_KEY:-}

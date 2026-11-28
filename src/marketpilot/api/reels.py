@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from marketpilot.api.common import audit, engine_of, fail
-from marketpilot.api.creative import _approved_piece, _file
+from marketpilot.api.creative import _file
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
@@ -19,6 +19,7 @@ from marketpilot.creative import html_render as H
 from marketpilot.creative import motion, reel
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
+from marketpilot.publishing.verify import approved_piece
 
 router = APIRouter(prefix="/v1/creative")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
@@ -84,7 +85,7 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                 raise fail(422, "source_must_be_carousel")
             if any(s.status != "aprobado" for s in slides):
                 raise fail(409, "source_not_approved")
-            artifact, piece = _approved_piece(conn, first.campaign_id, first.piece_ref)
+            artifact, piece = approved_piece(conn, first.campaign_id, first.piece_ref)
             if artifact.id != first.artifact_id:
                 raise fail(409, "content_changed")
         existing = _existing(request, access, body.source_render_id)
@@ -184,7 +185,7 @@ def approve_reel(reel_id: uuid.UUID, request: Request, access: Approver) -> dict
             text("SELECT piece_ref FROM creative_pieces WHERE render_id = :r LIMIT 1"),
             {"r": row.source_render_id},
         ).scalar_one()
-        artifact, _ = _approved_piece(conn, row.campaign_id, ref)  # re-verified now
+        artifact, _ = approved_piece(conn, row.campaign_id, ref)  # re-verified now
         if artifact.id != row.artifact_id:
             raise fail(409, "content_changed")
         conn.execute(

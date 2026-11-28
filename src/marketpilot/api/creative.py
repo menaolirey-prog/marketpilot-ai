@@ -11,17 +11,17 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Connection, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
-from marketpilot.campaigns.service import CampaignService
 from marketpilot.creative import html_render as H
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
+from marketpilot.publishing.verify import approved_piece
 
 router = APIRouter(prefix="/v1/creative")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
@@ -204,32 +204,6 @@ def approve_kit(kit_id: uuid.UUID, request: Request, access: Approver) -> dict[s
     return {"id": kit_id, "status": "aprobado"}
 
 
-def _approved_piece(
-    conn: Connection, campaign_id: uuid.UUID, piece_ref: str
-) -> tuple[Any, dict[str, Any]]:
-    """The approved piece, only if its claims are STILL verified against the authorised KB."""
-    state = conn.execute(
-        text("SELECT state FROM campaigns WHERE id = :i"), {"i": campaign_id}
-    ).scalar_one_or_none()
-    if state is None:
-        raise fail(404, "campaign_not_found")
-    artifact = conn.execute(
-        text(
-            "SELECT id, campaign_id, body, kb_snapshot_no, status FROM campaign_artifacts "
-            "WHERE campaign_id = :c AND kind = 'content' ORDER BY version_no DESC LIMIT 1"
-        ),
-        {"c": campaign_id},
-    ).one_or_none()
-    if state != "CONTENIDO_APROBADO" or artifact is None or artifact.status != "aprobado":
-        raise fail(409, "content_not_approved")
-    if not CampaignService._verify_artifact(conn, artifact).passed:
-        raise fail(409, "claims_not_verified")
-    piece = next((p for p in artifact.body.get("pieces", []) if p.get("id") == piece_ref), None)
-    if piece is None:
-        raise fail(404, "piece_not_found")
-    return artifact, piece
-
-
 @router.get("/campaigns/{campaign_id}/pieces")
 def list_pieces(campaign_id: uuid.UUID, request: Request, access: Reader) -> list[dict[str, Any]]:
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
@@ -325,7 +299,7 @@ def _approved_inputs(
     """Approved content, approved brand kit and (optional) approved photo of this tenant."""
     engine = engine_of(request)
     with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
-        artifact, piece = _approved_piece(conn, body.campaign_id, body.piece_ref)
+        artifact, piece = approved_piece(conn, body.campaign_id, body.piece_ref)
         kit = conn.execute(
             text(
                 "SELECT id, brand_name, background, text_color, accent, font, logo FROM brand_kits "
@@ -437,7 +411,7 @@ def approve_render(render_id: uuid.UUID, request: Request, access: Approver) -> 
             raise fail(403, "author_cannot_approve")
         if rows[0].status != "borrador":
             raise fail(409, "invalid_status")
-        artifact, _ = _approved_piece(conn, rows[0].campaign_id, rows[0].piece_ref)  # re-verified
+        artifact, _ = approved_piece(conn, rows[0].campaign_id, rows[0].piece_ref)  # re-verified
         if artifact.id != rows[0].artifact_id:
             raise fail(409, "content_changed")
         conn.execute(

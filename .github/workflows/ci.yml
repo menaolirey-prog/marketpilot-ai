@@ -85,6 +85,7 @@ jobs:
       MP_MIGRATOR_PASSWORD: ci-migrator-ephemeral-0123456789
       MP_AUTH_PASSWORD: ci-auth-ephemeral-0123456789
       MP_PROVISIONER_PASSWORD: ci-provisioner-ephemeral-0123456789
+      MP_SCHEDULER_PASSWORD: ci-scheduler-ephemeral-0123456789 # pragma: allowlist secret
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Permitir el sandbox de Chromium (Ubuntu limita los espacios de usuario)

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from sqlalchemy import Engine, create_engine
 
 from marketpilot import __version__
-from marketpilot.api import agents, campaigns, creative, health, kb, llm, reels, v1
+from marketpilot.api import agents, campaigns, creative, health, kb, llm, publications, reels, v1
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
@@ -17,6 +17,7 @@ from marketpilot.db.session import create_db_engine
 from marketpilot.llm.registry import PROVIDER_FACTORIES, ProviderFactory
 from marketpilot.llm.secrets import SecretResolver
 from marketpilot.llm.service import LlmService
+from marketpilot.publishing.worker import Worker
 
 
 def _auth_engine(settings: Settings) -> Engine | None:
@@ -58,9 +59,25 @@ def create_app(
         app.state.campaign_service = CampaignService(engine, llm_service)
         auth_engine = _auth_engine(resolved)
         app.state.auth_engine = auth_engine
+        scheduler_engine, worker = None, None
+        if resolved.scheduler_database_url is not None:
+            scheduler_engine = create_engine(
+                resolved.scheduler_database_url.get_secret_value(),
+                pool_size=1,
+                max_overflow=0,
+                pool_pre_ping=True,
+                connect_args={"connect_timeout": 5},
+            )
+            worker = Worker(scheduler_engine, engine)
+            worker.start()
+        app.state.publication_worker = worker
         try:
             yield
         finally:
+            if worker is not None:
+                worker.stop()
+            if scheduler_engine is not None:
+                scheduler_engine.dispose()
             engine.dispose()
             if auth_engine is not None:
                 auth_engine.dispose()
@@ -93,6 +110,7 @@ def create_app(
     app.include_router(agents.router)
     app.include_router(creative.router)
     app.include_router(reels.router)
+    app.include_router(publications.router)
     return app
 
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentsView } from "./Agents";
+import { CalendarView } from "./Calendar";
 import { CampaignsView } from "./Campaigns";
 import { Loading, RoleBadge, StateMessage } from "./components";
 import { Dashboard } from "./Dashboard";
@@ -17,6 +18,7 @@ const NAV: [View, string, string, string[] | null][] = [
   ["dashboard", "Dashboard", "dashboard", null],
   ["campaigns", "Campañas", "campaigns", null],
   ["studio", "Estudio creativo", "studio", null],
+  ["calendar", "Calendario", "calendar", null],
   ["agents", "Agentes IA", "agents", null],
   ["profile", "Información empresarial", "company", null],
   ["catalog", "Productos y servicios", "catalog", null],
@@ -74,6 +76,8 @@ function Page({ view, onNavigate }: { view: View; onNavigate: (v: View) => void 
       return <CampaignsView />;
     case "studio":
       return <StudioView />;
+    case "calendar":
+      return <CalendarView onNavigate={onNavigate} />;
     case "agents":
       return <AgentsView />;
     case "profile":

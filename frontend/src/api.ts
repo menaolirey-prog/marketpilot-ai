@@ -483,6 +483,10 @@ const CREATIVE_MESSAGES: Record<string, string> = {
   text_does_not_fit: "El texto aprobado no cabe en este formato sin recortarlo.",
   subtitle_does_not_fit: "El texto no cabe en los subtítulos del reel.",
   source_not_approved: "El carrusel debe estar aprobado antes de crear el reel.",
+  invalid_schedule_time: "Elige una fecha desde ahora y hasta dentro de un año.",
+  publication_not_pending: "La publicación ya no está pendiente.",
+  schedule_conflict: "No se pudo programar. Actualiza el calendario e inténtalo de nuevo.",
+  render_not_approved: "La pieza necesita la aprobación de otra persona.",
   renderer_busy: "Hay otra generación en curso. Espera a que termine.",
   html_renderer_not_built: "El exportador de plantillas no está disponible.",
   render_failed: "No se pudo generar la pieza. Inténtalo de nuevo.",
@@ -602,6 +606,24 @@ async function requestPreview(path: string, session: Session, body: unknown): Pr
   }
   return { blob: await response.blob(), slides: Number(response.headers.get("X-Slide-Count") ?? 1) };
 }
+
+export type Publication = {
+  id: string; campaign_id: string; campaign_name: string; render_id: string; piece_ref: string; channel: "instagram" | "facebook";
+  mode: "DEMO"; status: "programada" | "publicada" | "cancelada" | "fallida"; scheduled_at: string; attempts: number;
+  last_error: string | null; external_ref: string | null; published_at: string | null;
+};
+export type Schedulable = { render_id: string; campaign_id: string; campaign_name: string; piece_ref: string; format: string; template: string; slides: number };
+export type CalendarData = { items: Publication[]; schedulable: Schedulable[]; paused: boolean; worker_running: boolean };
+export type PublicationEvent = { id: number; event: string; detail: string | null; actor_user_id: string | null; at: string };
+export const publications = {
+  calendar: (s: Session) => request<CalendarData>("GET", "/v1/publications", s),
+  events: (s: Session, id: string) => request<PublicationEvent[]>("GET", `/v1/publications/${id}/events`, s),
+  schedule: (s: Session, body: { render_id: string; channel: string; scheduled_at: string }) =>
+    request<{ id: string; replayed: boolean }>("POST", "/v1/publications", s, body),
+  cancel: (s: Session, id: string) => request<unknown>("POST", `/v1/publications/${id}/cancel`, s),
+  reschedule: (s: Session, id: string, scheduled_at: string) => request<unknown>("POST", `/v1/publications/${id}/reschedule`, s, { scheduled_at }),
+  pause: (s: Session, paused: boolean) => request<unknown>("PUT", "/v1/publications/pause", s, { paused }),
+};
 
 export const creative = {
   kits: (s: Session) => request<BrandKit[]>("GET", "/v1/creative/brand-kits", s),
