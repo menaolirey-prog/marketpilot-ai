@@ -1,0 +1,165 @@
+.piece { position: relative; overflow: hidden; background: var(--paper); color: var(--ink); font-family: "PieceFont", sans-serif; --s: 1; --m: 88px; }
+.piece * { box-sizing: border-box; margin: 0; padding: 0; }
+.piece .bg, .piece .fg { position: absolute; inset: 0; }
+.piece.l-bg .fg, .piece.l-fg .bg { visibility: hidden; }
+.piece .bg i, .piece .ghost { position: absolute; display: block; font-style: normal; }
+.piece .fg { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); padding: var(--m); row-gap: 48px; }
+.piece header { display: flex; align-items: center; min-height: 96px; }
+.piece .mark-logo img { display: block; max-width: 340px; max-height: 108px; }
+.piece .mark-name { font-size: 34px; font-weight: 700; }
+.piece main { min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: calc(40px * var(--s)); }
+.piece h1 { font-size: calc(86px * var(--s)); line-height: 1.04; letter-spacing: -0.025em; font-weight: 700; text-wrap: balance; }
+.piece .body { font-size: calc(40px * var(--s)); line-height: 1.45; font-weight: 400; max-width: 22.5em; text-wrap: pretty; }
+.piece footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 40px; min-height: 40px; }
+.piece .cta { display: inline-block; background: var(--accent); color: var(--on-accent); font-size: 36px; line-height: 1.3; font-weight: 700; padding: 28px 40px; max-width: 100%; }
+.piece .folio { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.piece .folio em { font-style: normal; opacity: 0.55; }
+.piece.s-wide { --m: 64px; }
+.piece.s-wide h1 { font-size: calc(68px * var(--s)); }
+.piece.s-wide .body { font-size: calc(32px * var(--s)); }
+.piece.s-wide .fg { row-gap: 24px; }
+.piece.s-reel { --m: 96px; }
+.piece.s-reel .fg { padding-top: 150px; padding-bottom: 230px; }
+.piece.s-reel main { justify-content: center; }
+.piece .photo { position: absolute; object-fit: cover; }
+
+/* ---------- editorial premium: papel, filete fino, cifra de página gigante y un campo de color que marca el ritmo */
+.t-editorial .shape-a { left: var(--m); right: var(--m); top: calc(var(--m) + 128px); height: 2px; background: currentColor; opacity: 0.28; }
+.t-editorial .shape-b { left: var(--m); top: calc(var(--m) + 125px); width: 168px; height: 8px; background: var(--accent); }
+.t-editorial.s-wide .shape-a { top: calc(var(--m) + 112px); }
+.t-editorial.s-wide .shape-b { top: calc(var(--m) + 109px); }
+.t-editorial.s-reel .shape-a { top: 284px; }
+.t-editorial.s-reel .shape-b { top: 281px; }
+.t-editorial .ghost { right: calc(var(--m) - 14px); top: 17%; font-size: 340px; line-height: 1; font-weight: 700; color: var(--accent); opacity: 0.18; letter-spacing: -0.05em; }
+.t-editorial.s-reel .ghost { top: 18%; font-size: 420px; }
+
+.t-editorial.v-single.s-reel h1 { font-size: calc(104px * var(--s)); }
+
+.t-editorial.v-cover h1 { font-size: calc(132px * var(--s)); line-height: 0.99; letter-spacing: -0.035em; }
+.t-editorial.v-cover .shape-a, .t-editorial.v-cover .shape-b { display: none; }
+.t-editorial.v-cover .bg::after { content: ""; position: absolute; right: 0; top: 0; width: 24%; height: 27%; background: var(--accent); }
+.t-editorial.v-cover main { padding-bottom: 40px; border-bottom: 10px solid var(--ink); }
+.t-editorial.v-cover.s-reel main { justify-content: flex-end; }
+
+.t-editorial.v-lede .body { font-size: calc(68px * var(--s)); line-height: 1.3; letter-spacing: -0.015em; max-width: 14.5em; }
+.t-editorial.v-lede.s-reel .body { font-size: calc(78px * var(--s)); }
+
+.t-editorial.v-ink { color: var(--paper); }
+.t-editorial.v-ink:not(.l-fg), .t-editorial.v-ink .bg { background: var(--ink); }
+.t-editorial.v-ink .body { font-size: calc(66px * var(--s)); line-height: 1.32; max-width: 15em; }
+.t-editorial.v-ink.s-reel .body { font-size: calc(76px * var(--s)); }
+.t-editorial.v-ink main { justify-content: center; }
+
+.t-editorial.v-column .shape-a, .t-editorial.v-column .shape-b { display: none; }
+.t-editorial.v-column .bg::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 22%; background: var(--accent); }
+.t-editorial.v-column .ghost { left: 0; width: 22%; text-align: center; right: auto; top: auto; bottom: 200px; font-size: 130px; color: var(--on-accent); opacity: 1; }
+.t-editorial.v-column .fg { padding-left: calc(22% + 72px); }
+.t-editorial.v-column .body { font-size: calc(60px * var(--s)); line-height: 1.34; }
+.t-editorial.v-column.s-reel .body { font-size: calc(70px * var(--s)); }
+.t-editorial.v-column main { justify-content: center; }
+
+.t-editorial.v-closing { color: var(--on-accent); }
+.t-editorial.v-closing:not(.l-fg), .t-editorial.v-closing .bg { background: var(--accent); }
+.t-editorial.v-closing .shape-a { background: currentColor; opacity: 0.45; }
+.t-editorial.v-closing .shape-b { background: currentColor; }
+.t-editorial.v-closing h1 { font-size: calc(112px * var(--s)); }
+.t-editorial.v-closing main { justify-content: center; }
+/* El logotipo oficial nunca se recolorea: sobre campos oscuros o de color va en una placa blanca. */
+.t-editorial.v-closing .mark-logo, .t-editorial.v-ink .mark-logo, .t-editorial.has-photo .mark-logo { background: #fff; padding: 14px 20px; }
+
+.t-editorial.has-photo .photo { left: 0; top: 0; width: 100%; height: 46%; }
+.t-editorial.has-photo .shape-a, .t-editorial.has-photo .bg::after { display: none; }
+.t-editorial.has-photo .shape-b { top: 46%; left: var(--m); }
+.t-editorial.has-photo header { align-self: start; }
+.t-editorial.has-photo main { margin-top: 460px; }
+.t-editorial.has-photo.s-reel main { margin-top: 520px; justify-content: flex-end; }
+.t-editorial.has-photo.s-wide .photo { left: 58%; width: 42%; height: 100%; }
+.t-editorial.has-photo.s-wide .shape-b { display: none; }
+.t-editorial.has-photo.s-wide .fg { padding-right: calc(42% + 48px); }
+.t-editorial.has-photo.s-wide main { margin-top: 0; }
+.piece.v-lede, .piece.v-ink, .piece.v-column { --grow: 1.35; }
+.piece.s-wide.v-single { --grow: 1.3; }
+.piece.l-fg { background: transparent; }
+/* la cifra de página tiene su propia franja: el texto nunca la pisa */
+.t-editorial.v-lede main, .t-editorial.v-ink main { margin-top: 330px; }
+.t-editorial.v-lede.s-reel main, .t-editorial.v-ink.s-reel main { margin-top: 520px; justify-content: flex-start; }
+.t-editorial .ghost { top: 16%; font-size: 300px; }
+.t-editorial.s-reel .ghost { top: 17%; font-size: 400px; }
+.t-editorial.v-column .ghost { top: auto; font-size: 130px; }
+
+/* ---------- fotográfica comercial: la foto manda a sangre; sin foto, un campo de tinta con un bloque de acento */
+.t-comercial { color: var(--paper); }
+.t-comercial:not(.l-fg), .t-comercial .bg { background: var(--ink); }
+.t-comercial .ghost { display: none; }
+.t-comercial .mark-logo { background: #fff; padding: 14px 20px; }
+.t-comercial h1 { font-size: calc(100px * var(--s)); line-height: 1; letter-spacing: -0.035em; }
+.t-comercial.s-wide h1 { font-size: calc(74px * var(--s)); }
+.t-comercial .shape-a { right: 0; top: 0; width: 40%; height: 34%; background: var(--accent); }
+.t-comercial .shape-b { left: 0; bottom: 0; width: 100%; height: 22px; background: var(--accent); }
+.t-comercial .cta { border-radius: 999px; padding: 30px 52px; }
+.t-comercial.v-cover h1 { font-size: calc(138px * var(--s)); }
+.t-comercial.v-cover .shape-a { width: 100%; height: 38%; }
+.t-comercial.v-cover header { align-self: start; }
+.t-comercial.v-cover:not(.has-photo) .mark-name { color: var(--on-accent); }
+.t-comercial.v-lede .shape-a { width: 100%; height: 22px; }
+.t-comercial.v-lede .body { font-size: calc(70px * var(--s)); line-height: 1.24; font-weight: 700; letter-spacing: -0.02em; max-width: 14em; }
+.t-comercial.v-ink { color: var(--ink); }
+.t-comercial.v-ink:not(.l-fg), .t-comercial.v-ink .bg { background: var(--paper); }
+.t-comercial.v-ink .shape-a { left: var(--m); right: auto; top: auto; bottom: calc(var(--m) + 110px); width: 200px; height: 20px; }
+.t-comercial.v-ink .shape-b { display: none; }
+.t-comercial.v-ink .body { font-size: calc(66px * var(--s)); line-height: 1.3; }
+.t-comercial.v-ink main { justify-content: center; }
+.t-comercial.v-column .shape-a { left: 0; top: auto; bottom: 0; width: 100%; height: 24%; }
+.t-comercial.v-column .shape-b { display: none; }
+.t-comercial.v-column .body { font-size: calc(62px * var(--s)); line-height: 1.3; }
+.t-comercial.v-column main { justify-content: flex-start; padding-top: 80px; margin-bottom: 21%; }
+.t-comercial.v-column .folio { color: var(--on-accent); }
+.t-comercial.v-closing { color: var(--on-accent); }
+.t-comercial.v-closing:not(.l-fg), .t-comercial.v-closing .bg { background: var(--accent); }
+.t-comercial.v-closing .shape-a { display: none; }
+.t-comercial.v-closing .shape-b { background: var(--ink); height: 44px; }
+.t-comercial.v-closing h1 { font-size: calc(106px * var(--s)); }
+.t-comercial.v-closing main { justify-content: center; }
+.t-comercial.has-photo { color: #fff; }
+.t-comercial.has-photo .photo { inset: 0; width: 100%; height: 100%; }
+.t-comercial.has-photo .shape-a { inset: 0; width: auto; height: auto; background: linear-gradient(180deg, rgb(0 0 0 / 0.18) 0%, rgb(0 0 0 / 0.3) 30%, rgb(0 0 0 / 0.82) 55%, rgb(0 0 0 / 0.92) 100%); }
+.t-comercial.has-photo header { align-self: start; }
+.t-comercial.has-photo.v-cover .shape-a { height: auto; }
+.t-comercial.has-photo.s-wide .shape-a { background: linear-gradient(90deg, rgb(0 0 0 / 0.9) 0%, rgb(0 0 0 / 0.82) 55%, rgb(0 0 0 / 0.2) 100%); }
+.t-comercial.has-photo.s-wide .fg { padding-right: 34%; }
+
+/* ---------- minimalista corporativa: mucho aire, alineación única, un solo punto de acento */
+.t-minimal .ghost { display: none; }
+.t-minimal .shape-a { inset: 32px; border: 2px solid currentColor; opacity: 0.16; }
+.t-minimal .shape-b { right: var(--m); top: calc(var(--m) + 34px); width: 28px; height: 28px; background: var(--accent); }
+.t-minimal.s-reel .shape-b { top: 184px; }
+.t-minimal h1 { font-size: calc(80px * var(--s)); line-height: 1.1; letter-spacing: -0.02em; }
+.t-minimal .cta { background: transparent; color: inherit; padding: 28px 0 0; border-top: 8px solid var(--accent); }
+.t-minimal main { justify-content: center; }
+.t-minimal.v-cover h1 { font-size: calc(112px * var(--s)); }
+.t-minimal.v-cover main::after { content: ""; display: block; flex: none; width: 160px; height: 10px; background: var(--accent); }
+.t-minimal.v-lede .body { font-size: calc(58px * var(--s)); line-height: 1.42; max-width: 15.5em; }
+.t-minimal.v-ink .body { font-size: calc(58px * var(--s)); line-height: 1.42; max-width: 15.5em; }
+.t-minimal.v-ink main { justify-content: flex-end; padding-bottom: 60px; }
+.t-minimal.v-column .body { font-size: calc(56px * var(--s)); line-height: 1.42; padding-left: 52px; border-left: 2px solid currentColor; }
+.t-minimal.v-column main { justify-content: center; }
+.t-minimal.v-closing { color: var(--paper); }
+.t-minimal.v-closing:not(.l-fg), .t-minimal.v-closing .bg { background: var(--ink); }
+.t-minimal.v-closing .mark-logo { background: #fff; padding: 14px 20px; }
+.t-minimal.v-closing h1 { font-size: calc(90px * var(--s)); }
+.t-minimal.has-photo .photo { left: 32px; right: 32px; top: calc(var(--m) + 150px); width: calc(100% - 64px); height: 36%; }
+.t-minimal.has-photo main { margin-top: 42%; justify-content: flex-end; }
+.t-minimal.has-photo .shape-b { display: none; }
+.t-minimal.has-photo.s-wide .photo { left: 60%; top: 32px; width: calc(40% - 32px); height: calc(100% - 64px); }
+.t-minimal.has-photo.s-wide main { margin-top: 0; }
+.t-minimal.has-photo.s-wide .fg { padding-right: calc(40% + 40px); }
+.t-minimal.has-photo.s-reel main { margin-top: 640px; }
+.piece.l-fg { background: transparent; }
+.t-editorial.has-photo.s-square .photo { height: 32%; }
+.t-editorial.has-photo.s-square .shape-b { top: 32%; }
+.t-editorial.has-photo.s-square main { margin-top: 170px; }
+.t-editorial.has-photo.s-square .fg { row-gap: 28px; padding-bottom: 64px; }
+.t-minimal.has-photo.s-square .photo { height: 28%; top: 236px; }
+.t-minimal.has-photo.s-square main { margin-top: 260px; }
+.piece.s-square.has-photo .cta { padding-block: 20px; }
+.t-editorial.has-photo .mark-name { background: #fff; color: #111; padding: 14px 20px; }

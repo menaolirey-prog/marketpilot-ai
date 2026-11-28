@@ -163,6 +163,19 @@ def _cta(brand: Brand, value: str, width: int) -> _Block:
     raise RenderError("text_does_not_fit")
 
 
+def within_limit(png: bytes, limit: int) -> bytes:
+    """Photographic pieces can exceed the stored size limit: reduce the palette, keep the pixels."""
+    if len(png) <= limit:
+        return png
+    with Image.open(io.BytesIO(png), formats=["PNG"]) as img:
+        reduced = img.convert("RGB").quantize(colors=256, dither=Image.Dither.FLOYDSTEINBERG)
+    out = io.BytesIO()
+    reduced.save(out, "PNG", optimize=True)
+    if out.tell() > limit:
+        raise RenderError("piece_too_large")
+    return out.getvalue()
+
+
 def clean_photo(raw: bytes) -> tuple[bytes, int, int]:
     """Validates a JPEG/PNG photo, applies orientation and re-encodes it as JPEG without metadata."""
     try:

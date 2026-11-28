@@ -41,6 +41,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Instalar dependencias (lockfile estricto)
         run: uv sync --locked
+      - name: Plantillas de piezas (paquete React y Chromium sin interfaz)
+        run: |
+          (cd frontend && npm ci --no-fund && npm run build:creative)
+          uv run playwright install --with-deps --only-shell chromium
+          # Ubuntu 24.04 limita los espacios de usuario: el sandbox de Chromium los necesita.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Escáner de secretos
         run: git ls-files -z | xargs -0 uv run detect-secrets-hook --baseline .secrets.baseline
       - name: Lint
@@ -81,6 +87,8 @@ jobs:
       MP_PROVISIONER_PASSWORD: ci-provisioner-ephemeral-0123456789
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Permitir el sandbox de Chromium (Ubuntu limita los espacios de usuario)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Construir imágenes y levantar la plataforma (espera healthchecks)
         run: docker compose up --build -d --wait --wait-timeout 180
       - name: Prueba de humo (PostgreSQL, /health, /ready, frontend y proxy)

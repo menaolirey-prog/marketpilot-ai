@@ -483,8 +483,11 @@ const CREATIVE_MESSAGES: Record<string, string> = {
   text_does_not_fit: "El texto aprobado no cabe en este formato sin recortarlo.",
   subtitle_does_not_fit: "El texto no cabe en los subtítulos del reel.",
   source_not_approved: "El carrusel debe estar aprobado antes de crear el reel.",
-  renderer_busy: "Ya hay un reel generándose. Espera a que termine.",
-  insufficient_memory: "No hay memoria suficiente para generar el reel ahora.",
+  renderer_busy: "Hay otra generación en curso. Espera a que termine.",
+  html_renderer_not_built: "El exportador de plantillas no está disponible.",
+  render_failed: "No se pudo generar la pieza. Inténtalo de nuevo.",
+  piece_too_large: "La pieza pesa demasiado. Prueba otra fotografía.",
+  insufficient_memory: "No hay memoria suficiente para generar ahora.",
   ffmpeg_not_available: "El generador de video no está disponible.",
   render_timeout: "El video tardó demasiado en generarse.",
   author_cannot_approve: "No puedes aprobar algo que creaste tú.",
@@ -583,6 +586,23 @@ async function requestBlob(path: string, session: Session): Promise<Blob> {
   return response.blob();
 }
 
+/** Vista previa: una lámina PNG sin guardar, con el número total de láminas. */
+async function requestPreview(path: string, session: Session, body: unknown): Promise<{ blob: Blob; slides: number }> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" };
+  if (session.tenantId) headers["X-Tenant-Id"] = session.tenantId;
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, "network");
+  }
+  if (!response.ok) {
+    const data = (await response.json().catch(() => null)) as { detail?: { code?: string } } | null;
+    throw new ApiError(response.status, data?.detail?.code ?? "unknown");
+  }
+  return { blob: await response.blob(), slides: Number(response.headers.get("X-Slide-Count") ?? 1) };
+}
+
 export const creative = {
   kits: (s: Session) => request<BrandKit[]>("GET", "/v1/creative/brand-kits", s),
   createKit: (s: Session, body: BrandKitInput) => request<BrandKit>("POST", "/v1/creative/brand-kits", s, body),
@@ -590,6 +610,8 @@ export const creative = {
   pieces: (s: Session, campaign: string) => request<CreativePiece[]>("GET", `/v1/creative/campaigns/${campaign}/pieces`, s),
   render: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null }) =>
     request<{ render_id: string; replayed: boolean }>("POST", "/v1/creative/renders", s, body),
+  previewPiece: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null; slide: number }) =>
+    requestPreview("/v1/creative/renders/preview", s, body),
   approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),
   reels: (s: Session, campaign: string) => request<Reel[]>("GET", `/v1/creative/campaigns/${campaign}/reels`, s),
   createReel: (s: Session, source_render_id: string) =>

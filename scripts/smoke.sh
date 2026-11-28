@@ -35,4 +35,6 @@ check "mp_app: registro LLM y campañas sin DELETE/TRUNCATE; tablas globales de 
 check "mp_app: artefactos sin DELETE, verificaciones solo anexadas, cuota de proveedor sin DELETE"   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from information_schema.role_table_grants where grantee = '"'"'mp_app'"'"' and ((table_name in ('"'"'campaign_artifacts'"'"','"'"'llm_provider_usage'"'"') and privilege_type not in ('"'"'SELECT'"'"','"'"'INSERT'"'"','"'"'UPDATE'"'"')) or (table_name = '"'"'claim_checks'"'"' and privilege_type not in ('"'"'SELECT'"'"','"'"'INSERT'"'"')) or (table_name = '"'"'artifact_stale_refs'"'"' and privilege_type <> '"'"'SELECT'"'"'))" | grep -q "^0$"'
 check "RLS forzada en artefactos y verificaciones"   docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from pg_class where relname in ('"'"'campaign_artifacts'"'"','"'"'claim_checks'"'"') and relrowsecurity and relforcerowsecurity" | grep -q "^2$"'
 
+check "plantillas: la API exporta un PNG con el sandbox de Chromium activo" bash -c "docker compose exec -T api python - < docker/render_check.py"
+
 exit "$fail"

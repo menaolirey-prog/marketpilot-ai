@@ -15,7 +15,8 @@ from marketpilot.api.creative import _approved_piece, _file
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
-from marketpilot.creative import reel
+from marketpilot.creative import html_render as H
+from marketpilot.creative import motion, reel
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
 
@@ -23,7 +24,7 @@ router = APIRouter(prefix="/v1/creative")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
 Writer = Annotated[AccessContext, Depends(require(Action.CAMPAIGN_WRITE))]
 Approver = Annotated[AccessContext, Depends(require(Action.CAMPAIGN_APPROVE))]
-_STATUS = {"renderer_busy": 429, "insufficient_memory": 503, "ffmpeg_not_available": 503,
+_STATUS = {"renderer_busy": 429, "html_renderer_not_built": 503, "insufficient_memory": 503, "ffmpeg_not_available": 503,
            "render_timeout": 503, "render_failed": 500, "invalid_video": 500}  # fmt: skip
 
 
@@ -40,6 +41,25 @@ def _existing(request: Request, access: AccessContext, source: uuid.UUID) -> dic
     return None if found is None else {"reel_id": found, "replayed": True}
 
 
+SCENE = (1080, 1920)  # design canvas; the video is 720x1280
+
+
+def _scenes(
+    brand: R.Brand, template: str, texts: list[R.Slide], photo: bytes | None
+) -> list[tuple[bytes, bytes]]:
+    """Native 9:16 layers from the same approved text: background at 2x (smooth zoom) and text."""
+    layers: dict[str, list[bytes]] = {}
+    for layer, scale in (("bg", 4 / 3), ("fg", 2 / 3)):
+        with H.studio(brand, scale) as studio:
+            layers[layer] = [
+                studio.png(
+                    template, SCENE, slide, (i, len(texts)), photo if i == 1 else None, layer
+                )
+                for i, slide in enumerate(texts, 1)
+            ]
+    return list(zip(layers["bg"], layers["fg"], strict=True))
+
+
 @router.post("/reels", status_code=201)
 def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any]:
     """Idempotent per source render. Runs synchronously; only one render at a time."""
@@ -50,7 +70,8 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             slides = conn.execute(
                 text(
                     "SELECT p.campaign_id, p.artifact_id, p.brand_kit_id, p.piece_ref, p.slide_no, p.png, "
-                    "p.format, p.status, k.brand_name, k.background, k.text_color, k.accent, k.font "
+                    "p.format, p.status, p.template, p.photo_id, k.brand_name, k.background, k.text_color, "
+                    "k.accent, k.font, k.logo "
                     "FROM creative_pieces p JOIN brand_kits k ON k.id = p.brand_kit_id "
                     "WHERE p.render_id = :r ORDER BY p.slide_no"
                 ),
@@ -69,9 +90,18 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
         existing = _existing(request, access, body.source_render_id)
         if existing:
             return existing
+        photo = None
+        if first.photo_id is not None:
+            with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
+                photo = bytes(
+                    conn.execute(
+                        text("SELECT image FROM brand_photos WHERE id = :i"), {"i": first.photo_id}
+                    ).scalar_one()
+                )
         brand = R.Brand(
-            first.brand_name, first.background, first.text_color, first.accent, first.font
-        )
+            first.brand_name, first.background, first.text_color, first.accent, first.font,
+            bytes(first.logo) if first.logo is not None else None,
+        )  # fmt: skip
         try:
             texts = R.slides_for(
                 "carrusel", piece.get("headline") or piece.get("subject") or "",
@@ -80,9 +110,14 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             if len(texts) != len(slides):
                 raise fail(409, "content_changed")
             subtitles = [reel.subtitle_for(t) for t in texts]
-            video, duration_ms = reel.render_reel(
-                brand, [(bytes(s.png), sub) for s, sub in zip(slides, subtitles, strict=True)]
-            )
+            if first.template in H.TEMPLATES:
+                video, duration_ms = motion.render_motion_reel(
+                    _scenes(brand, first.template, texts, photo), subtitles
+                )
+            else:
+                video, duration_ms = reel.render_reel(
+                    brand, [(bytes(s.png), sub) for s, sub in zip(slides, subtitles, strict=True)]
+                )
         except R.RenderError as exc:
             raise fail(_STATUS.get(exc.code, 422), exc.code) from None
         storyboard = [
