@@ -5,7 +5,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Row, text
 
-from marketpilot.db.roles import APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE
+from marketpilot.db.roles import APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE, SCHEDULER_ROLE
 
 # Tablas SIN tenant_id permitidas explícitamente (globales). Cualquier otra tabla sin
 # tenant_id es una violación hasta que se añada aquí con una decisión consciente.
@@ -45,10 +45,13 @@ SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "creative_pieces": frozenset({"r", "a", "w"}),
     "creative_reels": frozenset({"r", "a", "w"}),
     "brand_photos": frozenset({"r", "a", "w"}),
+    "publications": frozenset({"r", "a", "w"}),
+    "publication_events": frozenset({"r", "a"}),
+    "automation_settings": frozenset({"r", "a", "w"}),
 }
 
 # Roles de confianza con políticas propias (nunca mezcladas con las de mp_app).
-TRUSTED_ROLES: frozenset[str] = frozenset({AUTH_ROLE, PROVISIONER_ROLE})
+TRUSTED_ROLES: frozenset[str] = frozenset({AUTH_ROLE, PROVISIONER_ROLE, SCHEDULER_ROLE})
 
 # Políticas EXACTAS por tabla y rol de confianza (órdenes permitidas).
 EXPECTED_ROLE_POLICIES: Mapping[str, Mapping[str, frozenset[str]]] = {
@@ -56,6 +59,7 @@ EXPECTED_ROLE_POLICIES: Mapping[str, Mapping[str, frozenset[str]]] = {
     "users": {AUTH_ROLE: frozenset({"r"}), PROVISIONER_ROLE: frozenset({"a"})},
     "memberships": {AUTH_ROLE: frozenset({"r"}), PROVISIONER_ROLE: frozenset({"a"})},
     "audit_log": {PROVISIONER_ROLE: frozenset({"a"})},
+    "publications": {SCHEDULER_ROLE: frozenset({"r"})},
 }
 
 # Privilegios EXACTOS por rol y tabla (mínimo privilegio).
@@ -90,6 +94,12 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "creative_pieces": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "creative_reels": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "brand_photos": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "publications": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "publication_events": frozenset({"SELECT", "INSERT"}),
+    "automation_settings": frozenset({"SELECT", "INSERT", "UPDATE"}),
+}
+EXPECTED_SCHEDULER_PRIVILEGES: Mapping[str, frozenset[str]] = {
+    "publications": frozenset({"SELECT"})
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),
@@ -123,6 +133,7 @@ EXPECTED_EXECUTE: Mapping[str, frozenset[str]] = {
     ),
     AUTH_ROLE: frozenset({"app_auth_issuer", "app_auth_subject"}),
     PROVISIONER_ROLE: frozenset(),
+    SCHEDULER_ROLE: frozenset(),
 }
 _AUTH_CONTEXT_FUNCTIONS = frozenset({"app_auth_issuer", "app_auth_subject"})
 _ACTOR_CONTEXT_FUNCTIONS = frozenset({"app_actor_user", "app_actor_role"})
@@ -319,9 +330,13 @@ def audit_app_privileges(
 
 def audit_trusted_role_privileges(conn: Connection) -> list[str]:
     """mp_auth (solo lectura) y mp_provisioner (solo INSERT): exactos en TODAS las tablas."""
-    return audit_role_privileges(
-        conn, AUTH_ROLE, EXPECTED_AUTH_PRIVILEGES, strict=True
-    ) + audit_role_privileges(conn, PROVISIONER_ROLE, EXPECTED_PROVISIONER_PRIVILEGES, strict=True)
+    return (
+        audit_role_privileges(conn, AUTH_ROLE, EXPECTED_AUTH_PRIVILEGES, strict=True)
+        + audit_role_privileges(
+            conn, PROVISIONER_ROLE, EXPECTED_PROVISIONER_PRIVILEGES, strict=True
+        )
+        + audit_role_privileges(conn, SCHEDULER_ROLE, EXPECTED_SCHEDULER_PRIVILEGES, strict=True)
+    )
 
 
 def audit_privileged_functions(conn: Connection) -> list[str]:

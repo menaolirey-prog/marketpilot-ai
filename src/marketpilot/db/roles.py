@@ -9,6 +9,8 @@ AUTH_ROLE = "mp_auth"
 PROVISIONER_ROLE = "mp_provisioner"
 # Worker de renderizado: lee SUS trabajos (RLS por empresa) y escribe archivos generados. Sin claves LLM.
 RENDERER_ROLE = "mp_renderer"
+# Cola de publicaciones: solo ve filas pendientes para saber qué empresa tiene trabajo.
+SCHEDULER_ROLE = "mp_scheduler"
 
 _ATTRIBUTES_SQL = text(
     "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication "
@@ -19,7 +21,7 @@ _MEMBERSHIP_SQL = text(
     "FROM pg_roles WHERE rolname IN (:owner, :migrator)"
 )
 # Roles de confianza con su propia credencial: la conexión principal de la API nunca debe usarlos.
-_NON_API_ROLES = (AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE)
+_NON_API_ROLES = (AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE, SCHEDULER_ROLE)
 
 
 def auth_role_problems(conn: Connection) -> list[str]:

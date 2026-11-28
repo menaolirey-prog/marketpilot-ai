@@ -1,0 +1,193 @@
+"""Editorial calendar: schedule approved pieces, reschedule, cancel, history and pause. DEMO only."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import AwareDatetime, BaseModel, ConfigDict
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from marketpilot.api.common import audit, engine_of, fail
+from marketpilot.auth.deps import AccessContext, require
+from marketpilot.auth.permissions import Action
+from marketpilot.db.tenancy import tenant_transaction
+from marketpilot.publishing.verify import approved_piece
+
+router = APIRouter(prefix="/v1/publications")
+Reader = Annotated[AccessContext, Depends(require(Action.READ))]
+Writer = Annotated[AccessContext, Depends(require(Action.CAMPAIGN_WRITE))]
+Manager = Annotated[AccessContext, Depends(require(Action.MEMBERS_MANAGE))]
+MAX_AHEAD = timedelta(days=365)
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ScheduleIn(_In):
+    render_id: uuid.UUID
+    channel: Literal["instagram", "facebook"]
+    scheduled_at: AwareDatetime
+
+
+class RescheduleIn(_In):
+    scheduled_at: AwareDatetime
+
+
+class PauseIn(_In):
+    paused: bool
+
+
+def _check_when(moment: datetime) -> None:
+    now = datetime.now(UTC)
+    if not now - timedelta(minutes=1) <= moment <= now + MAX_AHEAD:
+        raise fail(422, "invalid_schedule_time")
+
+
+@router.get("")
+def calendar(request: Request, access: Reader) -> dict[str, Any]:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        items = conn.execute(
+            text(
+                "SELECT p.id, p.campaign_id, c.name AS campaign_name, p.render_id, p.piece_ref, p.channel, "
+                "p.mode, p.status, p.scheduled_at, p.next_attempt_at, p.attempts, p.last_error, "
+                "p.external_ref, p.published_at, p.scheduled_by "
+                "FROM publications p JOIN campaigns c ON c.id = p.campaign_id "
+                "ORDER BY p.scheduled_at DESC LIMIT 200"
+            )
+        ).all()
+        # Only approved pieces of campaigns whose content is still approved can be scheduled.
+        ready = conn.execute(
+            text(
+                "SELECT p.render_id, p.campaign_id, c.name AS campaign_name, p.piece_ref, p.format, "
+                "p.template, count(*) AS slides FROM creative_pieces p JOIN campaigns c ON c.id = p.campaign_id "
+                "WHERE c.state = 'CONTENIDO_APROBADO' GROUP BY p.render_id, p.campaign_id, c.name, "
+                "p.piece_ref, p.format, p.template HAVING bool_and(p.status = 'aprobado') "
+                "ORDER BY c.name, p.format"
+            )
+        ).all()
+        paused = conn.execute(text("SELECT paused FROM automation_settings")).scalar_one_or_none()
+    return {
+        "items": [dict(r._mapping) for r in items],
+        "schedulable": [dict(r._mapping) for r in ready],
+        "paused": bool(paused),
+        "mode": "DEMO",
+        "worker_running": getattr(request.app.state, "publication_worker", None) is not None,
+    }
+
+
+@router.get("/{publication_id}/events")
+def history(publication_id: uuid.UUID, request: Request, access: Reader) -> list[dict[str, Any]]:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, event, detail, scheduled_at, attempts, actor_user_id, at "
+                "FROM publication_events WHERE publication_id = :i ORDER BY id"
+            ),
+            {"i": publication_id},
+        ).all()
+    if not rows:
+        raise fail(404, "publication_not_found")
+    return [dict(r._mapping) for r in rows]
+
+
+@router.post("", status_code=201)
+def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, Any]:
+    """Idempotent: the same piece and channel returns the existing publication."""
+    _check_when(body.scheduled_at)
+    engine = engine_of(request)
+    find = text(
+        "SELECT id FROM publications WHERE render_id = :r AND channel = :c "
+        "AND status IN ('programada', 'publicada')"
+    )
+    key = {"r": body.render_id, "c": body.channel}
+    try:
+        with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
+            piece = conn.execute(
+                text(
+                    "SELECT campaign_id, artifact_id, piece_ref, bool_and(status = 'aprobado') OVER () AS approved "
+                    "FROM creative_pieces WHERE render_id = :r LIMIT 1"
+                ),
+                {"r": body.render_id},
+            ).one_or_none()
+            if piece is None:
+                raise fail(404, "render_not_found")
+            if not piece.approved:
+                raise fail(409, "render_not_approved")
+            artifact, _ = approved_piece(conn, piece.campaign_id, piece.piece_ref)
+            if artifact.id != piece.artifact_id:
+                raise fail(409, "content_changed")
+            existing = conn.execute(find, key).scalar_one_or_none()
+            if existing is not None:
+                return {"id": existing, "replayed": True}
+            new_id = conn.execute(
+                text(
+                    "INSERT INTO publications (tenant_id, campaign_id, artifact_id, render_id, piece_ref, "
+                    "channel, scheduled_at, next_attempt_at, scheduled_by) "
+                    "VALUES (:t, :ca, :a, :r, :p, :c, :w, :w, :u) RETURNING id"
+                ),
+                {**key, "t": access.tenant_id, "ca": piece.campaign_id, "a": piece.artifact_id,
+                 "p": piece.piece_ref, "w": body.scheduled_at, "u": access.principal.user_id},
+            ).scalar_one()  # fmt: skip
+            audit(conn, access, request, "publication.scheduled", "publication", new_id)
+    except IntegrityError:
+        with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
+            existing = conn.execute(find, key).scalar_one_or_none()
+        if existing is None:
+            raise fail(409, "schedule_conflict") from None
+        return {"id": existing, "replayed": True}
+    return {"id": new_id, "replayed": False}
+
+
+def _pending(request: Request, access: AccessContext, publication_id: uuid.UUID, sql: str,
+             values: dict[str, Any], action: str) -> None:  # fmt: skip
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        status = conn.execute(
+            text("SELECT status FROM publications WHERE id = :i FOR UPDATE"), {"i": publication_id}
+        ).scalar_one_or_none()
+        if status is None:
+            raise fail(404, "publication_not_found")
+        if status != "programada":
+            raise fail(409, "publication_not_pending")
+        conn.execute(text(sql), {**values, "i": publication_id})
+        audit(conn, access, request, action, "publication", publication_id)
+
+
+@router.post("/{publication_id}/cancel")
+def cancel(publication_id: uuid.UUID, request: Request, access: Writer) -> dict[str, Any]:
+    _pending(request, access, publication_id,
+             "UPDATE publications SET status = 'cancelada' WHERE id = :i", {}, "publication.cancelled")  # fmt: skip
+    return {"id": publication_id, "status": "cancelada"}
+
+
+@router.post("/{publication_id}/reschedule")
+def reschedule(
+    publication_id: uuid.UUID, body: RescheduleIn, request: Request, access: Writer
+) -> dict[str, Any]:
+    _check_when(body.scheduled_at)
+    _pending(
+        request, access, publication_id,
+        "UPDATE publications SET scheduled_at = :w, next_attempt_at = :w, scheduled_by = :u WHERE id = :i",
+        {"w": body.scheduled_at, "u": access.principal.user_id}, "publication.rescheduled",
+    )  # fmt: skip
+    return {"id": publication_id, "status": "programada"}
+
+
+@router.put("/pause")
+def set_pause(body: PauseIn, request: Request, access: Manager) -> dict[str, Any]:
+    """General stop for this company's automated publishing."""
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        conn.execute(
+            text(
+                "INSERT INTO automation_settings (tenant_id, paused, updated_by) VALUES (:t, :p, :u) "
+                "ON CONFLICT (tenant_id) DO UPDATE SET paused = :p, updated_by = :u, updated_at = now()"
+            ),
+            {"t": access.tenant_id, "p": body.paused, "u": access.principal.user_id},
+        )
+        audit(
+            conn, access, request, "automation.paused" if body.paused else "automation.resumed",
+            "automation", access.tenant_id,
+        )  # fmt: skip
+    return {"paused": body.paused}

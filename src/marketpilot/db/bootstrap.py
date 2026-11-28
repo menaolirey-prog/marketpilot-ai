@@ -8,6 +8,7 @@ Uso:  python -m marketpilot.db.bootstrap
 Entorno: MARKETPILOT_ADMIN_DATABASE_URL, MP_APP_PASSWORD, MP_MIGRATOR_PASSWORD,
          MP_AUTH_PASSWORD, MP_PROVISIONER_PASSWORD, MP_RENDERER_PASSWORD (opcional: sin ella, el
          rol del worker de renderizado existe pero NO puede iniciar sesión),
+         MP_SCHEDULER_PASSWORD (opcional, igual: rol de la cola de publicaciones),
          MARKETPILOT_BOOTSTRAP_DATABASES (opcional, lista separada por comas).
 """
 
@@ -27,6 +28,7 @@ from marketpilot.db.roles import (
     OWNER_ROLE,
     PROVISIONER_ROLE,
     RENDERER_ROLE,
+    SCHEDULER_ROLE,
 )
 
 logger = logging.getLogger("marketpilot.bootstrap")
@@ -74,6 +76,7 @@ def _bootstrap_cluster(
     auth_password: str,
     provisioner_password: str,
     renderer_password: str | None = None,
+    scheduler_password: str | None = None,
 ) -> None:
     with conn.cursor() as cur:
         _ensure_role(cur, OWNER_ROLE, login=False)
@@ -89,6 +92,10 @@ def _bootstrap_cluster(
         _ensure_role(cur, RENDERER_ROLE, login=renderer_password is not None)
         if renderer_password is not None:
             _set_password(cur, RENDERER_ROLE, renderer_password)
+        # Cola de publicaciones: igual que el renderizador, con login solo con credencial propia.
+        _ensure_role(cur, SCHEDULER_ROLE, login=scheduler_password is not None)
+        if scheduler_password is not None:
+            _set_password(cur, SCHEDULER_ROLE, scheduler_password)
         # El migrador puede asumir mp_owner (SET ROLE) pero no hereda sus privilegios.
         cur.execute(
             sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
@@ -96,7 +103,7 @@ def _bootstrap_cluster(
             )
         )
         # mp_app, mp_auth, mp_provisioner y mp_renderer no pertenecen a ningún rol: se revoca toda membresía.
-        for role in (APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE):
+        for role in (APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE, SCHEDULER_ROLE):
             cur.execute(
                 "SELECT r.rolname FROM pg_auth_members m "
                 "JOIN pg_roles r ON r.oid = m.roleid JOIN pg_roles u ON u.oid = m.member "
@@ -116,13 +123,14 @@ def _bootstrap_database(admin_url: str, database: str) -> None:
         db = sql.Identifier(database)
         cur.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(db))
         cur.execute(
-            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}, {}, {}, {}").format(
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}, {}, {}, {}, {}").format(
                 db,
                 sql.Identifier(APP_ROLE),
                 sql.Identifier(MIGRATOR_ROLE),
                 sql.Identifier(AUTH_ROLE),
                 sql.Identifier(PROVISIONER_ROLE),
                 sql.Identifier(RENDERER_ROLE),
+                sql.Identifier(SCHEDULER_ROLE),
             )
         )
 
@@ -135,7 +143,7 @@ def _bootstrap_database(admin_url: str, database: str) -> None:
         cur.execute(sql.SQL("ALTER SCHEMA public OWNER TO {}").format(owner))
         cur.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
         cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(app))
-        for role in (AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE):
+        for role in (AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE, SCHEDULER_ROLE):
             cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(role)))
 
         # Bases ya inicializadas: pasar a mp_owner los objetos que no sean de extensiones.
@@ -199,7 +207,7 @@ def _bootstrap_database(admin_url: str, database: str) -> None:
         cur.execute("SELECT to_regclass('public.alembic_version') IS NOT NULL")
         row = cur.fetchone()
         if row is not None and row[0]:
-            for role in (APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE):
+            for role in (APP_ROLE, AUTH_ROLE, PROVISIONER_ROLE, RENDERER_ROLE, SCHEDULER_ROLE):
                 cur.execute(
                     sql.SQL("REVOKE ALL ON TABLE public.alembic_version FROM {}").format(
                         sql.Identifier(role)
@@ -216,6 +224,7 @@ def bootstrap_roles(
     databases: Sequence[str] | None = None,
     *,
     renderer_password: str | None = None,
+    scheduler_password: str | None = None,
 ) -> None:
     """Crea o corrige roles y privilegios. Idempotente. Cada rol tiene su propia credencial."""
     passwords = {
@@ -226,6 +235,8 @@ def bootstrap_roles(
     }
     if renderer_password is not None:
         passwords["MP_RENDERER_PASSWORD"] = renderer_password
+    if scheduler_password is not None:
+        passwords["MP_SCHEDULER_PASSWORD"] = scheduler_password
     for label, value in passwords.items():
         _check_password(label, value)
     if len(set(passwords.values())) != len(passwords):
@@ -245,6 +256,7 @@ def bootstrap_roles(
             auth_password,
             provisioner_password,
             renderer_password,
+            scheduler_password,
         )
     for database in targets:
         _bootstrap_database(admin_url, database)
@@ -259,6 +271,7 @@ def main() -> int:
     auth_pw = os.environ.get("MP_AUTH_PASSWORD", "")
     provisioner_pw = os.environ.get("MP_PROVISIONER_PASSWORD", "")
     renderer_pw = os.environ.get("MP_RENDERER_PASSWORD") or None
+    scheduler_pw = os.environ.get("MP_SCHEDULER_PASSWORD") or None
     if not admin_url:
         logger.error("Falta MARKETPILOT_ADMIN_DATABASE_URL")
         return 2
@@ -274,6 +287,7 @@ def main() -> int:
             provisioner_pw,
             [d for d in databases if d],
             renderer_password=renderer_pw,
+            scheduler_password=scheduler_pw,
         )
     except (ValueError, psycopg.Error) as exc:
         # No se imprime la URL ni las contraseñas.

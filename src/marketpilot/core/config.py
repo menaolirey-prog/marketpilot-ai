@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     database_url: SecretStr
     # Credencial del rol mp_auth (componente de confianza de la capa de autenticación).
     auth_database_url: SecretStr | None = None
+    # Rol mp_scheduler. Sin esta URL no arranca la cola de publicaciones.
+    scheduler_database_url: SecretStr | None = None
     # Lista permitida de emisores/audiencias (JSON en MARKETPILOT_OIDC_ISSUERS). Vacía = sin auth.
     oidc_issuers: tuple[OidcIssuer, ...] = ()
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
@@ -101,6 +103,15 @@ class Settings(BaseSettings):
             raise ValueError(f"database_url debe empezar por {_DB_SCHEME}")
         if _PLACEHOLDER in raw:
             raise ValueError("database_url contiene el marcador de posición; defina credenciales")
+        return value
+
+    @field_validator("scheduler_database_url")
+    @classmethod
+    def _validate_scheduler_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            raw = value.get_secret_value()
+            if not raw.startswith(_DB_SCHEME) or _PLACEHOLDER in raw:
+                raise ValueError("scheduler_database_url no es válida")
         return value
 
     @field_validator("auth_database_url")
