@@ -245,7 +245,8 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .publication p { margin: 0; }
 .publication-head { display: flex; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
 .publication .row > .field { display: grid; gap: 0.3rem; font-weight: 580; font-size: 0.86rem; flex: 0 1 18rem; }
-.agenda-day h3 { text-transform: capitalize; margin-top: var(--s4); }
+.agenda-day h3 { margin-top: var(--s4); }
+.agenda-day h3::first-letter { text-transform: uppercase; }
 
 /* agentes */
 .agent-list { padding-block: var(--s2); margin-bottom: var(--s5); }
