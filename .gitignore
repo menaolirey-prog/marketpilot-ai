@@ -27,3 +27,4 @@ Thumbs.db
 
 # Local Dex development profile (generated; contains fictitious passwords)
 .dev-oidc/
+src/marketpilot/creative/web/

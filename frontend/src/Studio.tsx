@@ -21,7 +21,13 @@ const FORMATS: [string, string][] = [
   ["carrusel", "Carrusel (5 láminas)"],
 ];
 const SHAPES: Record<string, [number, number]> = { post_cuadrado: [56, 56], post_vertical: [52, 65], anuncio_horizontal: [72, 38], carrusel: [56, 56] };
-const TEMPLATES: [string, string, string][] = [["banda", "Editorial clara", "mini-light"], ["marco", "Editorial oscura", "mini-dark"]];
+const TEMPLATES: [string, string, string][] = [
+  ["editorial", "Editorial premium", "mini-editorial"],
+  ["comercial", "Fotográfica comercial", "mini-comercial"],
+  ["minimal", "Minimalista corporativa", "mini-minimal"],
+];
+// Plantillas anteriores: ya no se ofrecen, pero sus piezas siguen en la galería.
+const OLD_TEMPLATES: Record<string, string> = { banda: "Editorial clara (anterior)", marco: "Editorial oscura (anterior)" };
 const FONTS = ["poppins", "inter", "montserrat", "lora", "playfairdisplay"];
 const formatLabel = (key: string) => FORMATS.find(([k]) => k === key)?.[1] ?? key;
 const EMPTY_KIT: BrandKitInput = { brand_name: "", background: "#fdfaf3", text_color: "#14213d", accent: "#d9480f", font: "poppins", logo_png_base64: null };
@@ -165,7 +171,7 @@ export function StudioView() {
   const [content, setContent] = useState<ContentPiece[]>([]);
   const [pieceRef, setPieceRef] = useState("");
   const [format, setFormat] = useState("post_cuadrado");
-  const [template, setTemplate] = useState("banda");
+  const [template, setTemplate] = useState("editorial");
   const [pieces, setPieces] = useState<CreativePiece[]>([]);
   const [photos, setPhotos] = useState<BrandPhoto[]>([]);
   const [photoId, setPhotoId] = useState("");
@@ -173,6 +179,7 @@ export function StudioView() {
   const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [preview, setPreview] = useState<{ key: string; url: string; slide: number; slides: number } | null>(null);
   const [tab, setTab] = useState<"piezas" | "marca" | "fotos">("piezas");
 
   const attempt = useCallback(async (label: string, work: () => Promise<void>, done?: string) => {
@@ -260,6 +267,17 @@ export function StudioView() {
       await run((s) => creative.render(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null }));
       await loadPieces(campaignId);
     }, "Piezas listas.");
+
+  // La vista previa solo vale para la selección con la que se pidió.
+  const previewKey = [tenant?.id, campaignId, pieceRef, format, template, photoId].join("|");
+  useEffect(() => () => {
+    if (preview) URL.revokeObjectURL(preview.url);
+  }, [preview]);
+  const showPreview = (slide: number) =>
+    attempt("preview", async () => {
+      const result = await run((s) => creative.previewPiece(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null, slide }));
+      setPreview({ key: previewKey, url: URL.createObjectURL(result.blob), slide, slides: result.slides });
+    });
 
   const download = (name: string, fetcher: (s: Session) => Promise<Blob>) =>
     attempt("download", async () => saveFile(await run(fetcher), name));
@@ -398,9 +416,31 @@ export function StudioView() {
           </p>
         ) : null}
         {canWrite ? (
-          <button type="button" className="btn btn-primary" disabled={!!busy || !activeKit || !pieceRef} onClick={() => void generate()}>
-            {busy === "png" ? "Generando…" : "Generar PNG"}
-          </button>
+          <>
+            <div className="row wrap">
+              <button type="button" className="btn" disabled={!!busy || !activeKit || !pieceRef} onClick={() => void showPreview(1)}>
+                {busy === "preview" ? "Preparando vista previa…" : "Vista previa"}
+              </button>
+              <button type="button" className="btn btn-primary" disabled={!!busy || !activeKit || !pieceRef} onClick={() => void generate()}>
+                {busy === "png" ? "Generando…" : "Generar PNG"}
+              </button>
+            </div>
+            {preview && preview.key === previewKey ? (
+              <figure className="preview">
+                <img src={preview.url} alt={`Vista previa: lámina ${preview.slide} de ${preview.slides}`} />
+                <figcaption className="row wrap">
+                  <span className="muted small">Vista previa a media resolución; no se guarda.</span>
+                  {preview.slides > 1 ? (
+                    <>
+                      <button type="button" className="btn small" disabled={!!busy || preview.slide <= 1} onClick={() => void showPreview(preview.slide - 1)}>Anterior</button>
+                      <span className="small" role="status">Lámina {preview.slide} de {preview.slides}</span>
+                      <button type="button" className="btn small" disabled={!!busy || preview.slide >= preview.slides} onClick={() => void showPreview(preview.slide + 1)}>Siguiente</button>
+                    </>
+                  ) : null}
+                </figcaption>
+              </figure>
+            ) : null}
+          </>
         ) : null}
       </article> : null}
 
@@ -413,7 +453,7 @@ export function StudioView() {
             const reel = reels.find((r) => r.source_render_id === first.render_id);
             return (
               <section key={first.render_id} className="render-group" aria-label={formatLabel(first.format)}>
-                <h4>{formatLabel(first.format)} · {first.piece_ref} · {TEMPLATES.find(([k]) => k === first.template)?.[1] ?? first.template} <StatusBadge status={first.status} /></h4>
+                <h4>{formatLabel(first.format)} · {first.piece_ref} · {TEMPLATES.find(([k]) => k === first.template)?.[1] ?? OLD_TEMPLATES[first.template] ?? first.template} <StatusBadge status={first.status} /></h4>
                 <div className="gallery">
                   {group.map((p) => (
                     <figure key={p.id}>

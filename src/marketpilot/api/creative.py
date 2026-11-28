@@ -19,6 +19,7 @@ from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
 from marketpilot.campaigns.service import CampaignService
+from marketpilot.creative import html_render as H
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
 
@@ -46,8 +47,12 @@ class RenderIn(_In):
     campaign_id: uuid.UUID
     piece_ref: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,40}$")]
     format: Literal["post_cuadrado", "post_vertical", "anuncio_horizontal", "carrusel"]
-    template: Literal["banda", "marco"] = "banda"
+    template: Literal["editorial", "comercial", "minimal", "banda", "marco"] = "banda"
     photo_id: uuid.UUID | None = None
+
+
+class PreviewIn(RenderIn):
+    slide: Annotated[int, Field(ge=1, le=5)] = 1
 
 
 class PhotoIn(_In):
@@ -265,6 +270,8 @@ def _images(
             fmt, piece.get("headline") or piece.get("subject") or "", piece.get("body", ""),
             piece.get("cta", ""),
         )  # fmt: skip
+        if template in H.TEMPLATES:
+            return _html_images(brand, slides, fmt, template, photo)
         return [
             R.render(
                 brand,
@@ -277,7 +284,97 @@ def _images(
             for i, s in enumerate(slides, 1)
         ]
     except R.RenderError as exc:
-        raise fail(422, exc.code) from None
+        raise fail(_RENDER_STATUS.get(exc.code, 422), exc.code) from None
+
+
+_RENDER_STATUS = {"renderer_busy": 429, "insufficient_memory": 503,
+                  "html_renderer_not_built": 503, "render_failed": 500}  # fmt: skip
+MAX_PNG_BYTES = 3 * 1024 * 1024  # same limit as the database constraint
+PREVIEW_SCALE = 0.5
+
+
+def _html_images(
+    brand: R.Brand,
+    slides: list[R.Slide],
+    fmt: str,
+    template: str,
+    photo: bytes | None,
+    only: int | None = None,
+    scale: float = 1.0,
+) -> list[bytes]:
+    with H.studio(brand, scale) as studio:
+        return [
+            R.within_limit(
+                studio.png(
+                    template,
+                    R.SIZES[fmt],
+                    slide,
+                    (i, len(slides)) if fmt == "carrusel" else None,
+                    photo if i == 1 else None,
+                ),
+                MAX_PNG_BYTES,
+            )
+            for i, slide in enumerate(slides, 1)
+            if only is None or i == only
+        ]
+
+
+def _approved_inputs(
+    body: RenderIn, request: Request, access: AccessContext
+) -> tuple[Any, dict[str, Any], Any, bytes | None]:
+    """Approved content, approved brand kit and (optional) approved photo of this tenant."""
+    engine = engine_of(request)
+    with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
+        artifact, piece = _approved_piece(conn, body.campaign_id, body.piece_ref)
+        kit = conn.execute(
+            text(
+                "SELECT id, brand_name, background, text_color, accent, font, logo FROM brand_kits "
+                "WHERE status = 'aprobado' ORDER BY version_no DESC LIMIT 1"
+            )
+        ).one_or_none()
+    if kit is None:
+        raise fail(409, "brand_kit_not_approved")
+    photo = None
+    if body.photo_id is not None:
+        with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
+            row = conn.execute(
+                text("SELECT image, status FROM brand_photos WHERE id = :i"),
+                {"i": body.photo_id},
+            ).one_or_none()
+        if row is None:
+            raise fail(404, "photo_not_found")
+        if row.status != "aprobado":
+            raise fail(409, "photo_not_approved")
+        photo = bytes(row.image)
+    return artifact, piece, kit, photo
+
+
+@router.post("/renders/preview")
+def preview_render(body: PreviewIn, request: Request, access: Writer) -> Response:
+    """One slide at half size with the same approved inputs as the final render. Nothing is stored."""
+    limiter: AgentLimiter = request.app.state.agent_limiter
+    with limiter.slot(access.tenant_id, access.principal.user_id):
+        _, piece, kit, photo = _approved_inputs(body, request, access)
+        logo = bytes(kit.logo) if kit.logo is not None else None
+        brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
+        try:
+            slides = R.slides_for(
+                body.format, piece.get("headline") or piece.get("subject") or "",
+                piece.get("body", ""), piece.get("cta", ""),
+            )  # fmt: skip
+            if body.slide > len(slides):
+                raise R.RenderError("slide_out_of_range")
+            if body.template in H.TEMPLATES:
+                png = _html_images(
+                    brand, slides, body.format, body.template, photo, body.slide, PREVIEW_SCALE
+                )[0]
+            else:
+                png = _images(kit, piece, body.format, body.template, photo)[body.slide - 1]
+        except R.RenderError as exc:
+            raise fail(_RENDER_STATUS.get(exc.code, 422), exc.code) from None
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+               "X-Slide-Count": str(len(slides))}  # fmt: skip
+    return Response(png, media_type="image/png", headers=headers)
 
 
 @router.post("/renders", status_code=201)
@@ -286,28 +383,7 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
     limiter: AgentLimiter = request.app.state.agent_limiter
     engine = engine_of(request)
     with limiter.slot(access.tenant_id, access.principal.user_id):
-        with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
-            artifact, piece = _approved_piece(conn, body.campaign_id, body.piece_ref)
-            kit = conn.execute(
-                text(
-                    "SELECT id, brand_name, background, text_color, accent, font, logo FROM brand_kits "
-                    "WHERE status = 'aprobado' ORDER BY version_no DESC LIMIT 1"
-                )
-            ).one_or_none()
-        if kit is None:
-            raise fail(409, "brand_kit_not_approved")
-        photo = None
-        if body.photo_id is not None:
-            with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
-                row = conn.execute(
-                    text("SELECT image, status FROM brand_photos WHERE id = :i"),
-                    {"i": body.photo_id},
-                ).one_or_none()
-            if row is None:
-                raise fail(404, "photo_not_found")
-            if row.status != "aprobado":
-                raise fail(409, "photo_not_approved")
-            photo = bytes(row.image)
+        artifact, piece, kit, photo = _approved_inputs(body, request, access)
         key = {
             "a": artifact.id,
             "k": kit.id,

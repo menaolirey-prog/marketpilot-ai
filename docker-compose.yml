@@ -59,6 +59,13 @@ services:
   api:
     build: .
     <<: *hardened
+    # El perfil oficial de Playwright (el de Docker más espacios de usuario) permite que Chromium
+    # use su propio sandbox sin capacidades ni privilegios adicionales.
+    security_opt: ["no-new-privileges:true", "seccomp=./docker/seccomp/chromium.json"]
+    # Techo de recursos: un render a la vez (Chromium + FFmpeg) sin acaparar la máquina.
+    mem_limit: 1200m
+    cpus: 2.0
+    pids_limit: 300
     environment:
       MARKETPILOT_ENV: development
       MARKETPILOT_DATABASE_URL: postgresql+psycopg://mp_app:${MP_APP_PASSWORD:?}@db:5432/${POSTGRES_DB}
