@@ -1,3 +1,4 @@
+import { StrategyEditor } from "./StrategyEditor";
 import { useCallback, useEffect, useState } from "react";
 import {
   campaigns,
@@ -68,7 +69,12 @@ function GenerationInfo({ a }: { a: Artifact }) {
   return (
     <p className="muted small">
       Versión {a.version_no} · <span className={`badge state-${a.status === "aprobado" ? "vigente" : a.status === "reemplazado" ? "sustituida" : "borrador"}`}>{STATUS_LABEL[a.status]}</span>{" "}
-      · {a.source === "human_edit" ? "corrección humana" : `generado por ${a.provider ?? "—"} / ${a.model ?? "—"}`}
+      · {a.source === "human_edit" ? `edición humana (usuario ${a.created_by?.slice(0, 8) ?? "—"})` : `generado por ${a.provider ?? "—"} / ${a.model ?? "—"}`}
+      {a.kind === "strategy" && a.latest_check ? (
+        <span className={`badge ${a.latest_check.result === "PASA" ? "state-vigente" : "state-vencida"}`}>
+          Verificador: {a.latest_check.result}
+        </span>
+      ) : null}
       {a.simulated ? <span className="badge state-demo"> Simulado</span> : null}
       {a.run ? ` · ${((a.run.tokens_in ?? 0) + (a.run.tokens_out ?? 0)).toLocaleString("es")} tokens · costo estimado ${a.run.cost_estimate ?? "—"} ${a.run.currency ?? ""}` : null}
       {a.needs_revalidation ? <span className="badge state-vencida"> Requiere revalidación ({a.stale_reasons.map((r) => REASON_LABEL[r] ?? r).join(", ")})</span> : null}
@@ -379,6 +385,7 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editingStrategy, setEditingStrategy] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
   const load = useCallback(async () => {
@@ -406,8 +413,30 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
           {notice}
         </p>
       ) : null}
-      {strategy ? (
-        <StrategyView a={strategy} refs={campaign.kb_refs} currency={campaign.budget_currency} />
+      {strategy && editingStrategy ? (
+        <StrategyEditor
+          key={strategy.id}
+          campaign={campaign}
+          a={strategy}
+          onCancel={() => setEditingStrategy(false)}
+          onSaved={(msg) => {
+            setEditingStrategy(false);
+            setNotice(msg);
+            void load();
+            onChanged();
+          }}
+        />
+      ) : strategy ? (
+        <>
+          {canWrite && campaign.state === "ESTRATEGIA_EN_REVISION" ? (
+            <div className="row">
+              <button type="button" className="btn" onClick={() => { setNotice(null); setEditingStrategy(true); }}>
+                Editar estrategia
+              </button>
+            </div>
+          ) : null}
+          <StrategyView a={strategy} refs={campaign.kb_refs} currency={campaign.budget_currency} />
+        </>
       ) : (
         <p className="muted">La estrategia se generará al enviar el brief.</p>
       )}
@@ -446,7 +475,7 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
               {items.map((a) => (
                 <li key={a.id}>
                   {a.kind === "strategy" ? "Estrategia" : "Contenido"} v{a.version_no} · {STATUS_LABEL[a.status]} ·{" "}
-                  {a.source === "human_edit" ? "corrección humana" : `${a.provider}/${a.model}`} · {new Date(a.created_at).toLocaleString("es")}
+                  {a.source === "human_edit" ? `edición humana (usuario ${a.created_by?.slice(0, 8) ?? "—"})` : `${a.provider}/${a.model}`} · {new Date(a.created_at).toLocaleString("es")}
                   {a.latest_check ? <span className={`badge ${a.latest_check.result === "PASA" ? "state-vigente" : "state-vencida"}`}> {a.latest_check.result}</span> : null}
                   {a.needs_revalidation ? <span className="badge state-vencida"> Revalidar</span> : null}
                 </li>

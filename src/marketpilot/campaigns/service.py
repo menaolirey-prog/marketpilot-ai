@@ -25,7 +25,7 @@ from marketpilot.agentic.trace import Trace, llm_mode
 from marketpilot.agents import content as content_agent
 from marketpilot.agents import strategy as strategy_agent
 from marketpilot.agents.context import AgentContext, CampaignBrief, load_facts
-from marketpilot.agents.schemas import ContentBundle
+from marketpilot.agents.schemas import ContentBundle, StrategyPlan
 from marketpilot.campaigns.machine import (
     GENERATIVE_STATES,
     MAX_RETRIES,
@@ -105,6 +105,15 @@ _FEEDBACK_FOR = MappingProxyType(
         "content": Command.REQUEST_CONTENT_CHANGES.value,
     }
 )
+
+
+class StrategyBlocked(Exception):
+    """A human strategy edit that does not pass the commercial verifier. Nothing is stored."""
+
+    def __init__(self, problems: list[str], findings: list[dict[str, str]]) -> None:
+        super().__init__("strategy_blocked")
+        self.problems = problems
+        self.findings = findings
 
 
 class _ClaimsBlocked(Exception):
@@ -342,6 +351,17 @@ class CampaignService:
                 self._insert_check(conn, approving, result, "approval")
             elif command == Command.APPROVE_STRATEGY:
                 approving = self._latest_artifact(conn, campaign_id, "strategy", "borrador")
+                if approving is not None and approving.source == "human_edit":
+                    # Verificado de nuevo al aprobar: la base de conocimiento pudo cambiar.
+                    try:
+                        self._strategy_problems(
+                            conn,
+                            c,
+                            StrategyPlan.model_validate(approving.body),
+                            approving.kb_snapshot_no,
+                        )
+                    except StrategyBlocked:
+                        raise CampaignError(409, "claims_blocked") from None
             self._transition(
                 conn, c, rule.to_state, command, f"user:{actor.user_id}", key, payload,
                 submitted_by=actor.user_id if command == Command.SUBMIT_BRIEF else None,
@@ -464,6 +484,64 @@ class CampaignService:
                 return self._store_artifact(
                     conn, c, "content", bundle, None, snapshot, created_by=actor.user_id
                 )
+        except DBAPIError as exc:
+            raise translate_db_error(exc) from exc
+
+    def _strategy_problems(
+        self, conn: Connection, c: Any, plan: StrategyPlan, snapshot: int
+    ) -> None:
+        """Same rules as for the agent's output, against the campaign's authorised knowledge."""
+        ctx = self._context(conn, c, snapshot, "strategy")
+        problems = strategy_agent.check(plan, ctx)
+        if problems:
+            raise StrategyBlocked(
+                problems,
+                strategy_agent.claim_findings(plan, ctx)
+                + strategy_agent.figure_findings(plan, ctx),
+            )
+
+    def edit_strategy(
+        self,
+        tenant_id: uuid.UUID,
+        actor: Actor,
+        campaign_id: uuid.UUID,
+        body: dict[str, Any],
+        expected_version: int,
+        base_version_no: int,
+        record: Callable[[Connection, uuid.UUID], None],
+    ) -> uuid.UUID:
+        """Human edit of the strategy under review: a new verified `human_edit` version that stays
+        pending. No language model is called and the campaign state does not change."""
+        try:
+            with tenant_transaction(self._engine, tenant_id, actor) as conn:
+                if actor.role == "viewer":
+                    raise CampaignError(403, "insufficient_role")
+                c = self._lock(conn, campaign_id)
+                if c.state != State.ESTRATEGIA_EN_REVISION:
+                    raise CampaignError(409, "strategy_not_editable")
+                if c.row_version != expected_version:
+                    raise CampaignError(409, "stale_version")
+                latest = self._latest_artifact(conn, campaign_id, "strategy")
+                if latest is None or latest.version_no != base_version_no:
+                    raise CampaignError(409, "stale_version")
+                try:
+                    plan = StrategyPlan.model_validate(body)
+                except ValidationError:
+                    raise CampaignError(422, "invalid_strategy") from None
+                snapshot = self._current_snapshot(conn, campaign_id)
+                self._strategy_problems(conn, c, plan, snapshot)
+                artifact_id = self._store_artifact(
+                    conn, c, "strategy", plan, None, snapshot, created_by=actor.user_id
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO claim_checks (tenant_id, campaign_id, artifact_id, result, reason, findings, "
+                        "verifier_version) VALUES (:t, :c, :a, 'PASA', 'manual', '[]'::jsonb, :v)"
+                    ),
+                    {"t": tenant_id, "c": campaign_id, "a": artifact_id, "v": VERIFIER_VERSION},
+                )
+                record(conn, artifact_id)
+                return artifact_id
         except DBAPIError as exc:
             raise translate_db_error(exc) from exc
 

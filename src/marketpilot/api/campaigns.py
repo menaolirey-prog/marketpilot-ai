@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import Connection, text
 
@@ -16,7 +16,12 @@ from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action, can
 from marketpilot.campaigns.machine import MAX_RETRIES, Command, State, user_commands_for
-from marketpilot.campaigns.service import BriefFields, CampaignError, CampaignService
+from marketpilot.campaigns.service import (
+    BriefFields,
+    CampaignError,
+    CampaignService,
+    StrategyBlocked,
+)
 from marketpilot.db.tenancy import tenant_transaction
 
 router = APIRouter(prefix="/v1/campaigns")
@@ -426,6 +431,43 @@ def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) 
 
 @router.get("/{campaign_id}/artifacts", response_model=ArtifactsOut)
 def list_artifacts(campaign_id: uuid.UUID, request: Request, access: Reader) -> ArtifactsOut:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        return _artifacts(conn, campaign_id, access)
+
+
+class StrategyEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0)
+    base_version_no: int = Field(ge=1)
+    body: dict[str, Any]
+
+
+@router.put("/{campaign_id}/strategy", response_model=ArtifactsOut)
+def edit_strategy(
+    campaign_id: uuid.UUID, body: StrategyEditIn, request: Request, access: Writer
+) -> ArtifactsOut:
+    """Human edit of the strategy under review. Verified, versioned, audited; still needs approval."""
+
+    def record(conn: Connection, artifact_id: uuid.UUID) -> None:
+        audit(conn, access, request, "campaign.strategy_edited", "campaign_artifact", artifact_id)
+
+    try:
+        _service(request).edit_strategy(
+            access.tenant_id, access.actor, campaign_id, body.body,
+            body.expected_version, body.base_version_no, record,
+        )  # fmt: skip
+    except StrategyBlocked as blocked:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "strategy_blocked",
+                "problems": blocked.problems,
+                "findings": blocked.findings,
+            },
+        ) from None
+    except CampaignError as exc:
+        raise _http(exc) from exc
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
         return _artifacts(conn, campaign_id, access)
 
