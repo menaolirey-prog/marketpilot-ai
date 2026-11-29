@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { fitPiece } from "./fit";
 import { Piece, type PieceData } from "./Piece";
 import "./piece.css";
+import "./visual.css";
 
 declare global {
   interface Window {

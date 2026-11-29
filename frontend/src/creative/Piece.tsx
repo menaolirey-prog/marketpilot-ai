@@ -1,11 +1,12 @@
 // Plantillas de piezas publicitarias. Se dibujan en un lienzo de 1080 px de ancho (reel: 1080×1920);
 // el exportador cambia solo la escala. El texto llega de contenido aprobado y nunca se reescribe.
 import type { CSSProperties } from "react";
+import { Visual } from "./Visual";
 
 export type Layer = "all" | "bg" | "fg";
 
 export type PieceData = {
-  template: "editorial" | "comercial" | "minimal";
+  template: "editorial" | "comercial" | "minimal" | "infografica";
   width: number;
   height: number;
   brand: { name: string; background: string; text: string; accent: string; onAccent: string; logo: string | null };
@@ -46,13 +47,17 @@ export function Piece({ d }: { d: PieceData }) {
     "--paper": d.brand.background, "--ink": d.brand.text, "--accent": d.brand.accent, "--on-accent": d.brand.onAccent,
   } as CSSProperties;
   return (
-    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.photo ? " has-photo" : ""}`} style={style}>
+    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.photo && d.template !== "infografica" ? " has-photo" : ""}`} style={style}>
       <div className="bg">
-        {d.photo ? <img className="photo" src={d.photo} alt="" /> : null}
+        {d.photo && d.template !== "infografica" ? <img className="photo" src={d.photo} alt="" /> : null}
         <i className="shape-a" />
         <i className="shape-b" />
         {d.number && variant !== "cover" && variant !== "closing" ? <span className="ghost">{String(d.number[0]).padStart(2, "0")}</span> : null}
       </div>
+      {d.template === "infografica" ? (
+        <Visual headline={headline} body={body} cta={cta} variant={variant} shape={shape} mark={<Mark d={d} />} photo={d.photo} linked={linked}
+          folio={d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null} />
+      ) : (
       <div className="fg">
         <header><Mark d={d} /></header>
         <main data-fit="">
@@ -65,6 +70,7 @@ export function Piece({ d }: { d: PieceData }) {
           {d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null}
         </footer>
       </div>
+      )}
     </div>
   );
 }

@@ -47,7 +47,9 @@ class RenderIn(_In):
     campaign_id: uuid.UUID
     piece_ref: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,40}$")]
     format: Literal["post_cuadrado", "post_vertical", "anuncio_horizontal", "carrusel"]
-    template: Literal["editorial", "comercial", "minimal", "banda", "marco"] = "banda"
+    template: Literal["infografica", "editorial", "comercial", "minimal", "banda", "marco"] = (
+        "banda"
+    )
     photo_id: uuid.UUID | None = None
 
 

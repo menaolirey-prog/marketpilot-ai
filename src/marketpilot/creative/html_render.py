@@ -27,7 +27,7 @@ from marketpilot.creative.render import (
 )
 
 WEB_DIR = Path(__file__).parent / "web"
-TEMPLATES = frozenset({"editorial", "comercial", "minimal"})
+TEMPLATES = frozenset({"editorial", "comercial", "minimal", "infografica"})
 MIN_AVAILABLE_MB = 350
 WAIT_SECONDS = 60
 _LOCK = threading.Lock()
