@@ -44,6 +44,14 @@ def test_edit_is_verified_versioned_and_pending(call: Caller, world: Cast, admin
     assert blocked.status_code == 422 and blocked.json()["detail"]["code"] == "strategy_blocked"
     assert latest(artifacts(call, "editor1", tenant, d["id"]), "strategy")["id"] == original["id"]
 
+    facts = [*edited["verified_facts"]]
+    invented = {
+        **edited,
+        "verified_facts": [{**facts[0], "statement": "Texto inventado"}, *facts[1:]],
+    }
+    rejected = put("admin1", invented, original["version_no"])
+    assert rejected.json()["detail"]["problems"] == ["hecho_verificado_modificado"]
+
     saved = put("admin1", edited, original["version_no"])
     assert saved.status_code == 200, saved.text
     new = latest(artifacts(call, "editor1", tenant, d["id"]), "strategy")

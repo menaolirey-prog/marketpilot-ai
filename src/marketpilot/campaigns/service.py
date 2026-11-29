@@ -528,6 +528,13 @@ class CampaignService:
                     plan = StrategyPlan.model_validate(body)
                 except ValidationError:
                     raise CampaignError(422, "invalid_strategy") from None
+                # El texto de un «hecho verificado» no lo cubre el verificador: no se reescribe ni se añade.
+                known = {
+                    (f.get("statement"), f.get("kb_version_id"))
+                    for f in latest.body.get("verified_facts", [])
+                }
+                if any((f.statement, f.kb_version_id) not in known for f in plan.verified_facts):
+                    raise StrategyBlocked(["hecho_verificado_modificado"], [])
                 snapshot = self._current_snapshot(conn, campaign_id)
                 self._strategy_problems(conn, c, plan, snapshot)
                 artifact_id = self._store_artifact(

@@ -10,6 +10,7 @@ const PROBLEM: Record<string, string> = {
   hecho_sin_fuente_autorizada: "Hecho sin fuente autorizada",
   mensaje_con_fuente_no_autorizada: "Mensaje con una fuente no autorizada",
   presupuesto_inventado: "Presupuesto que no figura en el brief",
+  hecho_verificado_modificado: "Los hechos verificados no se pueden reescribir ni añadir",
 };
 
 const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -27,8 +28,8 @@ type Column = { key: string; label: string; long?: boolean; fixed?: boolean };
 type Item = Record<string, unknown>;
 
 /** Lista editable de elementos con los mismos campos (segmentos, mensajes, canales, indicadores…). */
-function Items({ title, columns, items, onChange, blank, max, min = 0 }: {
-  title: string; columns: Column[]; items: Item[]; onChange: (items: Item[]) => void; blank?: () => Item; max?: number; min?: number;
+function Items({ title, columns, items, onChange, blank, max, min = 0, removable = Boolean(blank) }: {
+  title: string; columns: Column[]; items: Item[]; onChange: (items: Item[]) => void; blank?: () => Item; max?: number; min?: number; removable?: boolean;
 }) {
   const set = (index: number, key: string, value: unknown) => onChange(items.map((it, i) => (i === index ? { ...it, [key]: value } : it)));
   return (
@@ -48,7 +49,7 @@ function Items({ title, columns, items, onChange, blank, max, min = 0 }: {
               <label key={c.key}>{c.label}<input value={text} maxLength={160} onChange={(e) => change(e.target.value)} /></label>
             );
           })}
-          {blank && items.length > min ? (
+          {removable && items.length > min ? (
             <button type="button" className="btn btn-quiet small" onClick={() => onChange(items.filter((_, i) => i !== index))}>Quitar</button>
           ) : null}
         </div>
@@ -130,7 +131,7 @@ export function StrategyEditor({ campaign, a, onSaved, onCancel }: {
         blank={() => ({ statement: "", how_to_validate: "" })}
         columns={[{ key: "statement", label: "Hipótesis", long: true }, { key: "how_to_validate", label: "Cómo validarla", long: true }]} />
       <Items title="Hechos verificados (con su fuente; se pueden quitar)" items={plan.verified_facts} onChange={list("verified_facts")}
-        blank={undefined} columns={[{ key: "statement", label: "Hecho", long: true }]} />
+        removable columns={[{ key: "statement", label: "Hecho", fixed: true }]} />
       <Area label="Recomendaciones, casos ilustrativos y llamada a la acción (una por línea)" value={text.recommendations} onChange={(v) => setText({ ...text, recommendations: v })} rows={6} />
       <Area label="Pendientes de definición (uno por línea)" value={text.missing_information} onChange={(v) => setText({ ...text, missing_information: v })} rows={6} />
       <Area label="Supuestos (uno por línea)" value={text.assumptions} onChange={(v) => setText({ ...text, assumptions: v })} />
