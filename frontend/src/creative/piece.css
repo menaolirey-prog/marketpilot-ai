@@ -163,3 +163,8 @@
 .t-minimal.has-photo.s-square main { margin-top: 260px; }
 .piece.s-square.has-photo .cta { padding-block: 20px; }
 .t-editorial.has-photo .mark-name { background: #fff; color: #111; padding: 14px 20px; }
+/* direcciones web enteras; en el cierre van en su propia línea y a menor tamaño */
+.piece .url { white-space: nowrap; }
+.piece.v-closing h1 .url { display: block; font-size: 0.66em; letter-spacing: -0.01em; margin-top: 0.35em; }
+/* la placa del logotipo no invade el filete de cabecera */
+.t-editorial.v-closing .mark-logo img, .t-editorial.v-ink .mark-logo img { max-height: 80px; }

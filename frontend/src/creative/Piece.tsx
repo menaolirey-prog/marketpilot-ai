@@ -27,6 +27,11 @@ export function variantOf(d: PieceData): Variant {
   return "single";
 }
 
+/** Las direcciones web nunca se parten entre líneas: si no caben, el ajuste reduce la tipografía. */
+function linked(text: string) {
+  return text.split(/(https?:\/\/\S+)/).map((part, i) => (i % 2 ? <span key={i} className="url">{part}</span> : part));
+}
+
 function Mark({ d }: { d: PieceData }) {
   const { logo, name } = d.brand;
   return logo ? <span className="mark mark-logo"><img src={logo} alt="" /></span> : <span className="mark mark-name">{name}</span>;
@@ -51,12 +56,12 @@ export function Piece({ d }: { d: PieceData }) {
       <div className="fg">
         <header><Mark d={d} /></header>
         <main data-fit="">
-          {headline ? <h1>{headline}</h1> : null}
-          {body ? <p className="body">{body}</p> : null}
-          {variant === "closing" ? <h1>{cta}</h1> : null}
+          {headline ? <h1>{linked(headline)}</h1> : null}
+          {body ? <p className="body">{linked(body)}</p> : null}
+          {variant === "closing" ? <h1>{linked(cta)}</h1> : null}
         </main>
         <footer>
-          {cta && variant !== "closing" ? <span className="cta">{cta}</span> : <span />}
+          {cta && variant !== "closing" ? <span className="cta">{linked(cta)}</span> : <span />}
           {d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null}
         </footer>
       </div>
