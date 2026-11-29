@@ -50,6 +50,22 @@ def test_text_that_does_not_fit_is_rejected_never_cut() -> None:
         studio.png("editorial", (1080, 1080), R.Slide("T", "palabra " * 500, "Ver"))
 
 
+@pytest.mark.parametrize("template", sorted(H.TEMPLATES))
+def test_a_web_address_is_never_split_across_lines(template: str) -> None:
+    cta = "Conozca más en https://www.example.invalid/programas/"
+    with H.studio(BRAND, 0.5) as studio:
+        for slide, size in (
+            (R.Slide(cta=cta), (1080, 1350)),
+            (R.Slide("Título", "", cta), (1200, 628)),
+        ):
+            studio.png(template, size, slide)
+            lines, overflow = studio.page.evaluate(
+                "() => { const u = document.querySelector('.url'); const r = u.getBoundingClientRect(); "
+                "return [Math.round(r.height / parseFloat(getComputedStyle(u).lineHeight)), r.right - window.innerWidth]; }"
+            )
+            assert lines <= 1 and overflow <= 0
+
+
 def test_markup_in_approved_text_is_drawn_as_text() -> None:
     with H.studio(BRAND, 0.5) as studio:
         studio.png("minimal", (1080, 1080), R.Slide("<img src=x> <b>hola</b>"))
