@@ -509,6 +509,17 @@ const CREATIVE_MESSAGES: Record<string, string> = {
   render_not_approved: "La pieza necesita la aprobación de otra persona.",
   invalid_strategy: "Hay campos vacíos o demasiado largos en la estrategia.",
   strategy_not_editable: "La estrategia solo se puede editar mientras está en revisión.",
+  images_not_configured: "Cloudflare no está configurado en el servidor.",
+  free_plan_not_confirmed: "Falta confirmar que la cuenta usa el plan gratuito.",
+  image_daily_limit: "Se alcanzó el límite diario de imágenes.",
+  daily_quota_exhausted: "Cloudflare indica que la cuota gratuita de hoy está agotada.",
+  invalid_credentials: "Cloudflare no aceptó las credenciales.",
+  paid_plan_required: "El modelo exigiría un plan de pago: no se genera.",
+  provider_busy: "Cloudflare no tiene capacidad ahora. Inténtalo más tarde.",
+  provider_rate_limited: "Cloudflare limitó las solicitudes. Espera un momento.",
+  provider_error: "Cloudflare no pudo generar la imagen.",
+  provider_image_invalid: "La imagen recibida no es válida.",
+  duplicated_image: "Esa imagen ya existe.",
   renderer_busy: "Hay otra generación en curso. Espera a que termine.",
   html_renderer_not_built: "El exportador de plantillas no está disponible.",
   render_failed: "No se pudo generar la pieza. Inténtalo de nuevo.",
@@ -647,7 +658,17 @@ export const publications = {
   pause: (s: Session, paused: boolean) => request<unknown>("PUT", "/v1/publications/pause", s, { paused }),
 };
 
+export type AiGeneration = {
+  id: string; campaign_id: string; piece_ref: string; variant: "a" | "b"; status: "iniciada" | "ok" | "error"; error_code: string | null;
+  photo_id: string | null; photo_status: string | null; created_by: string;
+};
+export type AiImages = { problem: string | null; model: string; used_today: number; daily_limit: number; generations: AiGeneration[] };
+
 export const creative = {
+  aiImages: (s: Session) => request<AiImages>("GET", "/v1/creative/images", s),
+  checkImages: (s: Session) => request<unknown>("POST", "/v1/creative/images/check", s),
+  generateImage: (s: Session, body: { campaign_id: string; piece_ref: string; variant: "a" | "b"; rights_confirmed: true }) =>
+    request<unknown>("POST", "/v1/creative/images", s, body),
   kits: (s: Session) => request<BrandKit[]>("GET", "/v1/creative/brand-kits", s),
   createKit: (s: Session, body: BrandKitInput) => request<BrandKit>("POST", "/v1/creative/brand-kits", s, body),
   approveKit: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/brand-kits/${id}/approve`, s),

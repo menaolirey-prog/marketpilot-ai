@@ -12,6 +12,7 @@ import {
   type Reel,
 } from "./api";
 import { Loading } from "./components";
+import { AiImages } from "./AiImages";
 import { useSession } from "./session";
 
 const FORMATS: [string, string][] = [
@@ -444,6 +445,18 @@ export function StudioView() {
           </>
         ) : null}
       </article> : null}
+
+      {tab === "piezas" && campaignId && pieceRef ? (
+        <AiImages
+          key={`${campaignId}|${pieceRef}`}
+          campaignId={campaignId}
+          pieceRef={pieceRef}
+          canWrite={canWrite}
+          canApprove={canApprove}
+          save={saveFile}
+          onPhotos={() => void run((s) => creative.photos(s)).then(setPhotos).catch(() => undefined)}
+        />
+      ) : null}
 
       {tab === "piezas" && campaignId ? (
         <article className="panel">
