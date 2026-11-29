@@ -384,9 +384,29 @@ export const campaigns = {
       newKey(),
     ),
   artifacts: (s: Session, id: string) => request<{ campaign_id: string; auto_publish: boolean; artifacts: Artifact[] }>("GET", `/v1/campaigns/${id}/artifacts`, s),
+  editStrategy: (s: Session, id: string, body: StrategyPlan, expected: number, base: number) =>
+    saveStrategy(`/v1/campaigns/${id}/strategy`, s, { expected_version: expected, base_version_no: base, body }),
   editContent: (s: Session, id: string, body: ContentBundle, expected: number) =>
     request<{ campaign_id: string; artifacts: Artifact[] }>("PUT", `/v1/campaigns/${id}/content`, s, { expected_version: expected, body }),
 };
+
+export type ClaimProblem = { ruta?: string; categoria?: string; termino?: string; cifra?: string };
+
+/** Como `request`, pero conserva el detalle del verificador cuando bloquea una edición. */
+async function saveStrategy(path: string, session: Session, body: unknown): Promise<{ blocked: { problems: string[]; findings: ClaimProblem[] } | null }> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" };
+  if (session.tenantId) headers["X-Tenant-Id"] = session.tenantId;
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { method: "PUT", headers, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, "network");
+  }
+  if (response.ok) return { blocked: null };
+  const data = (await response.json().catch(() => null)) as { detail?: { code?: string; problems?: string[]; findings?: ClaimProblem[] } } | null;
+  if (data?.detail?.code === "strategy_blocked") return { blocked: { problems: data.detail.problems ?? [], findings: data.detail.findings ?? [] } };
+  throw new ApiError(response.status, data?.detail?.code ?? "unknown");
+}
 
 export const llm = {
   providers: (s: Session) => request<ProviderStatus[]>("GET", "/v1/llm/providers", s),
@@ -487,6 +507,8 @@ const CREATIVE_MESSAGES: Record<string, string> = {
   publication_not_pending: "La publicación ya no está pendiente.",
   schedule_conflict: "No se pudo programar. Actualiza el calendario e inténtalo de nuevo.",
   render_not_approved: "La pieza necesita la aprobación de otra persona.",
+  invalid_strategy: "Hay campos vacíos o demasiado largos en la estrategia.",
+  strategy_not_editable: "La estrategia solo se puede editar mientras está en revisión.",
   renderer_busy: "Hay otra generación en curso. Espera a que termine.",
   html_renderer_not_built: "El exportador de plantillas no está disponible.",
   render_failed: "No se pudo generar la pieza. Inténtalo de nuevo.",
