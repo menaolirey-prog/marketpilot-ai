@@ -286,6 +286,7 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .mini i:nth-child(4) { width: 45%; height: 9px; margin-top: 8px; }
 .mini-editorial { background: #fbf9f4 linear-gradient(#3d46c2, #3d46c2) right top / 26% 24% no-repeat; color: #141c30; align-content: end; }
 .mini-comercial { background: #141c30 linear-gradient(#98a1ff, #98a1ff) right top / 100% 36% no-repeat; color: #ffffff; align-content: end; }
+.mini-infografica { background: #141c30 radial-gradient(circle at 80% 20%, #98a1ff 0 22%, transparent 23%); color: #ffffff; align-content: end; }
 .mini-minimal { background: #ffffff; color: #141c30; align-content: center; }
 .preview { margin: var(--s4) 0 0; display: grid; gap: var(--s3); justify-items: start; }
 .preview img { width: min(24rem, 100%); height: auto; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }

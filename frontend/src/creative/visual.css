@@ -1,0 +1,95 @@
+/* ---------- infográfica corporativa: titular protagonista, diagramas propios, tarjetas y llamada visible */
+.piece.t-infografica { --m: 84px; --dot: color-mix(in srgb, var(--ink) 13%, transparent); }
+.t-infografica .bg i, .t-infografica .ghost { display: none; }
+.t-infografica .bg { background-image: radial-gradient(var(--dot) 2.2px, transparent 2.6px); background-size: 38px 38px; }
+.t-infografica .bg::before, .t-infografica .bg::after { content: ""; position: absolute; border-radius: 50%; }
+.t-infografica .bg::before { width: 760px; height: 760px; right: -330px; top: -360px; background: color-mix(in srgb, var(--accent) 17%, transparent); }
+.t-infografica .bg::after { width: 520px; height: 520px; left: -300px; bottom: -310px; border: 54px solid color-mix(in srgb, var(--accent) 20%, transparent); }
+
+.t-infografica .fg { display: flex; flex-direction: column; gap: 40px; padding: 68px var(--m) 64px; }
+.t-infografica header { min-height: 108px; }
+.t-infografica .mark-logo { background: #fff; padding: 14px 22px; border-radius: 20px; box-shadow: 0 10px 30px rgb(6 16 36 / 0.13); }
+.t-infografica .mark-logo img { max-height: 92px; max-width: 320px; }
+.t-infografica main { flex: 0 1 auto; justify-content: flex-start; gap: calc(30px * var(--s)); }
+.t-infografica h1 { font-size: calc(88px * var(--s)); line-height: 1.03; letter-spacing: -0.032em; font-weight: 800; }
+.t-infografica h1 em { font-style: normal; color: var(--accent); }
+.t-infografica .body { font-size: calc(37px * var(--s)); line-height: 1.42; max-width: none; }
+.t-infografica .art-box { flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.t-infografica .art { width: 100%; height: 100%; max-height: 470px; }
+.t-infografica .v-photo { width: 100%; height: 100%; object-fit: cover; border-radius: 34px; }
+.t-infografica footer { margin-top: auto; align-items: center; }
+.t-infografica .cta { display: inline-flex; align-items: center; gap: 22px; border-radius: 999px; padding: 26px 40px; font-size: 33px; font-weight: 700; box-shadow: 0 14px 34px color-mix(in srgb, var(--accent) 36%, transparent); }
+.t-infografica .arrow { width: 42px; height: 42px; flex: none; }
+.t-infografica .next { display: grid; place-items: center; width: 92px; height: 92px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+.t-infografica .folio { margin-left: auto; padding: 12px 24px; border-radius: 999px; border: 2px solid color-mix(in srgb, currentColor 28%, transparent); font-size: 27px; }
+
+/* trazos de las ilustraciones */
+.t-infografica .art { --card: #ffffff; --line: var(--ink); }
+.t-infografica .art .n-card { fill: var(--card); stroke: color-mix(in srgb, var(--accent) 55%, transparent); stroke-width: 3; }
+.t-infografica .art .n-solid { fill: var(--accent); }
+.t-infografica .art .i-card { stroke: var(--line); }
+.t-infografica .art .i-solid { stroke: var(--on-accent); }
+.t-infografica .art .wire { fill: none; stroke: var(--accent); stroke-width: 5; stroke-dasharray: 3 15; stroke-linecap: round; }
+.t-infografica .art .dot { fill: var(--accent); }
+.t-infografica .art .dot-on { fill: var(--on-accent); }
+.t-infografica .art .halo { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
+.t-infografica .art .bar-soft { fill: color-mix(in srgb, var(--line) 16%, transparent); }
+
+/* campos oscuros (tinta del kit) para portada, lámina 3 y cierre */
+.t-infografica.v-cover, .t-infografica.v-ink, .t-infografica.v-closing { color: var(--paper); --dot: color-mix(in srgb, var(--paper) 11%, transparent); }
+.t-infografica.v-cover:not(.l-fg), .t-infografica.v-ink:not(.l-fg), .t-infografica.v-closing:not(.l-fg),
+.t-infografica.v-cover .bg, .t-infografica.v-ink .bg, .t-infografica.v-closing .bg { background-color: var(--ink); }
+.t-infografica.v-cover .art, .t-infografica.v-ink .art { --card: color-mix(in srgb, var(--paper) 96%, var(--ink)); }
+
+/* portada: titular grande arriba, diagrama abajo */
+.t-infografica.v-cover h1 { font-size: calc(96px * var(--s)); line-height: 1.02; }
+.t-infografica.v-cover main { padding-top: 16px; }
+
+/* tarjetas */
+.t-infografica .cards { display: grid; gap: calc(30px * var(--s)); font-size: calc(40px * var(--s)); }
+.t-infografica .cards .lead { font-size: 1.28em; line-height: 1.18; font-weight: 800; letter-spacing: -0.02em; text-wrap: balance; padding-bottom: 0.2em; }
+.t-infografica .cards ul { list-style: none; display: grid; gap: calc(26px * var(--s)); }
+.t-infografica .cards li { display: flex; align-items: center; gap: 34px; background: #fff; color: var(--ink); border-radius: 30px; padding: calc(34px * var(--s)) 38px; line-height: 1.3; font-weight: 600; box-shadow: 0 18px 44px rgb(6 16 36 / 0.11); }
+.t-infografica .chip { flex: none; display: grid; place-items: center; width: calc(112px * var(--s)); height: calc(112px * var(--s)); border-radius: 26px; background: color-mix(in srgb, var(--accent) 15%, #fff); color: var(--ink); }
+.t-infografica .chip .glyph { width: 62%; height: 62%; }
+.t-infografica.v-lede main { flex: 1 1 0; justify-content: center; }
+
+/* afirmación destacada con su ilustración */
+.t-infografica .statement { font-size: calc(70px * var(--s)); line-height: 1.14; font-weight: 800; letter-spacing: -0.025em; text-wrap: balance; }
+.t-infografica.v-column .statement { font-size: calc(64px * var(--s)); }
+
+/* cierre */
+.t-infografica.v-closing main { flex: 1 1 0; justify-content: center; align-items: flex-start; gap: 48px; }
+.t-infografica.v-closing h1 { font-size: calc(124px * var(--s)); }
+.t-infografica .badge-icon { display: grid; place-items: center; width: 168px; height: 168px; border-radius: 44px; background: var(--accent); color: var(--on-accent); }
+.t-infografica .badge-icon .glyph { width: 60%; height: 60%; }
+.t-infografica .url-pill { display: inline-flex; max-width: 100%; align-items: center; gap: 28px; background: #fff; color: var(--ink); border-radius: 999px; padding: 34px 48px; font-size: calc(48px * var(--s)); font-weight: 800; }
+.t-infografica .url-pill .arrow { color: var(--ink); width: 52px; height: 52px; }
+
+/* publicación única (cuadrada o vertical) */
+.t-infografica.v-single h1 { font-size: calc(74px * var(--s)); }
+.t-infografica.v-single .art-box { min-height: 120px; }
+.t-infografica.s-square .fg { gap: 26px; padding-block: 52px; }
+
+/* horizontal: texto a la izquierda, diagrama sobre un panel de tinta a la derecha */
+.t-infografica.s-wide .fg { display: grid; grid-template-columns: 680px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 40px; row-gap: 24px; padding: 40px 48px 44px 60px; }
+.t-infografica.s-wide header { grid-column: 1; min-height: 0; }
+.t-infografica.s-wide .mark-logo { padding: 8px 14px; }
+.t-infografica.s-wide .mark-logo img { max-height: 76px; }
+.t-infografica.s-wide main { grid-column: 1; grid-row: 2; justify-content: center; }
+.t-infografica.s-wide h1 { font-size: calc(74px * var(--s)); }
+.t-infografica.s-wide footer { grid-column: 1; grid-row: 3; }
+.t-infografica.s-wide .cta { font-size: 26px; padding: 20px 28px; gap: 14px; max-width: 100%; }
+.t-infografica.s-wide .cta .arrow { width: 30px; height: 30px; }
+.t-infografica.s-wide .art-box { grid-column: 2; grid-row: 1 / -1; position: relative; z-index: 0; }
+.t-infografica.s-wide .art-box::before { content: ""; position: absolute; z-index: -1; inset: -40px -48px -44px 0; background: var(--ink); border-radius: 56px 0 0 56px; }
+.t-infografica.s-wide .art { width: 100%; max-height: 540px; --card: #fff; }
+.t-infografica.s-wide .bg::before { display: none; }
+
+/* reel 9:16 */
+.t-infografica.s-reel .fg { padding-top: 140px; padding-bottom: 210px; gap: 60px; }
+.t-infografica.s-reel h1 { font-size: calc(112px * var(--s)); }
+.t-infografica.s-reel .statement { font-size: calc(82px * var(--s)); }
+.t-infografica.s-reel .cards { font-size: calc(48px * var(--s)); }
+/* la tarjeta empieza con mayúscula (solo tipografía: el texto aprobado no cambia) */
+.t-infografica .cards li > span:last-child::first-letter { text-transform: uppercase; }

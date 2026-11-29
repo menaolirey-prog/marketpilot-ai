@@ -22,6 +22,7 @@ const FORMATS: [string, string][] = [
 ];
 const SHAPES: Record<string, [number, number]> = { post_cuadrado: [56, 56], post_vertical: [52, 65], anuncio_horizontal: [72, 38], carrusel: [56, 56] };
 const TEMPLATES: [string, string, string][] = [
+  ["infografica", "Infográfica corporativa", "mini-infografica"],
   ["editorial", "Editorial premium", "mini-editorial"],
   ["comercial", "Fotográfica comercial", "mini-comercial"],
   ["minimal", "Minimalista corporativa", "mini-minimal"],
@@ -171,7 +172,7 @@ export function StudioView() {
   const [content, setContent] = useState<ContentPiece[]>([]);
   const [pieceRef, setPieceRef] = useState("");
   const [format, setFormat] = useState("post_cuadrado");
-  const [template, setTemplate] = useState("editorial");
+  const [template, setTemplate] = useState("infografica");
   const [pieces, setPieces] = useState<CreativePiece[]>([]);
   const [photos, setPhotos] = useState<BrandPhoto[]>([]);
   const [photoId, setPhotoId] = useState("");

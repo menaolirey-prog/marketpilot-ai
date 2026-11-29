@@ -66,6 +66,24 @@ def test_a_web_address_is_never_split_across_lines(template: str) -> None:
             assert lines <= 1 and overflow <= 0
 
 
+def test_infographic_shows_the_approved_words_unchanged() -> None:
+    body = "Casos ilustrativos, no ejecutados: reportes y documentos. Clasificación de información."
+    cta = "Conozca más en https://www.example.invalid/"
+    cases = [R.Slide("¿Qué tareas podría automatizar?"), R.Slide(body=body),
+             R.Slide(body="Chatbots de atención al cliente."), R.Slide(cta=cta),
+             R.Slide("Título de la pieza", body, cta)]  # fmt: skip
+    with H.studio(BRAND, 0.5) as studio:
+        for i, slide in enumerate(cases, 1):
+            studio.png("infografica", (1080, 1350), slide, (min(i, 4), 5))
+            shown = studio.page.evaluate(
+                "document.querySelector('.fg main').textContent + ' ' + document.querySelector('.fg footer').textContent"
+            )
+            plain = "".join(shown.split())
+            for text in (slide.headline, slide.body, slide.cta):
+                for part in text.split(": "):
+                    assert "".join(part.split()) in plain, (i, part)
+
+
 def test_markup_in_approved_text_is_drawn_as_text() -> None:
     with H.studio(BRAND, 0.5) as studio:
         studio.png("minimal", (1080, 1080), R.Slide("<img src=x> <b>hola</b>"))
