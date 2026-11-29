@@ -79,6 +79,10 @@ services:
       MARKETPILOT_LLM_PROVIDERS: ${MARKETPILOT_LLM_PROVIDERS:-{}}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Imágenes (Cloudflare Workers AI). Solo en el servidor; vacío = deshabilitado.
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_FREE_PLAN_CONFIRMED: ${CLOUDFLARE_FREE_PLAN_CONFIRMED:-}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
     depends_on:

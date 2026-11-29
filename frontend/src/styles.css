@@ -295,6 +295,7 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .gallery figure { margin: 0; display: grid; gap: var(--s2); align-content: start; min-width: 0; }
 .gallery img, .gallery video { width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
 .reel-preview { max-width: 17rem; width: 100%; aspect-ratio: 9 / 16; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-2); }
+.ai-gallery { grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); margin-top: var(--s4); }
 .render-group { border-top: 1px solid var(--border); padding-top: var(--s4); margin-top: var(--s4); }
 .render-group:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
 

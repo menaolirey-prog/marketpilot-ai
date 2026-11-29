@@ -89,6 +89,16 @@ class Settings(BaseSettings):
     auth_database_url: SecretStr | None = None
     # Rol mp_scheduler. Sin esta URL no arranca la cola de publicaciones.
     scheduler_database_url: SecretStr | None = None
+    # Imágenes con Cloudflare Workers AI (sin prefijo MARKETPILOT_). Solo se usa con el plan gratuito confirmado.
+    cloudflare_account_id: SecretStr | None = Field(
+        default=None, validation_alias="CLOUDFLARE_ACCOUNT_ID"
+    )
+    cloudflare_api_token: SecretStr | None = Field(
+        default=None, validation_alias="CLOUDFLARE_API_TOKEN"
+    )
+    cloudflare_free_plan_confirmed: bool = Field(
+        default=False, validation_alias="CLOUDFLARE_FREE_PLAN_CONFIRMED"
+    )
     # Lista permitida de emisores/audiencias (JSON en MARKETPILOT_OIDC_ISSUERS). Vacía = sin auth.
     oidc_issuers: tuple[OidcIssuer, ...] = ()
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
@@ -104,6 +114,16 @@ class Settings(BaseSettings):
         if _PLACEHOLDER in raw:
             raise ValueError("database_url contiene el marcador de posición; defina credenciales")
         return value
+
+    @field_validator("cloudflare_account_id", "cloudflare_api_token", mode="before")
+    @classmethod
+    def _empty_is_absent(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("cloudflare_free_plan_confirmed", mode="before")
+    @classmethod
+    def _empty_is_false(cls, value: object) -> object:
+        return False if value == "" else value
 
     @field_validator("scheduler_database_url")
     @classmethod

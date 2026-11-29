@@ -61,7 +61,7 @@ def browser_env() -> dict[str, str | float | bool]:
     return {
         name: value
         for name, value in os.environ.items()
-        if not name.upper().startswith(("MARKETPILOT_", "MP_", "POSTGRES_"))
+        if not name.upper().startswith(("MARKETPILOT_", "MP_", "POSTGRES_", "CLOUDFLARE_"))
         and not any(word in name.upper() for word in secret)
     }
 
