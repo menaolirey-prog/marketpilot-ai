@@ -20,10 +20,13 @@ _SCENES: tuple[tuple[str, str], ...] = (
 _DEFAULT = "a bright modern business workspace with abstract connected geometric shapes"
 # One distinct scene per visual concept of the closed catalogue (see agents.schemas.VisualConcept).
 CONCEPT_SCENES = {
-    "flujo_conectado": "one continuous horizontal chain of smooth blank modules joined by an unbroken "
-    "ribbon of light, running from the left edge into one larger glowing core, in the middle band",
-    "clasificacion": "seen from above, many small scattered luminous spheres passing through one large "
-    "translucent prism and leaving as three orderly parallel streams of light, on the right",
+    "flujo_conectado": "low side view, close perspective, a process being transformed from left to right: "
+    "rough irregular tumbled glass blocks on the left pass through one large upright luminous ring, the "
+    "single focal point, and come out as evenly aligned polished modules on the right. The whole scene "
+    "sits in the lower half of the frame, the upper half is calm empty dark space",
+    "clasificacion": "seen from directly above, many identical small smooth cubes circling in repeating "
+    "loops, then merging into three straight orderly lanes of light that meet at one bright round hub, "
+    "the single focal point. The scene is centred in the middle of the frame with calm dark margins",
     "conversacion": "two large smooth rounded glass forms facing each other, joined by soft arcs of "
     "light travelling both ways, close-up, on the right",
     "evaluacion": "a large circular glass lens hovering over a field of identical small blank tiles, "
@@ -40,8 +43,7 @@ STYLES = {
 # Described only in positive terms: naming unwanted things (words, logos) tends to make the model draw them.
 _RULES = (
     "Modern, clean and minimal composition with few large elements. Every surface is perfectly smooth, "
-    "plain and unmarked, pure geometry and light. The left side and the lower third are a calm, empty, "
-    "smooth dark gradient with generous negative space."
+    "plain and unmarked, pure geometry and light, with generous calm negative space."
 )
 
 
