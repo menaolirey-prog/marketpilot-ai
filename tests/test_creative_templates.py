@@ -66,7 +66,8 @@ def test_a_web_address_is_never_split_across_lines(template: str) -> None:
             assert lines <= 1 and overflow <= 0
 
 
-def test_infographic_shows_the_approved_words_unchanged() -> None:
+@pytest.mark.parametrize("template", ["infografica", "campana"])
+def test_redesigned_templates_show_the_approved_words_unchanged(template: str) -> None:
     body = "Casos ilustrativos, no ejecutados: reportes y documentos. Clasificación de información."
     cta = "Conozca más en https://www.example.invalid/"
     cases = [R.Slide("¿Qué tareas podría automatizar?"), R.Slide(body=body),
@@ -74,7 +75,7 @@ def test_infographic_shows_the_approved_words_unchanged() -> None:
              R.Slide("Título de la pieza", body, cta)]  # fmt: skip
     with H.studio(BRAND, 0.5) as studio:
         for i, slide in enumerate(cases, 1):
-            studio.png("infografica", (1080, 1350), slide, (min(i, 4), 5))
+            studio.png(template, (1080, 1350), slide, (min(i, 4), 5))
             shown = studio.page.evaluate(
                 "document.querySelector('.fg main').textContent + ' ' + document.querySelector('.fg footer').textContent"
             )
@@ -82,6 +83,29 @@ def test_infographic_shows_the_approved_words_unchanged() -> None:
             for text in (slide.headline, slide.body, slide.cta):
                 for part in text.split(": "):
                     assert "".join(part.split()) in plain, (i, part)
+
+
+def test_narrative_slides_fit_with_a_different_drawing_each() -> None:
+    cta = "Conozca más en https://www.example.invalid/"
+    drawings = []
+    with H.studio(BRAND, 0.5) as studio:
+        roles = ("gancho", "problema", "posibilidades", "evaluacion", "cta")
+        for i, role in enumerate(roles, 1):
+            slide = R.Slide(
+                "Una idea principal por lámina",
+                "Un apoyo breve.",
+                cta if role == "cta" else "",
+                role,
+            )
+            studio.png("campana", (1080, 1350), slide, (i, 5))
+            drawing, overflow = studio.page.evaluate(
+                "() => [document.querySelector('.fg .art')?.innerHTML ?? '', "
+                "[...document.querySelectorAll('.fg main > *, .fg footer')].some(e => e.getBoundingClientRect().bottom > innerHeight + 1)]"
+            )
+            assert not overflow, role
+            if drawing:
+                drawings.append(drawing)
+    assert len(drawings) == 4 and len(set(drawings)) == 4
 
 
 def test_markup_in_approved_text_is_drawn_as_text() -> None:

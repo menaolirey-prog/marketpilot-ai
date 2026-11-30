@@ -7,6 +7,7 @@ from sqlalchemy import Connection, text
 
 from marketpilot.api.common import fail
 from marketpilot.campaigns.service import CampaignService
+from marketpilot.campaigns.versions import active_content
 
 
 def approved_piece(
@@ -18,14 +19,8 @@ def approved_piece(
     ).scalar_one_or_none()
     if state is None:
         raise fail(404, "campaign_not_found")
-    artifact = conn.execute(
-        text(
-            "SELECT id, campaign_id, body, kb_snapshot_no, status FROM campaign_artifacts "
-            "WHERE campaign_id = :c AND kind = 'content' ORDER BY version_no DESC LIMIT 1"
-        ),
-        {"c": campaign_id},
-    ).one_or_none()
-    if state != "CONTENIDO_APROBADO" or artifact is None or artifact.status != "aprobado":
+    artifact = active_content(conn, campaign_id)
+    if state != "CONTENIDO_APROBADO" or artifact is None:
         raise fail(409, "content_not_approved")
     if not CampaignService._verify_artifact(conn, artifact).passed:
         raise fail(409, "claims_not_verified")

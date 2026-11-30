@@ -27,10 +27,19 @@ from marketpilot.creative.render import (
 )
 
 WEB_DIR = Path(__file__).parent / "web"
-TEMPLATES = frozenset({"editorial", "comercial", "minimal", "infografica"})
+TEMPLATES = frozenset({"editorial", "comercial", "minimal", "infografica", "campana"})
 MIN_AVAILABLE_MB = 350
 WAIT_SECONDS = 60
 _LOCK = threading.Lock()
+
+
+def photo_for(
+    template: str, photo: bytes | None, number: int, slide: Slide, total: int
+) -> bytes | None:
+    """The photo goes on the single piece or the cover. Older campaign carousels also close with
+    it; narrative carousels never repeat their main image."""
+    closes = template == "campana" and number == total and not slide.role
+    return photo if number == 1 or closes else None
 
 
 def _data_url(raw: bytes, kind: str) -> str:

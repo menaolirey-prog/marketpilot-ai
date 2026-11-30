@@ -1,0 +1,136 @@
+/* ---------- campaña: imagen protagonista sobre la tinta del kit, luz de acento y tipografía grande */
+.piece.t-campana { --m: 80px; --glow: color-mix(in srgb, var(--accent) 62%, #fff); color: var(--paper); }
+.t-campana:not(.l-fg), .t-campana .bg { background-color: var(--ink); }
+.t-campana .bg i, .t-campana .ghost { display: none; }
+.t-campana .hero { position: absolute; display: block; object-fit: cover; }
+.t-campana .scrim { position: absolute; inset: 0; }
+
+.t-campana .fg { display: flex; flex-direction: column; gap: 36px; padding: 60px var(--m) 56px; }
+.t-campana header { min-height: 0; }
+.t-campana .mark-logo { background: #fff; padding: 12px 20px; border-radius: 18px; }
+.t-campana .mark-logo img { max-height: 80px; max-width: 290px; }
+.t-campana main { flex: 1 1 0; justify-content: flex-start; gap: calc(30px * var(--s)); }
+.t-campana h1 { font-size: calc(84px * var(--s)); line-height: 1.04; letter-spacing: -0.032em; font-weight: 800; }
+.t-campana h1 em { font-style: normal; color: var(--glow); }
+.t-campana .body { font-size: calc(36px * var(--s)); line-height: 1.4; max-width: none; }
+.t-campana footer { margin-top: auto; align-items: center; }
+.t-campana .cta { display: inline-flex; align-items: center; gap: 20px; border-radius: 999px; padding: 24px 38px; font-size: 32px; font-weight: 700; background: #fff; color: var(--ink); }
+.t-campana .arrow { width: 40px; height: 40px; flex: none; }
+.t-campana .next { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; background: #fff; color: var(--ink); }
+.t-campana .folio { margin-left: auto; padding: 12px 24px; border-radius: 999px; border: 2px solid color-mix(in srgb, currentColor 34%, transparent); font-size: 27px; }
+
+/* portada 4:5: la imagen completa anclada abajo; el titular ocupa el aire superior izquierdo */
+.t-campana.v-cover .hero { left: 0; bottom: 0; width: 100%; height: 80%; object-position: 50% 100%;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26%); mask-image: linear-gradient(to bottom, transparent 0, #000 26%); }
+.t-campana.v-cover .scrim { background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 88%, transparent) 30%, transparent 66%); }
+.t-campana.v-cover main { max-width: 820px; padding-top: 34px; }
+.t-campana.v-cover h1 { font-size: calc(90px * var(--s)); line-height: 1.04; }
+
+/* post cuadrado: imagen arriba a la derecha, mensaje completo en la parte baja sobre degradado */
+.t-campana.v-single.s-square .hero { right: 0; top: -116px; width: 730px; height: 730px;
+  -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent 100%); mask-image: radial-gradient(closest-side, #000 72%, transparent 100%); }
+.t-campana.v-single.s-square .scrim { background: linear-gradient(to bottom, transparent 40%, color-mix(in srgb, var(--ink) 90%, transparent) 50%, var(--ink) 57%); }
+.t-campana.v-single.s-square .fg { gap: 24px; padding: 52px 72px; }
+.t-campana.v-single main { justify-content: flex-end; }
+.t-campana.v-single h1 { font-size: calc(72px * var(--s)); }
+.t-campana.v-single.s-square h1 { font-size: calc(62px * var(--s)); }
+.t-campana.v-single.s-square .body { font-size: calc(30px * var(--s)); line-height: 1.38; }
+.t-campana.v-single.s-square main { gap: 20px; }
+.t-campana.v-single .body { font-size: calc(33px * var(--s)); color: color-mix(in srgb, var(--paper) 90%, var(--ink)); }
+
+/* lámina 2: página clara con tarjetas e iconos */
+.t-campana.v-lede { color: var(--ink); }
+.t-campana.v-lede:not(.l-fg), .t-campana.v-lede .bg { background-color: var(--paper); }
+.t-campana.v-lede .bg::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 18px; background: linear-gradient(90deg, var(--ink), var(--accent)); }
+.t-campana.v-lede .mark-logo { padding-left: 0; }
+.t-campana.v-lede main { justify-content: center; }
+.t-campana .cards { display: grid; gap: calc(40px * var(--s)); font-size: calc(42px * var(--s)); }
+.t-campana .cards .lead { font-size: 1.5em; line-height: 1.12; font-weight: 800; letter-spacing: -0.025em; text-wrap: balance; }
+.t-campana .cards ul { list-style: none; display: grid; gap: calc(28px * var(--s)); }
+.t-campana .cards li { display: flex; align-items: center; gap: 36px; border-radius: 32px; padding: calc(44px * var(--s)) 40px; line-height: 1.28; font-weight: 600; background: var(--ink); color: var(--paper); }
+.t-campana .cards li:nth-child(2) { background: color-mix(in srgb, var(--accent) 14%, var(--paper)); color: var(--ink); }
+.t-campana .chip { flex: none; display: grid; place-items: center; width: calc(124px * var(--s)); height: calc(124px * var(--s)); border-radius: 28px; background: var(--accent); color: #fff; }
+.t-campana .chip .glyph { width: 60%; height: 60%; }
+.t-campana .cards li > span:last-child::first-letter { text-transform: uppercase; }
+
+/* lámina 3: campo oscuro con halo, ilustración arriba y frase grande abajo */
+.t-campana.v-ink .bg::before { content: ""; position: absolute; width: 1300px; height: 1300px; left: -110px; top: -300px; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 52%, transparent), transparent); }
+.t-campana.v-ink .art-box { order: 1; }
+.t-campana.v-ink main { order: 2; flex: 0 1 auto; }
+.t-campana.v-ink footer { order: 3; }
+
+/* lámina 4: bloque de tinta a sangre arriba con la frase, ilustración sobre blanco */
+.t-campana.v-column { color: var(--ink); }
+.t-campana.v-column:not(.l-fg), .t-campana.v-column .bg { background-color: var(--paper); }
+.t-campana.v-column .bg::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 58%; background: var(--ink); border-radius: 0 0 0 220px; }
+.t-campana.v-column header { color: var(--paper); }
+.t-campana.v-column main { flex: 0 0 auto; height: 520px; justify-content: center; color: var(--paper); }
+
+.t-campana .art-box { flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.t-campana .art { width: 100%; height: 100%; max-height: 480px; --card: #fff; --line: var(--ink); }
+.t-campana .art .n-card { fill: var(--card); stroke: color-mix(in srgb, var(--accent) 60%, transparent); stroke-width: 3; }
+.t-campana .art .n-solid { fill: var(--accent); }
+.t-campana .art .i-card { stroke: var(--line); }
+.t-campana .art .i-solid { stroke: #fff; }
+.t-campana .art .wire { fill: none; stroke: var(--accent); stroke-width: 5; stroke-dasharray: 3 15; stroke-linecap: round; }
+.t-campana .art .dot { fill: var(--accent); }
+.t-campana .art .dot-on { fill: #fff; }
+.t-campana .art .halo { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
+.t-campana .art .bar-soft { fill: color-mix(in srgb, var(--ink) 16%, transparent); }
+.t-campana .statement { font-size: calc(68px * var(--s)); line-height: 1.14; font-weight: 800; letter-spacing: -0.025em; text-wrap: balance; }
+
+/* cierre: la misma imagen, más pequeña bajo la llamada, llamada gigante y web completa */
+.t-campana.v-closing .hero { right: -10px; bottom: -10px; width: 760px; height: 760px;
+  -webkit-mask-image: radial-gradient(closest-side, #000 74%, transparent 100%); mask-image: radial-gradient(closest-side, #000 74%, transparent 100%); }
+.t-campana.v-closing .scrim { background: color-mix(in srgb, var(--ink) 34%, transparent); }
+.t-campana.v-closing main { align-items: flex-start; padding-top: 70px; gap: 54px; }
+.t-campana.v-closing h1 { font-size: calc(136px * var(--s)); }
+.t-campana .url-pill { display: inline-flex; max-width: 100%; align-items: center; gap: 28px; background: #fff; color: var(--ink); border-radius: 999px; padding: 34px 48px; font-size: calc(50px * var(--s)); font-weight: 800; }
+.t-campana .url-pill .arrow { width: 52px; height: 52px; }
+
+/* LinkedIn 1200×628: columna ejecutiva a la izquierda, imagen completa a la derecha */
+.t-campana.v-single.s-wide .hero { right: 0; top: 0; width: 628px; height: 628px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22%); mask-image: linear-gradient(to right, transparent 0, #000 22%); }
+.t-campana.s-wide .fg { gap: 20px; padding: 40px 56px; }
+.t-campana.s-wide main, .t-campana.s-wide footer { max-width: 690px; }
+.t-campana.s-wide .mark-logo { padding: 8px 14px; border-radius: 12px; }
+.t-campana.s-wide .mark-logo img { max-height: 58px; max-width: 220px; }
+.t-campana.s-wide main { justify-content: center; gap: 18px; }
+.t-campana.s-wide h1 { font-size: calc(58px * var(--s)); }
+.t-campana.s-wide .body { font-size: calc(30px * var(--s)); line-height: 1.38; }
+.t-campana.s-wide .cta { font-size: 26px; padding: 18px 28px; gap: 14px; }
+.t-campana.s-wide .cta .arrow { width: 30px; height: 30px; }
+
+/* reel 9:16 (diseño 1080×1920; el vídeo se codifica a 720×1280) */
+.t-campana.s-reel .fg { padding-top: 140px; padding-bottom: 200px; gap: 56px; }
+.t-campana.s-reel.v-cover .hero, .t-campana.s-reel.v-closing .hero { height: 62%; }
+.t-campana.s-reel h1 { font-size: calc(112px * var(--s)); }
+.t-campana.s-reel .statement { font-size: calc(82px * var(--s)); }
+.t-campana.s-reel .cards { font-size: calc(48px * var(--s)); }
+.t-campana.s-reel.v-column main { height: 760px; }
+
+/* narrativa: una idea por lámina; cada función tiene su puesta en escena y la imagen no se repite */
+.t-campana.narrative h1 { font-size: calc(80px * var(--s)); }
+.t-campana.narrative .body { font-size: calc(42px * var(--s)); line-height: 1.35; }
+.t-campana.narrative.v-cover h1 { font-size: calc(90px * var(--s)); }
+.t-campana.narrative.v-lede main { flex: 0 1 auto; justify-content: flex-start; padding-top: 30px; }
+.t-campana.narrative.v-column main { height: 540px; }
+.t-campana.narrative.v-closing main { padding-top: 110px; gap: calc(44px * var(--s)); }
+.t-campana.narrative.v-closing h1 { font-size: calc(104px * var(--s)); }
+.t-campana.narrative.v-closing .bg::before, .t-campana.narrative.v-closing .bg::after { content: ""; position: absolute; border-radius: 50%; }
+.t-campana.narrative.v-closing .bg::before { width: 900px; height: 900px; right: -420px; bottom: -330px; border: 90px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.t-campana.narrative.v-closing .bg::after { width: 420px; height: 420px; right: -180px; bottom: -90px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.t-campana .kicker { font-weight: 700; }
+.t-campana.no-photo.v-cover .art-box { order: 2; }
+.t-campana.no-photo.v-cover footer { order: 3; }
+.t-campana.no-photo.v-cover main { flex: 0 1 auto; }
+/* pieza única sin fotografía: diagrama como recurso principal */
+.t-campana.no-photo.v-single .art-box { order: 1; }
+.t-campana.no-photo.v-single header { order: 0; }
+.t-campana.no-photo.v-single main { order: 2; flex: 0 1 auto; }
+.t-campana.no-photo.v-single footer { order: 3; }
+.t-campana.no-photo.v-single.s-wide .art-box { position: absolute; right: 36px; top: 40px; bottom: 40px; width: 420px; }
+.t-campana.no-photo.v-single.s-wide main, .t-campana.no-photo.v-single.s-wide footer { max-width: 660px; }
+.t-campana.no-photo.v-single.s-wide main { flex: 1 1 0; }
+.t-campana.no-photo.v-single.s-wide header { max-width: 660px; }

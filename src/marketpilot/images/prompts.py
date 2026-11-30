@@ -2,12 +2,14 @@
 contacts or claims are sent, and the image must carry no words or logos (the design engine adds the
 approved text, the logo and the brand colours afterwards)."""
 
+import colorsys
 import re
 
 _SCENES: tuple[tuple[str, str], ...] = (
     (r"automatiz|tareas repetitivas|flujos de trabajo|rpa",
-     "an organised modern office workspace where stacks of paperwork turn into a clean flow of connected "
-     "digital document tiles, suggesting business process automation"),
+     "an abstract automation system: smooth blank frosted-glass cubes and rounded modules linked by "
+     "luminous ribbons of light that flow in one clear direction and converge into one larger glowing "
+     "central core, which is the single focal point, placed in the upper right"),
     (r"chatbot|atenci[oó]n al cliente|asistente",
      "a modern customer service desk with a laptop and abstract blank speech bubble shapes"),
     (r"dato|anal[ií]tica|business intelligence",
@@ -16,19 +18,55 @@ _SCENES: tuple[tuple[str, str], ...] = (
      "a bright modern training room with laptops and notebooks on a shared table"),
 )  # fmt: skip
 _DEFAULT = "a bright modern business workspace with abstract connected geometric shapes"
-STYLES = {
-    "a": "Premium editorial photograph, soft natural light, shallow depth of field, realistic materials",
-    "b": "Clean isometric 3D illustration, matte materials, soft studio shadows, minimal composition",
+# One distinct scene per visual concept of the closed catalogue (see agents.schemas.VisualConcept).
+CONCEPT_SCENES = {
+    "flujo_conectado": "one continuous horizontal chain of smooth blank modules joined by an unbroken "
+    "ribbon of light, running from the left edge into one larger glowing core, in the middle band",
+    "clasificacion": "seen from above, many small scattered luminous spheres passing through one large "
+    "translucent prism and leaving as three orderly parallel streams of light, on the right",
+    "conversacion": "two large smooth rounded glass forms facing each other, joined by soft arcs of "
+    "light travelling both ways, close-up, on the right",
+    "evaluacion": "a large circular glass lens hovering over a field of identical small blank tiles, "
+    "lifting a few of them in bright light, low diagonal viewpoint, on the right",
+    "red_modular": "a wide constellation of small blank glass nodes linked by fine luminous lines, "
+    "one brighter hub, seen in deep perspective, on the right",
 }
+STYLES = {
+    "a": "Premium enterprise technology key visual, cinematic macro studio photograph of a sculptural "
+    "installation, dramatic rim light, shallow depth of field",
+    "b": "Premium enterprise technology key visual, sophisticated abstract dimensional render, glass and "
+    "satin metal, volumetric glow, crisp depth, bespoke art direction",
+}
+# Described only in positive terms: naming unwanted things (words, logos) tends to make the model draw them.
 _RULES = (
-    "Generous empty negative space. Absolutely no text, no letters, no numbers, no signs, no screens with "
-    "writing, no logos, no brand marks, no watermarks, no charts, no recognisable people or faces."
+    "Modern, clean and minimal composition with few large elements. Every surface is perfectly smooth, "
+    "plain and unmarked, pure geometry and light. The left side and the lower third are a calm, empty, "
+    "smooth dark gradient with generous negative space."
 )
 
 
-def build_prompt(approved_text: str, variant: str, accent: str, ink: str) -> str:
-    scene = next(
+def colour_name(value: str) -> str:
+    """Colour words for the model: a hex code in a prompt can end up drawn in the image."""
+    r, g, b = (int(value[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    hue, light, saturation = colorsys.rgb_to_hls(r, g, b)
+    if saturation < 0.15 or light > 0.92 or light < 0.06:
+        return "white" if light > 0.7 else "black" if light < 0.25 else "grey"
+    limits = ((15, "red"), (45, "orange"), (70, "yellow"), (165, "green"), (205, "cyan blue"),
+              (255, "blue"), (290, "violet"), (345, "magenta"), (361, "red"))  # fmt: skip
+    name = next(name for limit, name in limits if hue * 360 < limit)
+    if name == "blue" and light < 0.25:
+        return "deep navy blue"
+    return f"dark {name}" if light < 0.25 else f"light {name}" if light > 0.75 else f"vivid {name}"
+
+
+def build_prompt(
+    approved_text: str, variant: str, accent: str, ink: str, concept: str | None = None
+) -> str:
+    scene = CONCEPT_SCENES.get(concept or "") or next(
         (scene for rule, scene in _SCENES if re.search(rule, approved_text, re.IGNORECASE)),
         _DEFAULT,
     )
-    return f"{STYLES[variant]}. Scene: {scene}. Colour palette dominated by {accent} and {ink} with white. {_RULES}"
+    return (
+        f"{STYLES[variant]}. Scene: {scene}. Strict colour palette: {colour_name(ink)} background, "
+        f"{colour_name(accent)} light accents and soft white highlights. {_RULES}"
+    )

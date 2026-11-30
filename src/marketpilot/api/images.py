@@ -146,7 +146,9 @@ def generate(body: GenerateIn, request: Request, access: Writer) -> dict[str, An
             if _used_today(conn) >= TENANT_DAILY_LIMIT:
                 raise fail(429, "image_daily_limit")
         approved_text = " ".join(str(piece.get(k) or "") for k in ("headline", "body"))
-        prompt = build_prompt(approved_text, body.variant, kit.accent, kit.text_color)
+        prompt = build_prompt(
+            approved_text, body.variant, kit.accent, kit.text_color, piece.get("visual_concept")
+        )
         _reserve_account(request)
         with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
             generation = conn.execute(

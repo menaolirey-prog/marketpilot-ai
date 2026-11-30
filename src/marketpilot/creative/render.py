@@ -3,8 +3,9 @@ and sized to fit, never rewritten or truncated (if it cannot fit, rendering fail
 
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -55,6 +56,8 @@ class Slide:
     headline: str = ""
     body: str = ""
     cta: str = ""
+    role: str = ""  # narrative role of a carousel slide; empty for older content
+    art: str = ""  # visual concept: vector art for a single piece without photo
 
 
 @dataclass(frozen=True)
@@ -316,6 +319,25 @@ def render(
 
 def sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+
+
+def piece_slides(piece: dict[str, Any], fmt: str, template: str) -> list[Slide]:
+    """Slides of an approved piece: its own narrative slides, or its sentences split in order."""
+    narrative = piece.get("slides") or []
+    if fmt == "carrusel" and narrative:
+        if template != "campana":
+            raise RenderError("template_without_slides")
+        cta = str(piece.get("cta", ""))
+        return [
+            Slide(s["headline"], s.get("body", ""), cta if s["role"] == "cta" else "", s["role"])
+            for s in narrative
+        ]
+    slides = slides_for(
+        fmt, piece.get("headline") or piece.get("subject") or "", piece.get("body", ""),
+        piece.get("cta", ""),
+    )  # fmt: skip
+    concept = str(piece.get("visual_concept") or "")
+    return slides if fmt == "carrusel" else [replace(s, art=concept) for s in slides]
 
 
 def slides_for(fmt: str, headline: str, body: str, cta: str) -> list[Slide]:

@@ -110,6 +110,23 @@ class DeclaredClaim(_Model):
     kb_version_id: str = Field(min_length=36, max_length=36)
 
 
+Purpose = Literal["atraer", "educar", "interes", "objeciones", "convertir"]
+SlideRole = Literal["gancho", "problema", "posibilidades", "evaluacion", "cta"]
+NARRATIVE: tuple[str, ...] = ("gancho", "problema", "posibilidades", "evaluacion", "cta")
+# Closed catalogue: only these keys choose the art (vector or AI scene). No company text reaches it.
+VisualConcept = Literal[
+    "flujo_conectado", "clasificacion", "conversacion", "evaluacion", "red_modular"
+]
+
+
+class CarouselSlide(_Model):
+    """One idea per slide. Its text is verified like any other public text."""
+
+    role: SlideRole
+    headline: str = Field(min_length=1, max_length=160)
+    body: str = Field(max_length=300)
+
+
 class ContentPiece(_Model):
     schema_version: Literal["content.v1"]
     id: str = Field(pattern=r"^[a-z0-9_-]{1,40}$")
@@ -125,6 +142,9 @@ class ContentPiece(_Model):
     )
     claims: list[DeclaredClaim] = Field(default_factory=list, max_length=20)
     kb_refs: list[str] = Field(default_factory=list, max_length=10)
+    purpose: Purpose | None = None
+    visual_concept: VisualConcept | None = None
+    slides: list[CarouselSlide] = Field(default_factory=list, max_length=5)
 
 
 class ContentBundle(_Model):
@@ -141,6 +161,10 @@ def piece_texts(piece: ContentPiece) -> dict[str, str]:
         out["subject"] = piece.subject
     if piece.hashtags:
         out["hashtags"] = " ".join(piece.hashtags)
+    for number, slide in enumerate(piece.slides, 1):
+        out[f"slide_{number}_headline"] = slide.headline
+        if slide.body:
+            out[f"slide_{number}_body"] = slide.body
     return out
 
 

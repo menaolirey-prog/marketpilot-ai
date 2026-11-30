@@ -5,6 +5,7 @@ import { fitPiece } from "./fit";
 import { Piece, type PieceData } from "./Piece";
 import "./piece.css";
 import "./visual.css";
+import "./campaign.css";
 
 declare global {
   interface Window {
