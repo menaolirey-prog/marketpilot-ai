@@ -134,3 +134,4 @@
 .t-campana.no-photo.v-single.s-wide main, .t-campana.no-photo.v-single.s-wide footer { max-width: 660px; }
 .t-campana.no-photo.v-single.s-wide main { flex: 1 1 0; }
 .t-campana.no-photo.v-single.s-wide header { max-width: 660px; }
+.t-campana.narrative.v-cover .hero { height: 1080px; bottom: -150px; } /* el sujeto empieza bajo el titular */
