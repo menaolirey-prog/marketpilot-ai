@@ -1,16 +1,18 @@
 // Plantillas de piezas publicitarias. Se dibujan en un lienzo de 1080 px de ancho (reel: 1080×1920);
 // el exportador cambia solo la escala. El texto llega de contenido aprobado y nunca se reescribe.
 import type { CSSProperties } from "react";
+import { Campaign } from "./Campaign";
 import { Visual } from "./Visual";
 
 export type Layer = "all" | "bg" | "fg";
 
 export type PieceData = {
-  template: "editorial" | "comercial" | "minimal" | "infografica";
+  template: "editorial" | "comercial" | "minimal" | "infografica" | "campana";
   width: number;
   height: number;
   brand: { name: string; background: string; text: string; accent: string; onAccent: string; logo: string | null };
-  slide: { headline: string; body: string; cta: string };
+  /** role: función narrativa de la lámina; art: concepto visual de una pieza única. */
+  slide: { headline: string; body: string; cta: string; role?: string; art?: string };
   /** Posición dentro del carrusel o del reel: [actual, total]. */
   number: [number, number] | null;
   photo: string | null;
@@ -20,8 +22,11 @@ export type PieceData = {
 type Variant = "single" | "cover" | "lede" | "ink" | "column" | "closing";
 const MIDDLE = ["lede", "ink", "column"] as const;
 
+const BY_ROLE: Record<string, Variant> = { gancho: "cover", problema: "lede", posibilidades: "ink", evaluacion: "column", cta: "closing" };
+
 export function variantOf(d: PieceData): Variant {
-  const { headline, body, cta } = d.slide;
+  const { headline, body, cta, role } = d.slide;
+  if (role && BY_ROLE[role]) return BY_ROLE[role];
   if (cta && !headline && !body) return "closing";
   if (headline && !body && !cta) return "cover";
   if (!headline && body && !cta) return MIDDLE[Math.max(0, (d.number?.[0] ?? 2) - 2) % 3] ?? "lede";
@@ -42,19 +47,24 @@ export function Piece({ d }: { d: PieceData }) {
   const variant = variantOf(d);
   const { headline, body, cta } = d.slide;
   const shape = d.height / d.width > 1.5 ? "reel" : d.width > d.height ? "wide" : d.width === d.height ? "square" : "tall";
+  const boxed = Boolean(d.photo) && d.template !== "infografica" && d.template !== "campana";
   const style = {
     width: d.width, height: d.height,
     "--paper": d.brand.background, "--ink": d.brand.text, "--accent": d.brand.accent, "--on-accent": d.brand.onAccent,
   } as CSSProperties;
   return (
-    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.photo && d.template !== "infografica" ? " has-photo" : ""}`} style={style}>
+    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.slide.role ? " narrative" : ""}${d.photo ? "" : " no-photo"}${boxed ? " has-photo" : ""}`} style={style}>
       <div className="bg">
-        {d.photo && d.template !== "infografica" ? <img className="photo" src={d.photo} alt="" /> : null}
+        {boxed ? <img className="photo" src={d.photo!} alt="" /> : null}
+        {d.photo && d.template === "campana" && ["single", "cover", "closing"].includes(variant) ? <><img className="hero" src={d.photo} alt="" /><span className="scrim" /></> : null}
         <i className="shape-a" />
         <i className="shape-b" />
         {d.number && variant !== "cover" && variant !== "closing" ? <span className="ghost">{String(d.number[0]).padStart(2, "0")}</span> : null}
       </div>
-      {d.template === "infografica" ? (
+      {d.template === "campana" ? (
+        <Campaign headline={headline} body={body} cta={cta} role={d.slide.role ?? ""} concept={d.slide.art ?? ""} hasPhoto={Boolean(d.photo)} variant={variant} shape={shape} mark={<Mark d={d} />} linked={linked}
+          folio={d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null} />
+      ) : d.template === "infografica" ? (
         <Visual headline={headline} body={body} cta={cta} variant={variant} shape={shape} mark={<Mark d={d} />} photo={d.photo} linked={linked}
           folio={d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null} />
       ) : (

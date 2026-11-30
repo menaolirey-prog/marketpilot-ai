@@ -23,6 +23,7 @@ const FORMATS: [string, string][] = [
 ];
 const SHAPES: Record<string, [number, number]> = { post_cuadrado: [56, 56], post_vertical: [52, 65], anuncio_horizontal: [72, 38], carrusel: [56, 56] };
 const TEMPLATES: [string, string, string][] = [
+  ["campana", "Campaña con imagen", "mini-comercial"],
   ["infografica", "Infográfica corporativa", "mini-infografica"],
   ["editorial", "Editorial premium", "mini-editorial"],
   ["comercial", "Fotográfica comercial", "mini-comercial"],
@@ -231,7 +232,7 @@ export function StudioView() {
     if (!campaignId) return;
     void attempt("load", async () => {
       const response = await run((s) => campaigns.artifacts(s, campaignId));
-      const artifact = response.artifacts.find((a) => a.kind === "content" && a.status === "aprobado");
+      const artifact = response.artifacts.find((a) => a.kind === "content" && a.active);
       const list = (artifact?.body as unknown as { pieces?: ContentPiece[] } | undefined)?.pieces ?? [];
       setContent(list);
       setPieceRef(list[0]?.id ?? "");

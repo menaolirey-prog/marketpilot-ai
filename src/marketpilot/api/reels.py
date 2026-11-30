@@ -54,7 +54,12 @@ def _scenes(
         with H.studio(brand, scale) as studio:
             layers[layer] = [
                 studio.png(
-                    template, SCENE, slide, (i, len(texts)), photo if i == 1 else None, layer
+                    template,
+                    SCENE,
+                    slide,
+                    (i, len(texts)),
+                    H.photo_for(template, photo, i, slide, len(texts)),
+                    layer,
                 )
                 for i, slide in enumerate(texts, 1)
             ]
@@ -104,10 +109,7 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             bytes(first.logo) if first.logo is not None else None,
         )  # fmt: skip
         try:
-            texts = R.slides_for(
-                "carrusel", piece.get("headline") or piece.get("subject") or "",
-                piece.get("body", ""), piece.get("cta", ""),
-            )  # fmt: skip
+            texts = R.piece_slides(piece, "carrusel", first.template)
             if len(texts) != len(slides):
                 raise fail(409, "content_changed")
             subtitles = [reel.subtitle_for(t) for t in texts]

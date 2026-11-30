@@ -4,6 +4,7 @@
 import base64
 import io
 import json
+import re
 from typing import Any
 
 import pytest
@@ -32,9 +33,10 @@ def _jpeg(colour: int) -> str:
 def test_prompt_is_visual_only_and_sends_no_company_text() -> None:
     company_text = "ACME Ficticia ana@example.invalid automatización de reportes"
     prompt = build_prompt(company_text, "a", "#029fc0", "#0b1930")
-    assert (
-        "ACME" not in prompt and "@" not in prompt and "no text" in prompt and "no logos" in prompt
-    )
+    assert "ACME" not in prompt and "@" not in prompt
+    # No digits or hex codes, and nothing that invites the model to draw writing.
+    assert not re.search(r"[0-9#]|text|letter|logo|document|paper|screen|sign", prompt, re.I)
+    assert "deep navy blue" in prompt and "cyan blue" in prompt
     assert prompt != build_prompt(company_text, "b", "#029fc0", "#0b1930")
 
 

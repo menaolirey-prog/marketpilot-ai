@@ -1,3 +1,4 @@
+import { ContentVersions } from "./ContentVersions";
 import { StrategyEditor } from "./StrategyEditor";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -234,6 +235,15 @@ function FindingsList({ findings }: { findings: Finding[] }) {
   );
 }
 
+const PURPOSE_LABEL: Record<string, string> = { atraer: "Atraer", educar: "Educar", interes: "Generar interés", objeciones: "Responder objeciones", convertir: "Convertir" };
+const CONCEPT_LABEL: Record<string, string> = { flujo_conectado: "Flujo conectado", clasificacion: "Clasificación", conversacion: "Conversación", evaluacion: "Evaluación", red_modular: "Red modular" };
+const ROLE_LABEL: Record<string, string> = { gancho: "Gancho", problema: "Problema", posibilidades: "Posibilidades", evaluacion: "Evaluación", cta: "Llamada a la acción" };
+const NOTE_LABEL: Record<string, string> = {
+  titular_repetido: "Titulares casi iguales", frase_repetida: "Frase repetida", titular_largo: "Titular largo", texto_largo: "Texto largo para el canal",
+  lamina_larga: "Lámina con demasiado texto", secuencia_incompleta: "Secuencia narrativa incompleta", funcion_repetida: "Dos piezas con la misma función",
+  concepto_visual_repetido: "Concepto visual repetido",
+};
+
 function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: Finding[]; refs: Refs }) {
   return (
     <section className={`subpanel piece ${findings.length ? "piece-blocked" : ""}`} aria-label={`${CHANNEL_LABEL[piece.channel] ?? piece.channel} variante ${piece.variant}`}>
@@ -246,8 +256,21 @@ function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: F
           <strong>Asunto:</strong> {piece.subject}
         </p>
       ) : null}
+      {piece.purpose || piece.visual_concept ? (
+        <p className="muted small">
+          {piece.purpose ? <>Función: <strong>{PURPOSE_LABEL[piece.purpose] ?? piece.purpose}</strong></> : null}
+          {piece.visual_concept ? <> · Concepto visual: <strong>{CONCEPT_LABEL[piece.visual_concept] ?? piece.visual_concept}</strong></> : null}
+        </p>
+      ) : null}
       {piece.headline ? <p className="piece-headline">{piece.headline}</p> : null}
       <p className="piece-body">{piece.body}</p>
+      {piece.slides?.length ? (
+        <ol className="small" aria-label="Láminas del carrusel">
+          {piece.slides.map((s) => (
+            <li key={s.role}><span className="muted">{ROLE_LABEL[s.role] ?? s.role}:</span> <strong>{s.headline}</strong> {s.body}</li>
+          ))}
+        </ol>
+      ) : null}
       <p>
         <strong>Llamada a la acción:</strong> {piece.cta}
       </p>
@@ -268,7 +291,7 @@ function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: F
   );
 }
 
-function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
+export function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
   const bundle = a.body as ContentBundle;
   const check = a.latest_check;
   const byPiece = (id: string) => (check?.findings ?? []).filter((f) => f.piece_id === id);
@@ -287,6 +310,14 @@ function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
         <p className="notice notice-info">Pendiente de verificación.</p>
       )}
       <FindingsList findings={general} />
+      {a.editorial_notes?.length ? (
+        <div className="notice notice-info">
+          <p><strong>Revisión editorial ({a.editorial_notes.length}):</strong> avisos de diversidad y extensión; no aprueban ni bloquean.</p>
+          <ul className="plain small">
+            {a.editorial_notes.map((n, i) => <li key={i}>{NOTE_LABEL[n.code] ?? n.code} ({n.pieces.join(" y ")}): {n.detail}</li>)}
+          </ul>
+        </div>
+      ) : null}
       <p className="muted small">Nada se publica automáticamente: el contenido aprobado se copia y publica manualmente.</p>
       {channels.map((ch) => (
         <section key={ch}>
@@ -403,7 +434,8 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
   if (error) return <p className="notice notice-error">{error}</p>;
   if (!items) return <Loading label="Cargando estrategia y contenido…" />;
   const strategy = items.find((a) => a.kind === "strategy" && a.status !== "reemplazado") ?? items.find((a) => a.kind === "strategy");
-  const content = items.find((a) => a.kind === "content" && a.status !== "reemplazado");
+  const content = items.find((a) => a.kind === "content" && a.active) ?? items.find((a) => a.kind === "content" && a.status !== "reemplazado");
+  const versioned = campaign.state === "CONTENIDO_APROBADO";
   const blocked = campaign.state === "CONTENIDO_BLOQUEADO";
 
   return (
@@ -440,7 +472,10 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
       ) : (
         <p className="muted">La estrategia se generará al enviar el brief.</p>
       )}
-      {content ? <ContentView a={content} refs={campaign.kb_refs} /> : null}
+      {versioned ? (
+        <ContentVersions campaign={campaign} items={items.filter((a) => a.kind === "content")} onItems={setItems} />
+      ) : null}
+      {content && !versioned ? <ContentView a={content} refs={campaign.kb_refs} /> : null}
       {content && blocked && canWrite ? (
         editing ? (
           <EditContent

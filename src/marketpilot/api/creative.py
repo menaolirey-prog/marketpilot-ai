@@ -20,6 +20,7 @@ from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
 from marketpilot.creative import html_render as H
 from marketpilot.creative import render as R
+from marketpilot.creative import similarity
 from marketpilot.db.tenancy import tenant_transaction
 from marketpilot.publishing.verify import approved_piece
 
@@ -47,9 +48,9 @@ class RenderIn(_In):
     campaign_id: uuid.UUID
     piece_ref: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,40}$")]
     format: Literal["post_cuadrado", "post_vertical", "anuncio_horizontal", "carrusel"]
-    template: Literal["infografica", "editorial", "comercial", "minimal", "banda", "marco"] = (
-        "banda"
-    )
+    template: Literal[
+        "campana", "infografica", "editorial", "comercial", "minimal", "banda", "marco"
+    ] = "banda"
     photo_id: uuid.UUID | None = None
 
 
@@ -242,10 +243,7 @@ def _images(
     logo = bytes(kit.logo) if kit.logo is not None else None
     brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
     try:
-        slides = R.slides_for(
-            fmt, piece.get("headline") or piece.get("subject") or "", piece.get("body", ""),
-            piece.get("cta", ""),
-        )  # fmt: skip
+        slides = R.piece_slides(piece, fmt, template)
         if template in H.TEMPLATES:
             return _html_images(brand, slides, fmt, template, photo)
         return [
@@ -286,7 +284,7 @@ def _html_images(
                     R.SIZES[fmt],
                     slide,
                     (i, len(slides)) if fmt == "carrusel" else None,
-                    photo if i == 1 else None,
+                    H.photo_for(template, photo, i, slide, len(slides)),
                 ),
                 MAX_PNG_BYTES,
             )
@@ -334,10 +332,7 @@ def preview_render(body: PreviewIn, request: Request, access: Writer) -> Respons
         logo = bytes(kit.logo) if kit.logo is not None else None
         brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
         try:
-            slides = R.slides_for(
-                body.format, piece.get("headline") or piece.get("subject") or "",
-                piece.get("body", ""), piece.get("cta", ""),
-            )  # fmt: skip
+            slides = R.piece_slides(piece, body.format, body.template)
             if body.slide > len(slides):
                 raise R.RenderError("slide_out_of_range")
             if body.template in H.TEMPLATES:
@@ -394,7 +389,36 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
             if existing:
                 return existing
             raise fail(409, "render_conflict") from None
-    return {"render_id": render_id, "slides": len(images), "replayed": False}
+    reused = _reused_hero(request, access, body, photo)
+    return {
+        "render_id": render_id,
+        "slides": len(images),
+        "replayed": False,
+        "hero_reused_in": reused,
+    }
+
+
+def _reused_hero(
+    request: Request, access: AccessContext, body: RenderIn, photo: bytes | None
+) -> list[str]:
+    """Other pieces of the campaign whose main image is the same or nearly the same one."""
+    if photo is None:
+        return []
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        rows = conn.execute(
+            text(
+                "SELECT DISTINCT c.piece_ref, c.format, c.template, b.id AS photo_id, b.image "
+                "FROM creative_pieces c JOIN brand_photos b ON b.id = c.photo_id "
+                "WHERE c.campaign_id = :c AND c.template = :tp "
+                "AND NOT (c.piece_ref = :p AND c.format = :f)"
+            ),
+            {"c": body.campaign_id, "tp": body.template, "p": body.piece_ref, "f": body.format},
+        ).all()
+    seen: dict[Any, bool] = {}
+    for row in rows:
+        if row.photo_id not in seen:
+            seen[row.photo_id] = similarity.near_duplicate(photo, bytes(row.image))
+    return sorted(f"{r.piece_ref}:{r.format}" for r in rows if seen[r.photo_id])
 
 
 @router.post("/renders/{render_id}/approve")

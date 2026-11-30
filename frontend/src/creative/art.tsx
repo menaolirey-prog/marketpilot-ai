@@ -108,6 +108,40 @@ export function Paths() {
   ));
 }
 
+/** Pendientes que se acumulan desordenados: ilustra un problema sin cifras ni rótulos. */
+export function Pile() {
+  const cards: [number, number, number, Topic][] = [[120, 70, -12, "document"], [330, 150, 9, "chat"], [540, 60, -5, "sort"], [200, 220, 6, "sort"], [480, 230, -10, "document"]];
+  return svg(900, 430, (
+    <>
+      {cards.map(([x, y, turn, topic]) => (
+        <g key={`${x}-${y}`} transform={`rotate(${turn} ${x + 100} ${y + 75})`}>
+          <rect x={x} y={y} width="210" height="150" rx="26" className="n-card" />
+          <Node x={x + 22} y={y + 30} size={90} topic={topic} />
+          <rect x={x + 128} y={y + 52} width="60" height="14" rx="7" className="bar-soft" />
+          <rect x={x + 128} y={y + 84} width="44" height="14" rx="7" className="bar-soft" />
+        </g>
+      ))}
+    </>
+  ));
+}
+
+/** Criterios que se revisan uno por uno: marcas y barras sin texto; el último queda por decidir. */
+export function Checklist() {
+  return svg(900, 430, (
+    <>
+      {[20, 160, 300].map((y, i) => (
+        <g key={y}>
+          <rect x="110" y={y} width="680" height="110" rx="28" className="n-card" />
+          <circle cx="178" cy={y + 55} r="32" className={i < 2 ? "n-solid" : "halo"} />
+          {i < 2 ? <path d={`M162 ${y + 56}l12 12 22-24`} fill="none" stroke="#fff" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" /> : null}
+          <rect x="244" y={y + 34} width={[420, 340, 380][i]} height="16" rx="8" className="bar-soft" />
+          <rect x="244" y={y + 64} width={[260, 300, 200][i]} height="16" rx="8" className="bar-soft" />
+        </g>
+      ))}
+    </>
+  ));
+}
+
 export function Arrow() {
   return (
     <svg className="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

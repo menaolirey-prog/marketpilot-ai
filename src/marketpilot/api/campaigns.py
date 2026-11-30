@@ -4,14 +4,17 @@ Los artefactos (estrategia y contenido) se leen aquí; nada se publica automáti
 
 import re
 import uuid
+from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import Connection, text
 
+from marketpilot.agents import editorial
+from marketpilot.agents.schemas import ContentBundle
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action, can
@@ -22,6 +25,7 @@ from marketpilot.campaigns.service import (
     CampaignService,
     StrategyBlocked,
 )
+from marketpilot.campaigns.versions import ContentVersions, active_content
 from marketpilot.db.tenancy import tenant_transaction
 
 router = APIRouter(prefix="/v1/campaigns")
@@ -344,6 +348,10 @@ class ArtifactOut(BaseModel):
     source: str
     schema_version: str
     body: dict[str, Any]
+    editorial_notes: list[dict[str, Any]] = []
+    active: bool = False  # content version used to produce pieces
+    submitted: bool = False  # draft version sent for formal approval
+    history: list[dict[str, Any]] = []
     provider: str | None
     model: str | None
     simulated: bool
@@ -371,6 +379,17 @@ class ContentEditIn(BaseModel):
     body: dict[str, Any]
 
 
+def _editorial_notes(kind: str, body: dict[str, Any]) -> list[dict[str, Any]]:
+    """Diversity, length and narrative review shown to the human approver (never blocks alone)."""
+    if kind != "content":
+        return []
+    try:
+        bundle = ContentBundle.model_validate(body)
+    except ValidationError:
+        return []
+    return [asdict(note) for note in editorial.review(bundle)]
+
+
 def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) -> ArtifactsOut:
     if (
         conn.execute(
@@ -390,6 +409,18 @@ def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) 
         {"i": campaign_id},
     ).all()
     show_runs = can(access.role, Action.RUNS_VIEW)
+    current = active_content(conn, campaign_id)
+    history: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for e in conn.execute(
+        text(
+            "SELECT artifact_id, event, actor, created_at FROM content_version_events "
+            "WHERE campaign_id = :i ORDER BY seq"
+        ),
+        {"i": campaign_id},
+    ):
+        history.setdefault(e.artifact_id, []).append(
+            {"event": e.event, "actor": str(e.actor), "at": e.created_at.isoformat()}
+        )
     out: list[ArtifactOut] = []
     for r in rows:
         check = conn.execute(
@@ -418,6 +449,10 @@ def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) 
         reasons = sorted(data.pop("stale_reasons"))
         out.append(
             ArtifactOut(
+                editorial_notes=_editorial_notes(r.kind, r.body),
+                active=current is not None and r.id == current.id,
+                submitted=any(e["event"] == "enviada" for e in history.get(r.id, [])),
+                history=history.get(r.id, []),
                 **data,
                 simulated=r.provider == "mock",
                 stale_reasons=reasons,
@@ -486,3 +521,63 @@ def edit_content(
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
         audit(conn, access, request, "campaign.content_edited", "campaign_artifact", artifact_id)
         return _artifacts(conn, campaign_id, access)
+
+
+class VersionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    latest_version_no: int = Field(ge=1)
+    body: dict[str, Any]
+
+
+def _versions(request: Request) -> ContentVersions:
+    return ContentVersions(engine_of(request), _service(request))
+
+
+def _read_artifacts(
+    request: Request, access: AccessContext, campaign_id: uuid.UUID
+) -> ArtifactsOut:
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        return _artifacts(conn, campaign_id, access)
+
+
+@router.post("/{campaign_id}/content-versions", response_model=ArtifactsOut, status_code=201)
+def create_content_version(
+    campaign_id: uuid.UUID, body: VersionIn, request: Request, access: Writer
+) -> ArtifactsOut:
+    """New (or edited) draft version. The approved version in production is not touched."""
+    try:
+        _versions(request).create(
+            access.tenant_id, access.actor, campaign_id, body.body, body.latest_version_no,
+            lambda conn, i: audit(conn, access, request, "campaign.content_version_created", "campaign_artifact", i),
+        )  # fmt: skip
+    except CampaignError as exc:
+        raise _http(exc) from exc
+    return _read_artifacts(request, access, campaign_id)
+
+
+@router.post("/{campaign_id}/content-versions/{artifact_id}/{action}", response_model=ArtifactsOut)
+def act_on_content_version(
+    campaign_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    action: Literal["verify", "submit", "approve", "activate"],
+    request: Request,
+    access: Writer,
+) -> ArtifactsOut:
+    """verify · submit (writers) · approve (another approver) · activate (approver or owner)."""
+    versions = _versions(request)
+    ids = (access.tenant_id, access.actor, campaign_id, artifact_id)
+
+    def record(conn: Connection, target: uuid.UUID) -> None:
+        audit(
+            conn, access, request, f"campaign.content_version_{action}", "campaign_artifact", target
+        )
+
+    try:
+        if action == "verify":
+            versions.verify(*ids)
+        else:
+            getattr(versions, action)(*ids, record)
+    except CampaignError as exc:
+        raise _http(exc) from exc
+    return _read_artifacts(request, access, campaign_id)

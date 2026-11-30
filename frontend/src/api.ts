@@ -193,7 +193,12 @@ export type ContentPiece = {
   hashtags?: string[];
   claims: DeclaredClaim[];
   kb_refs: string[];
+  purpose?: string | null;
+  visual_concept?: string | null;
+  slides?: { role: string; headline: string; body: string }[];
 };
+
+export type EditorialNote = { code: string; pieces: string[]; detail: string };
 
 export type ContentBundle = { schema_version: "content_bundle.v1"; pieces: ContentPiece[] };
 
@@ -223,6 +228,10 @@ export type Artifact = {
   source: "agent" | "human_edit";
   schema_version: string;
   body: StrategyPlan | ContentBundle;
+  editorial_notes?: EditorialNote[];
+  active?: boolean;
+  submitted?: boolean;
+  history?: { event: string; actor: string; at: string }[];
   provider: string | null;
   model: string | null;
   simulated: boolean;
@@ -386,6 +395,10 @@ export const campaigns = {
   artifacts: (s: Session, id: string) => request<{ campaign_id: string; auto_publish: boolean; artifacts: Artifact[] }>("GET", `/v1/campaigns/${id}/artifacts`, s),
   editStrategy: (s: Session, id: string, body: StrategyPlan, expected: number, base: number) =>
     saveStrategy(`/v1/campaigns/${id}/strategy`, s, { expected_version: expected, base_version_no: base, body }),
+  newContentVersion: (s: Session, id: string, body: ContentBundle, latest: number) =>
+    request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions`, s, { latest_version_no: latest, body }),
+  contentVersionAction: (s: Session, id: string, artifact: string, action: "verify" | "submit" | "approve" | "activate") =>
+    request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions/${artifact}/${action}`, s),
   editContent: (s: Session, id: string, body: ContentBundle, expected: number) =>
     request<{ campaign_id: string; artifacts: Artifact[] }>("PUT", `/v1/campaigns/${id}/content`, s, { expected_version: expected, body }),
 };
@@ -441,7 +454,6 @@ const MESSAGES: Record<string, string> = {
   llm_error: "La ejecución de IA falló.",
   run_in_progress: "Ya hay una ejecución en curso con esa clave.",
   entry_not_found: "El registro no existe o no tienes acceso.",
-  version_not_found: "La versión no existe.",
   evidence_required: "Falta evidencia verificable (documento, URL con fecha y huella, o declaración firmada con responsable).",
   validity_required: "Falta la vigencia: fecha de inicio y, en precios o fechas, fin de vigencia y fecha de revisión.",
   author_cannot_approve: "No puedes aprobar contenido que creaste, editaste o enviaste: lo debe aprobar otra persona.",
@@ -476,6 +488,12 @@ const MESSAGES: Record<string, string> = {
   claims_blocked: "El verificador volvió a revisar el contenido al aprobar y encontró afirmaciones sin respaldo vigente. No se aprobó.",
   claims_not_verified: "El contenido no tiene una verificación de afirmaciones válida.",
   no_strategy_artifact: "No hay una estrategia generada para aprobar.",
+  content_versions_unavailable: "Las versiones nuevas solo se crean en campañas con contenido aprobado.",
+  version_not_found: "Esa versión no existe.",
+  version_not_draft: "Solo un borrador que no se haya enviado puede enviarse a aprobación.",
+  version_not_submitted: "Primero hay que enviar la versión a aprobación.",
+  version_not_approved: "Solo una versión aprobada puede usarse para producir.",
+  template_without_slides: "Un carrusel con láminas narrativas requiere la plantilla «Campaña con imagen».",
   content_not_editable: "Solo se puede corregir el contenido cuando está bloqueado.",
   invalid_content: "El contenido corregido no es válido: revisa canales, asuntos de correo y fuentes.",
   provider_not_enabled: "Ese proveedor no está habilitado: falta confirmar su nivel gratuito o su clave en el servidor.",
