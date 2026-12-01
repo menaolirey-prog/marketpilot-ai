@@ -4,6 +4,7 @@
 
 import base64
 import io
+import itertools
 import json
 import shutil
 from typing import Any
@@ -112,6 +113,27 @@ def test_art_directed_text_layer_is_transparent_for_motion() -> None:
                 assert img.convert("RGBA").getchannel("A").getpixel((3, 3)) == 0, slide.layout
 
 
+def test_storyboard_moves_every_scene_differently_from_its_neighbour() -> None:
+    moves = motion.storyboard(ROLES)
+    assert all(a != b for a, b in itertools.pairwise(moves))
+    assert len({m.camera for m in moves}) == 4 and len({m.transition for m in moves}) >= 4
+    assert motion.storyboard([""] * 5) == moves
+
+
+def test_image_travels_with_the_camera_layer_and_text_stays_apart() -> None:
+    slide = _reel_slides()[0]
+    with H.studio(BRAND, 0.5) as studio:
+        seen = []
+        for layer in ("bg", "fg"):
+            studio.png("direccion", (1080, 1920), slide, (1, 5), _subject(460, 600), layer)
+            seen.append(
+                studio.page.evaluate(
+                    "() => ['.fg .shot', '.fg main'].map(s => getComputedStyle(document.querySelector(s)).visibility)"
+                )
+            )
+    assert seen == [["visible", "hidden"], ["hidden", "visible"]]
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_art_directed_reel_is_a_real_mp4_within_limits() -> None:
     slides = _reel_slides()
@@ -130,7 +152,9 @@ def test_art_directed_reel_is_a_real_mp4_within_limits() -> None:
                 for i, s in enumerate(slides, 1)
             ]
     video, duration_ms = motion.render_motion_reel(
-        list(zip(layers["bg"], layers["fg"], strict=True)), [subtitle_for(s) for s in slides]
+        list(zip(layers["bg"], layers["fg"], strict=True)),
+        [subtitle_for(s) for s in slides],
+        list(ROLES),
     )
     assert video[4:8] == b"ftyp" and 15_000 <= duration_ms <= 30_500
 
@@ -187,3 +211,49 @@ def test_image_batch_is_limited_and_stops_at_the_first_failure(
     assert [r["status"] for r in made["results"]] == ["borrador", "error"]
     assert made["results"][1]["error"] == "daily_quota_exhausted" and made["requested"] == 2
     assert len(sent) == 2  # one request per image, nothing retried
+
+
+@pytest.mark.integration
+def test_generated_drafts_feed_drafts_but_uploads_and_blocked_images_do_not(
+    call: Caller, world: Cast, client: Any
+) -> None:
+    cid, ref = _approved_campaign(call, world.t1)
+
+    def api(who: str, path: str, body: Any = None) -> Any:
+        return call("POST", f"/v1/creative{path}", who, world.t1, json=body)
+
+    kit = api("approver1", "/brand-kits", KIT).json()
+    api("approver2", f"/brand-kits/{kit['id']}/approve")
+    state = client.app.state
+    state.settings = state.settings.model_copy(
+        update={"cloudflare_account_id": SecretStr("0" * 32), "cloudflare_api_token": SecretStr("fake"),
+                "cloudflare_free_plan_confirmed": True}
+    )  # fmt: skip
+    answer = {"success": True, "result": {"image": base64.b64encode(_subject(200, 200)).decode()}}
+    state.image_transport = lambda *_: (200, json.dumps(answer).encode())
+    generated = api("editor1", "/images", {"campaign_id": cid, "piece_ref": ref, "variant": "a",
+                                           "rights_confirmed": True}).json()["photo_id"]  # fmt: skip
+    uploaded = api("editor1", "/photos", {"title": "Subida", "provenance": "Foto ficticia", "rights_confirmed": True,
+                                          "image_base64": base64.b64encode(_subject(700, 600)).decode()}).json()["id"]  # fmt: skip
+
+    def render(photo: str) -> Any:
+        return api("editor1", "/renders", {"campaign_id": cid, "piece_ref": ref, "format": "post_cuadrado",
+                                           "template": "direccion", "photo_id": photo})  # fmt: skip
+
+    assert detail(render(uploaded)) == "photo_not_approved"
+    made = render(generated)
+    assert made.status_code == 201, made.text
+    listed = {p["id"]: p for p in call("GET", "/v1/creative/photos", "viewer1", world.t1).json()}
+    assert listed[generated]["usable"] and listed[generated]["status"] == "borrador"
+    assert not listed[uploaded]["usable"]
+    # The final piece still needs another person.
+    rid = made.json()["render_id"]
+    assert api("editor1", f"/renders/{rid}/approve").status_code == 403
+    assert (
+        api(
+            "approver2", f"/photos/{generated}/block/reject", {"reason": "Imagen deformada"}
+        ).status_code
+        == 200
+    )
+    assert detail(render(generated)) == "photo_blocked"
+    assert detail(api("approver1", f"/renders/{rid}/approve")) == "photo_blocked"

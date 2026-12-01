@@ -363,7 +363,7 @@ export function StudioView() {
           <label>Fotografía
             <select value={photoId} onChange={(e) => setPhotoId(e.target.value)}>
               <option value="">Sin fotografía</option>
-              {photos.filter((p) => p.status === "aprobado").map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+              {photos.filter((p) => p.usable).map((p) => <option key={p.id} value={p.id}>{p.title}{p.status === "aprobado" ? "" : " · IA, se revisa con la pieza final"}</option>)}
             </select>
           </label>
         </div>
@@ -381,7 +381,7 @@ export function StudioView() {
         {directed && photoId ? (
           <fieldset className="picker">
             <legend>Fotos adicionales (cada una ocupa otro hueco; nunca se repiten)</legend>
-            {photos.filter((p) => p.status === "aprobado" && p.id !== photoId).map((p) => (
+            {photos.filter((p) => p.usable && p.id !== photoId).map((p) => (
               <label key={p.id} className="check">
                 <input type="checkbox" checked={extras.includes(p.id)} disabled={!extras.includes(p.id) && extras.length >= 4}
                   onChange={(e) => setExtras(e.target.checked ? [...extras, p.id] : extras.filter((x) => x !== p.id))} />
@@ -425,6 +425,9 @@ export function StudioView() {
           </div>
         </fieldset>
         {template === "direccion" && campaignId && pieceRef ? <ArtPlan campaignId={campaignId} pieceRef={pieceRef} /> : null}
+        {[photoId, ...extras].some((id) => photos.find((p) => p.id === id && p.ai_generated && p.status !== "aprobado")) ? (
+          <p className="notice notice-info">Usas una imagen de IA sin revisión individual. Puedes guardar el borrador; quien apruebe la pieza final debe revisarla (deformaciones, letras, pertinencia).</p>
+        ) : null}
         {reused.length ? <p className="notice notice-error" role="alert">La imagen principal ya se usa en otra pieza de esta campaña: {reused.join(", ")}. Revisa si hay una razón para repetirla antes de aprobar.</p> : null}
         {!activeKit && kits !== null ? <p className="muted small">Para generar hace falta un kit de marca aprobado.</p> : null}
         {selected ? (

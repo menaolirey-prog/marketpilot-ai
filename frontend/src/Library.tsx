@@ -79,7 +79,7 @@ export function VisualLibrary({ photos, campaigns, canWrite, canApprove, mine, b
             <Thumb photo={p} />
             <figcaption className="small">
               <strong>#{shortId(p.id)}</strong> {p.title} <span className={`badge ${p.status === "aprobado" ? "state-vigente" : p.status === "borrador" ? "" : "state-vencida"}`}>{STATUS[p.status] ?? p.status}</span>
-              <br /><span className="muted">{p.width}×{p.height} · usada en {p.used_in ?? 0} diseño(s)</span>
+              <br /><span className="muted">{p.width}×{p.height} · usada en {p.used_in ?? 0} diseño(s){p.ai_generated && p.usable && p.status !== "aprobado" ? " · IA: disponible para borradores" : ""}</span>
               <br />
               {p.source ? (
                 <span className="muted">{SOURCES[p.source]}{p.author ? ` · ${p.author}` : ""} · {p.license_name}

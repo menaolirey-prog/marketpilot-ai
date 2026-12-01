@@ -644,7 +644,7 @@ export type BrandPhoto = {
   id: string; title: string; provenance: string; status: string; created_by: string; created_at: string; width: number; height: number;
   approved_by?: string | null; approved_at?: string | null; blocked_by?: string | null; blocked_at?: string | null; blocked_reason?: string | null;
   source?: string | null; author?: string | null; source_url?: string | null; license_name?: string | null; license_terms?: string | null;
-  topic?: string | null; sector?: string | null; style?: string | null; campaign_id?: string | null; used_in?: number;
+  topic?: string | null; sector?: string | null; style?: string | null; campaign_id?: string | null; used_in?: number; ai_generated?: boolean; usable?: boolean;
 };
 export type PhotoBody = {
   title: string; provenance: string; rights_confirmed: true; image_base64: string;

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import uuid
+from dataclasses import asdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -140,7 +141,9 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             subtitles = [reel.subtitle_for(t) for t in texts]
             if first.template in H.TEMPLATES:
                 video, duration_ms = motion.render_motion_reel(
-                    _scenes(brand, first.template, texts, photos, mirror, focal), subtitles
+                    _scenes(brand, first.template, texts, photos, mirror, focal),
+                    subtitles,
+                    [t.role for t in texts],
                 )
             else:
                 video, duration_ms = reel.render_reel(
@@ -148,12 +151,12 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                 )
         except R.RenderError as exc:
             raise fail(_STATUS.get(exc.code, 422), exc.code) from None
+        moves = motion.storyboard([t.role for t in texts]) if first.template in H.TEMPLATES else []
         storyboard = [
-            {"scene": i, "subtitle": sub, "seconds": sec}
-            for i, (sub, sec) in enumerate(
-                zip(subtitles, reel.durations(subtitles), strict=True), 1
-            )
-        ]
+            {"scene": i, "subtitle": sub, "seconds": sec, "role": texts[i - 1].role,
+             **(asdict(moves[i - 1]) if moves else {})}
+            for i, (sub, sec) in enumerate(zip(subtitles, reel.durations(subtitles), strict=True), 1)
+        ]  # fmt: skip
         try:
             with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
                 reel_id = conn.execute(
