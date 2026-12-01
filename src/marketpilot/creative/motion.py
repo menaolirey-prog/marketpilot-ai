@@ -29,7 +29,7 @@ from marketpilot.creative.render import RenderError
 
 TRANSITION = 0.5  # must match reel.FADE: durations() already accounts for the overlaps
 # Raise it when the engine changes what a reel looks like: an approved carousel can then get a new draft.
-ENGINE_VERSION = 2
+ENGINE_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -51,8 +51,8 @@ BY_ROLE: dict[str, Direction] = {
     "cta": Direction("push_in", "rise", "smoothup"),
 }
 _CYCLE = tuple(BY_ROLE[r] for r in ("gancho", "problema", "posibilidades", "evaluacion", "cta"))
-ZOOM = 0.12
-PAN_ZOOM = 1.10
+ZOOM = 0.06  # small enough to stay inside the safe margin around each drawing (see tests)
+PAN_ZOOM = 1.05
 RISE = 70  # pixels the text travels while it appears
 SLIDE = 110
 
