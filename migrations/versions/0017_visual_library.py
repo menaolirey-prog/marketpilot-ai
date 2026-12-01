@@ -142,6 +142,10 @@ def upgrade() -> None:
         END $$
         """
     )
+    # Read-only and subject to the caller's RLS: the application role needs it, directly and from
+    # the triggers.
+    op.execute("REVOKE ALL ON FUNCTION photos_blocked(uuid[]) FROM PUBLIC")
+    op.execute("GRANT EXECUTE ON FUNCTION photos_blocked(uuid[]) TO mp_app")
     for function in ("creative_photos_usable", "publication_photos_usable"):
         op.execute(f"REVOKE ALL ON FUNCTION {function}() FROM PUBLIC")
     op.execute(
