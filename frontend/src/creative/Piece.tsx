@@ -20,6 +20,7 @@ export type PieceData = {
   photos?: string[];
   mirror?: boolean;
   focus?: number[][];
+  captions?: boolean;
   layer: Layer;
 };
 
@@ -57,7 +58,7 @@ export function Piece({ d }: { d: PieceData }) {
     "--paper": d.brand.background, "--ink": d.brand.text, "--accent": d.brand.accent, "--on-accent": d.brand.onAccent, "--accent-text": d.brand.accentText ?? d.brand.onAccent,
   } as CSSProperties;
   return (
-    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.mirror ? " mirror" : ""}${d.slide.layout ? ` L-${d.slide.layout}` : ""}${d.slide.role ? " narrative" : ""}${d.photo ? "" : " no-photo"}${boxed ? " has-photo" : ""}`} style={style}>
+    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.mirror ? " mirror" : ""}${d.captions ? " captions" : ""}${d.slide.layout ? ` L-${d.slide.layout}` : ""}${d.slide.role ? " narrative" : ""}${d.photo ? "" : " no-photo"}${boxed ? " has-photo" : ""}`} style={style}>
       <div className="bg">
         {boxed ? <img className="photo" src={d.photo!} alt="" /> : null}
         {d.photo && d.template === "campana" && ["single", "cover", "closing"].includes(variant) ? <><img className="hero" src={d.photo} alt="" /><span className="scrim" /></> : null}

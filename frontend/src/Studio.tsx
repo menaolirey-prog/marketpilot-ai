@@ -1,5 +1,6 @@
 import type { ArtDirection, PhotoSuggestion } from "./api";
 import { Compare } from "./Compare";
+import { ReelVoice, type ReelAudio } from "./ReelVoice";
 import { shortId, VisualLibrary } from "./Library";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
@@ -139,6 +140,7 @@ export function StudioView() {
   const [design, setDesign] = useState({ design: "", mirror: false });
   const [extras, setExtras] = useState<string[]>([]);
   const [focal, setFocal] = useState<{ x: number; y: number } | null>(null);
+  const [audio, setAudio] = useState<ReelAudio>(null);
   const [suggested, setSuggested] = useState<PhotoSuggestion[] | null>(null);
   const [reels, setReels] = useState<Reel[]>([]);
   const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
@@ -510,15 +512,16 @@ export function StudioView() {
                     <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("approve", (s) => creative.approveRender(s, first.render_id), "Piezas aprobadas.")}>Aprobar piezas</button>
                   ) : null}
                   {first.status === "borrador" && mine(first.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
-                  {first.format === "carrusel" && first.status === "aprobado" && !upToDate && canWrite ? (
-                    <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("reel", (s) => creative.createReel(s, first.render_id), "Reel listo.")}>
+                  {first.format === "carrusel" && first.status === "aprobado" && canWrite ? <ReelVoice value={audio} onChange={setAudio} /> : null}
+                  {first.format === "carrusel" && first.status === "aprobado" && (!upToDate || audio) && canWrite ? (
+                    <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("reel", (s) => creative.createReel(s, first.render_id, audio), audio ? "Reel con voz listo." : "Reel listo.")}>
                       {busy === "reel" ? "Generando reel…" : own.length ? "Generar reel con el motor nuevo" : "Generar reel MP4"}
                     </button>
                   ) : null}
                 </div>
                 {own.map((reel) => (
                   <div key={reel.id}>
-                    <h4>Reel · motor v{reel.engine_version}{reel.current_engine ? "" : " (anterior)"} · {(reel.duration_ms / 1000).toFixed(1)} s · sin audio <StatusBadge status={reel.status} /></h4>
+                    <h4>Reel · motor v{reel.engine_version}{reel.current_engine ? "" : " (anterior)"} · {(reel.duration_ms / 1000).toFixed(1)} s · {reel.has_audio ? `con voz ${reel.narration?.voice ?? ""} · ${reel.narration?.speed ?? 1}×${reel.narration?.trimmed ? " · solo titulares" : ""}` : "sin audio"} <StatusBadge status={reel.status} /></h4>
                     <ReelVideo reel={reel} />
                     <div className="row wrap">
                       <button type="button" className="btn" disabled={!!busy} onClick={() => void download("reel.mp4", (s) => creative.reelFile(s, reel.id))}>Descargar MP4</button>
