@@ -259,3 +259,8 @@
 /* sin fotografía no hay nada que oscurecer: el degradado apagaba el diagrama */
 .t-direccion.no-photo.L-car-portada-inmersiva .visual::after, .t-direccion.no-photo.L-post-inmersiva .visual::after,
 .t-direccion.no-photo.L-hor-inmersiva .visual::after { display: none; }
+
+/* ---------- capas del reel: la imagen o el diagrama viajan con el fondo (cámara) y el texto aparte */
+.piece.t-direccion.l-bg .fg { visibility: visible; }
+.piece.t-direccion.l-bg .fg > header, .piece.t-direccion.l-bg .fg > main, .piece.t-direccion.l-bg .fg > footer { visibility: hidden; }
+.piece.t-direccion.l-fg .fg > .visual, .piece.t-direccion.l-fg .fg > .mini { visibility: hidden; }
