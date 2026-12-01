@@ -14,6 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from marketpilot.creative import focus
 from marketpilot.creative.reel import available_memory_mb
 from marketpilot.creative.render import (
     FONTS,
@@ -84,6 +85,7 @@ class Studio:
     def __init__(self, page: Any, brand: Brand) -> None:
         self.page = page
         self.brand = brand
+        self.subjects: list[focus.Focus] = []
 
     def png(
         self,
@@ -94,12 +96,19 @@ class Studio:
         photo: bytes | list[bytes] | None = None,
         layer: str = "all",
         mirror: bool = False,
+        focal: tuple[float, float] | None = None,
     ) -> bytes:
         width, height = size
         self.page.set_viewport_size({"width": width, "height": height})
         b = self.brand
         photos = [photo] if isinstance(photo, bytes) else list(photo or [])
+        # Crop centre per photo: automatic, except a focal point a person set for the first one.
+        self.subjects = [focus.analyse(raw) for raw in photos]
+        centres = [[f.x, f.y] for f in self.subjects]
+        if focal is not None and centres:
+            centres[0] = [focal[0], focal[1]]
         data = {
+            "focus": centres,
             "template": template,
             "width": width,
             "height": height,

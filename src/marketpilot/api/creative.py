@@ -58,6 +58,9 @@ class RenderIn(_In):
     # for the following slots (never repeated).
     design: Annotated[str, Field(max_length=60)] = ""
     mirror: bool = False
+    # Manual focal point of the main photo, in percent. Without it the crop is automatic.
+    focal_x: Annotated[int | None, Field(ge=0, le=100)] = None
+    focal_y: Annotated[int | None, Field(ge=0, le=100)] = None
     extra_photo_ids: Annotated[list[uuid.UUID], Field(max_length=4)] = []
 
 
@@ -400,6 +403,17 @@ def _existing(
     return {"render_id": rows[0], "slides": len(rows), "replayed": True} if rows else None
 
 
+def _focal(body: RenderIn) -> tuple[int, int] | None:
+    if body.focal_x is None and body.focal_y is None:
+        return None
+    if body.template != "direccion" or body.photo_id is None:
+        raise fail(422, "focal_not_available")
+    return (
+        50 if body.focal_x is None else body.focal_x,
+        50 if body.focal_y is None else body.focal_y,
+    )
+
+
 def _images(
     kit: Any,
     piece: dict[str, Any],
@@ -407,6 +421,7 @@ def _images(
     template: str,
     photo: list[bytes],
     mirror: bool = False,
+    focal: tuple[int, int] | None = None,
 ) -> list[bytes]:
     logo = bytes(kit.logo) if kit.logo is not None else None
     brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
@@ -417,7 +432,7 @@ def _images(
                 slides, piece.get("layouts") or [], str(piece.get("visual_concept") or "")
             )
         if template in H.TEMPLATES:
-            return _html_images(brand, slides, fmt, template, photo, mirror=mirror)
+            return _html_images(brand, slides, fmt, template, photo, mirror=mirror, focal=focal)
         return [
             R.render(
                 brand,
@@ -464,6 +479,7 @@ def _html_images(
     scale: float = 1.0,
     mirror: bool = False,
     findings: list[dict[str, Any]] | None = None,
+    focal: tuple[int, int] | None = None,
 ) -> list[bytes]:
     per_unit = _photos_per_unit(slides, template, photos)
     out = []
@@ -471,12 +487,17 @@ def _html_images(
         for i, slide in enumerate(slides, 1):
             if only is not None and i != only:
                 continue
+            # The manual focal point belongs to the main photo, wherever it is placed.
+            main = bool(photos) and photos[0] in per_unit[i - 1]
             png = studio.png(
                 template, R.SIZES[fmt], slide, (i, len(slides)) if fmt == "carrusel" else None,
                 per_unit[i - 1], mirror=mirror and slide.layout in art_direction.MIRRORABLE,
+                focal=(focal[0] / 100, focal[1] / 100) if focal and main else None,
             )  # fmt: skip
             if findings is not None:
-                findings.extend({"slide": i, **f} for f in quality.probe(studio.page))
+                findings.extend(
+                    {"slide": i, **f} for f in quality.probe(studio.page, studio.subjects)
+                )
             out.append(R.within_limit(png, MAX_PNG_BYTES))
     return out
 
@@ -560,6 +581,7 @@ def preview_render(body: PreviewIn, request: Request, access: Writer) -> Respons
                     body.slide,
                     PREVIEW_SCALE,
                     body.mirror,
+                    focal=_focal(body),
                 )[0]
             else:
                 png = _images(kit, piece, body.format, body.template, photo)[body.slide - 1]
@@ -607,6 +629,7 @@ def check_render(body: RenderIn, request: Request, access: Writer) -> dict[str, 
             scale=PREVIEW_SCALE,
             mirror=body.mirror,
             findings=findings,
+            focal=_focal(body),
         )
     except R.RenderError as exc:
         raise fail(_RENDER_STATUS.get(exc.code, 422), exc.code) from None
@@ -632,13 +655,13 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
             "tp": body.template,
             "p": body.piece_ref,
             "ph": body.photo_id,
-            "d": f"{body.design}{':espejo' if body.mirror else ''}",
+            "d": art_direction.encode_design(body.design, body.mirror, _focal(body)),
             "x": list(body.extra_photo_ids),
         }
         existing = _existing(request, access, key)
         if existing:
             return existing
-        images = _images(kit, piece, body.format, body.template, photo, body.mirror)
+        images = _images(kit, piece, body.format, body.template, photo, body.mirror, _focal(body))
         render_id = uuid.uuid4()
         width, height = R.SIZES[body.format]
         try:

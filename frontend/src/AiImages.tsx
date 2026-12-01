@@ -34,8 +34,8 @@ function Thumb({ photoId, alt, onDownload }: { photoId: string; alt: string; onD
   );
 }
 
-export function AiImages({ campaignId, pieceRef, canWrite, canApprove, onPhotos, save }: {
-  campaignId: string; pieceRef: string; canWrite: boolean; canApprove: boolean;
+export function AiImages({ campaignId, pieceRef, pieceRefs, canWrite, canApprove, onPhotos, save }: {
+  campaignId: string; pieceRef: string; pieceRefs: string[]; canWrite: boolean; canApprove: boolean;
   onPhotos: () => void; save: (blob: Blob, name: string) => void;
 }) {
   const { run, me, tenant } = useSession();
@@ -56,6 +56,24 @@ export function AiImages({ campaignId, pieceRef, canWrite, canApprove, onPhotos,
     try {
       await task();
       setNotice({ tone: "ok", text: done });
+    } catch (e) {
+      setNotice({ tone: "error", text: describeError(e) });
+    } finally {
+      await load();
+      onPhotos();
+      setBusy(null);
+    }
+  }
+
+  /** Un lote es de 2 o 3 imágenes distintas: el servidor lo corta en el primer fallo, sin reintentos. */
+  async function batch(items: { piece_ref: string; variant: "a" | "b" }[]) {
+    setBusy("lote");
+    setNotice(null);
+    try {
+      const { results } = await run((s) => creative.imageBatch(s, { campaign_id: campaignId, items, rights_confirmed: true }));
+      const ok = results.filter((r) => r.status === "borrador").length;
+      const failed = results.find((r) => r.status === "error");
+      setNotice({ tone: failed ? "error" : "ok", text: `${ok} de ${results.length} imágenes quedaron como borrador.${failed ? ` Se detuvo en ${failed.piece_ref}: ${failed.error}. No se reintentó.` : ""}` });
     } catch (e) {
       setNotice({ tone: "error", text: describeError(e) });
     } finally {
@@ -88,6 +106,14 @@ export function AiImages({ campaignId, pieceRef, canWrite, canApprove, onPhotos,
             <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
             Revisaré cada imagen y confirmo que la empresa acepta usar imágenes generadas con IA.
           </label>
+          <div className="row wrap">
+            <button type="button" className="btn small" disabled={!!busy || !rights || !!data.problem || !pieceRef}
+              onClick={() => void batch([{ piece_ref: pieceRef, variant: "a" }, { piece_ref: pieceRef, variant: "b" }])}>Lote de 2: propuestas A y B de esta pieza</button>
+            {pieceRefs.length >= 3 ? (
+              <button type="button" className="btn small" disabled={!!busy || !rights || !!data.problem}
+                onClick={() => void batch(pieceRefs.slice(0, 3).map((ref, i) => ({ piece_ref: ref, variant: i % 2 ? "b" as const : "a" as const })))}>Lote de 3: una por pieza</button>
+            ) : null}
+          </div>
           <div className="row wrap">
             {(["a", "b"] as const).map((v) => (
               <button key={v} type="button" className="btn" disabled={!!busy || !rights || !!data.problem || !pieceRef}

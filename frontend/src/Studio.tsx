@@ -138,6 +138,7 @@ export function StudioView() {
   const [reused, setReused] = useState<string[]>([]);
   const [design, setDesign] = useState({ design: "", mirror: false });
   const [extras, setExtras] = useState<string[]>([]);
+  const [focal, setFocal] = useState<{ x: number; y: number } | null>(null);
   const [suggested, setSuggested] = useState<PhotoSuggestion[] | null>(null);
   const [reels, setReels] = useState<Reel[]>([]);
   const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
@@ -231,8 +232,11 @@ export function StudioView() {
     campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null,
     design: directed ? design.design : "", mirror: directed && design.mirror,
     extra_photo_ids: directed && photoId ? extras.filter((id) => id !== photoId) : [],
+    focal_x: directed && photoId && focal ? focal.x : null,
+    focal_y: directed && photoId && focal ? focal.y : null,
   };
   useEffect(() => { setDesign({ design: "", mirror: false }); setSuggested(null); }, [campaignId, pieceRef, format, template]);
+  useEffect(() => { setFocal(null); }, [photoId]);
   const suggest = () =>
     attempt("preview", async () => { setSuggested(await run((s) => creative.suggestPhotos(s, campaignId, pieceRef))); });
 
@@ -245,7 +249,7 @@ export function StudioView() {
     }, "Piezas listas.");
 
   // La vista previa solo vale para la selección con la que se pidió.
-  const previewKey = [tenant?.id, campaignId, pieceRef, format, template, photoId, design.design, design.mirror, extras.join()].join("|");
+  const previewKey = [tenant?.id, campaignId, pieceRef, format, template, photoId, design.design, design.mirror, extras.join(), focal?.x, focal?.y].join("|");
   useEffect(() => () => {
     if (preview) URL.revokeObjectURL(preview.url);
   }, [preview]);
@@ -365,6 +369,17 @@ export function StudioView() {
         </div>
         {directed && photoId ? (
           <fieldset className="picker">
+            <legend>Encuadre de la foto principal</legend>
+            <label className="check"><input type="checkbox" checked={!focal} onChange={(e) => setFocal(e.target.checked ? null : { x: 50, y: 50 })} />Automático (zona con más brillo y detalle)</label>
+            {focal ? (["x", "y"] as const).map((axis) => (
+              <label key={axis}>{axis === "x" ? "Punto focal: izquierda ↔ derecha" : "Punto focal: arriba ↕ abajo"} ({focal[axis]} %)
+                <input type="range" min={0} max={100} step={5} value={focal[axis]} onChange={(e) => setFocal({ ...focal, [axis]: Number(e.target.value) })} />
+              </label>
+            )) : null}
+          </fieldset>
+        ) : null}
+        {directed && photoId ? (
+          <fieldset className="picker">
             <legend>Fotos adicionales (cada una ocupa otro hueco; nunca se repiten)</legend>
             {photos.filter((p) => p.status === "aprobado" && p.id !== photoId).map((p) => (
               <label key={p.id} className="check">
@@ -454,6 +469,7 @@ export function StudioView() {
           key={`${campaignId}|${pieceRef}`}
           campaignId={campaignId}
           pieceRef={pieceRef}
+          pieceRefs={content.map((p) => p.id)}
           canWrite={canWrite}
           canApprove={canApprove}
           save={saveFile}

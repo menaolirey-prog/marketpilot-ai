@@ -2,11 +2,14 @@
 contrast over solid backgrounds, logo, URL and photo resolution. They do NOT judge beauty, meaning,
 deformed objects or legibility over a photograph: those stay in the human review list."""
 
+from collections.abc import Sequence
 from typing import Any
+
+from marketpilot.creative import focus
 
 HUMAN_REVIEW = (
     "Legibilidad del texto sobre fotografías.",
-    "Recorte de la foto: que no corte lo importante.",
+    "Recorte de la foto: el aviso automático solo mide la zona con más brillo y detalle.",
     "Objetos, personas o letras deformadas en las imágenes.",
     "Marcas de agua o logotipos ajenos.",
     "Coherencia entre imagen y mensaje, y calidad creativa.",
@@ -68,5 +71,25 @@ PROBE = """() => {
 }"""
 
 
-def probe(page: Any) -> list[dict[str, str]]:
-    return list(page.evaluate(PROBE))
+# A crop that keeps less than this share of the salient subject box is reported.
+MIN_SUBJECT_KEPT = 0.55
+
+
+def probe(page: Any, subjects: Sequence[focus.Focus] = ()) -> list[dict[str, str]]:
+    findings = list(page.evaluate(PROBE))
+    crops = page.evaluate(
+        "() => [...document.querySelectorAll('.fg img[data-window]')].map(i => "
+        "({ index: Number(i.dataset.index), window: i.dataset.window.split(',').map(Number) }))"
+    )
+    for crop in crops:
+        if 0 <= crop["index"] < len(subjects):
+            left, top, right, bottom = crop["window"]
+            kept = focus.covered(subjects[crop["index"]].box, (left, top, right, bottom))
+            if kept < MIN_SUBJECT_KEPT:
+                findings.append(
+                    {
+                        "code": "recorte_pierde_sujeto",
+                        "detail": f"se ve el {kept:.0%} de la zona principal",
+                    }
+                )
+    return findings

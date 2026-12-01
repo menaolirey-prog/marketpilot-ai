@@ -15,8 +15,8 @@ from marketpilot.api.creative import _file
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
+from marketpilot.creative import art_direction, motion, reel
 from marketpilot.creative import html_render as H
-from marketpilot.creative import motion, reel
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
 from marketpilot.publishing.verify import approved_piece, require_usable_photos
@@ -46,9 +46,22 @@ SCENE = (1080, 1920)  # design canvas; the video is 720x1280
 
 
 def _scenes(
-    brand: R.Brand, template: str, texts: list[R.Slide], photo: bytes | None
+    brand: R.Brand,
+    template: str,
+    texts: list[R.Slide],
+    photos: list[bytes],
+    mirror: bool = False,
+    focal: tuple[int, int] | None = None,
 ) -> list[tuple[bytes, bytes]]:
     """Native 9:16 layers from the same approved text: background at 2x (smooth zoom) and text."""
+    if template == "direccion":
+        taken = art_direction.assign_photos([s.layout for s in texts], len(photos))
+        per_scene = [[photos[i] for i in indexes] for indexes in taken]
+    else:
+        per_scene = []
+        for i, slide in enumerate(texts, 1):
+            one = H.photo_for(template, photos[0] if photos else None, i, slide, len(texts))
+            per_scene.append([one] if one else [])
     layers: dict[str, list[bytes]] = {}
     for layer, scale in (("bg", 4 / 3), ("fg", 2 / 3)):
         with H.studio(brand, scale) as studio:
@@ -58,8 +71,12 @@ def _scenes(
                     SCENE,
                     slide,
                     (i, len(texts)),
-                    H.photo_for(template, photo, i, slide, len(texts)),
+                    per_scene[i - 1],
                     layer,
+                    mirror=mirror and slide.layout in art_direction.MIRRORABLE,
+                    focal=(focal[0] / 100, focal[1] / 100)
+                    if focal and photos and photos[0] in per_scene[i - 1]
+                    else None,
                 )
                 for i, slide in enumerate(texts, 1)
             ]
@@ -76,7 +93,7 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             slides = conn.execute(
                 text(
                     "SELECT p.campaign_id, p.artifact_id, p.brand_kit_id, p.piece_ref, p.slide_no, p.png, "
-                    "p.format, p.status, p.template, p.photo_id, k.brand_name, k.background, k.text_color, "
+                    "p.format, p.status, p.template, p.photo_id, p.design, p.extra_photo_ids, k.brand_name, k.background, k.text_color, "
                     "k.accent, k.font, k.logo "
                     "FROM creative_pieces p JOIN brand_kits k ON k.id = p.brand_kit_id "
                     "WHERE p.render_id = :r ORDER BY p.slide_no"
@@ -88,37 +105,42 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             first = slides[0]
             if first.format != "carrusel":
                 raise fail(422, "source_must_be_carousel")
-            if first.template == "direccion":
-                raise fail(422, "template_without_motion")
             require_usable_photos(conn, body.source_render_id)
             if any(s.status != "aprobado" for s in slides):
                 raise fail(409, "source_not_approved")
             artifact, piece = approved_piece(conn, first.campaign_id, first.piece_ref)
+            artifact_pieces = artifact.body["pieces"]
             if artifact.id != first.artifact_id:
                 raise fail(409, "content_changed")
         existing = _existing(request, access, body.source_render_id)
         if existing:
             return existing
-        photo = None
-        if first.photo_id is not None:
+        photos: list[bytes] = []
+        wanted = [i for i in [first.photo_id, *first.extra_photo_ids] if i is not None]
+        if wanted:
             with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
-                photo = bytes(
-                    conn.execute(
-                        text("SELECT image FROM brand_photos WHERE id = :i"), {"i": first.photo_id}
-                    ).scalar_one()
-                )
+                photos = [
+                    bytes(conn.execute(text("SELECT image FROM brand_photos WHERE id = :i"), {"i": i}).scalar_one())
+                    for i in wanted
+                ]  # fmt: skip
+        design, mirror, focal = art_direction.decode_design(first.design)
         brand = R.Brand(
             first.brand_name, first.background, first.text_color, first.accent, first.font,
             bytes(first.logo) if first.logo is not None else None,
         )  # fmt: skip
         try:
             texts = R.piece_slides(piece, "carrusel", first.template)
+            if first.template == "direccion":
+                layouts = art_direction.layouts_for(artifact_pieces, first.piece_ref, "carrusel")
+                if design and layouts:
+                    layouts = [design, *layouts[1:]]
+                texts = R.directed(texts, layouts, str(piece.get("visual_concept") or ""))
             if len(texts) != len(slides):
                 raise fail(409, "content_changed")
             subtitles = [reel.subtitle_for(t) for t in texts]
             if first.template in H.TEMPLATES:
                 video, duration_ms = motion.render_motion_reel(
-                    _scenes(brand, first.template, texts, photo), subtitles
+                    _scenes(brand, first.template, texts, photos, mirror, focal), subtitles
                 )
             else:
                 video, duration_ms = reel.render_reel(

@@ -5,8 +5,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError
 
@@ -38,6 +38,21 @@ class GenerateIn(BaseModel):
     piece_ref: str
     variant: Literal["a", "b"]
     rights_confirmed: Literal[True]  # the person declares the company may use the generated image
+
+
+class BatchItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    piece_ref: str
+    variant: Literal["a", "b"]
+
+
+class BatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    campaign_id: uuid.UUID
+    items: Annotated[list[BatchItem], Field(min_length=2, max_length=3)]
+    rights_confirmed: Literal[True]
 
 
 def _problem(request: Request) -> str | None:
@@ -212,3 +227,34 @@ def generate(body: GenerateIn, request: Request, access: Writer) -> dict[str, An
             finish_error("duplicated_image")
             raise fail(409, "duplicated_image") from None
     return {"generation_id": generation, "photo_id": photo, "status": "borrador"}
+
+
+@router.post("/batch")
+def generate_batch(body: BatchIn, request: Request, access: Writer) -> dict[str, Any]:
+    """2 or 3 DIFFERENT images, one provider request each. It checks the daily room for the whole
+    batch first and stops at the first failure: nothing is retried."""
+    _client(request)
+    if len({(i.piece_ref, i.variant) for i in body.items}) != len(body.items):
+        raise fail(422, "batch_items_repeated")
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        if _used_today(conn) + len(body.items) > TENANT_DAILY_LIMIT:
+            raise fail(429, "image_daily_limit")
+        for item in body.items:
+            approved_piece(conn, body.campaign_id, item.piece_ref)
+    results: list[dict[str, Any]] = []
+    for position, item in enumerate(body.items):
+        try:
+            made = generate(
+                GenerateIn(campaign_id=body.campaign_id, piece_ref=item.piece_ref, variant=item.variant, rights_confirmed=True),
+                request, access,
+            )  # fmt: skip
+        except HTTPException as exc:
+            code = exc.detail.get("code") if isinstance(exc.detail, dict) else exc.detail
+            results.append({**item.model_dump(), "status": "error", "error": str(code)})
+            results.extend(
+                {**rest.model_dump(), "status": "no_solicitada"}
+                for rest in body.items[position + 1 :]
+            )
+            break
+        results.append({**item.model_dump(), "status": "borrador", "photo_id": made["photo_id"]})
+    return {"results": results, "requested": sum(r["status"] != "no_solicitada" for r in results)}
