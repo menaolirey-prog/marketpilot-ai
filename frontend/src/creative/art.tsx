@@ -142,6 +142,46 @@ export function Checklist() {
   ));
 }
 
+/** Tareas que vuelven en ciclo y una sola que se aparta para mirarla de cerca. Sin rótulos. */
+export function Pick() {
+  const ring = [-90, -30, 30, 90, 150, 210].map((deg) => [250 + 175 * Math.cos((deg * Math.PI) / 180), 230 + 175 * Math.sin((deg * Math.PI) / 180)] as const);
+  return svg(900, 460, (
+    <>
+      <circle cx="250" cy="230" r="175" className="wire" />
+      <path d="M236 211a38 38 0 1 1-8 40M228 251l-2-24 23 6" fill="none" className="loop" />
+      {ring.map(([x, y], i) => (i === 1 ? null : <Node key={i} x={x - 46} y={y - 46} size={92} topic="document" />))}
+      <path className="link" d="M402 142C480 120 520 150 566 188" fill="none" />
+      <path className="link" d="M545 160l24 30-38 6" fill="none" />
+      <circle cx="722" cy="250" r="168" className="halo" />
+      <Node x={610} y={138} size={224} topic="document" solid />
+    </>
+  ));
+}
+
+/** Un proceso concreto dentro del conjunto, visto desde tres ángulos: repetición, herramientas y personas. */
+export function Focus() {
+  const cells = [0, 1, 2].flatMap((row) => [0, 1, 2, 3].map((col) => [col, row] as const));
+  const facets: [number, string][] = [
+    [80, "M19 8a8 8 0 0 0-14 2M5 16a8 8 0 0 0 14-2M19 3v5h-5M5 21v-5h5"],
+    [240, "M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"],
+    [400, "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"],
+  ];
+  return svg(480, 520, (
+    <>
+      {cells.map(([col, row]) => (
+        <rect key={`${col}-${row}`} x={36 + col * 106} y={14 + row * 76} width="90" height="60" rx="14" className={col === 1 && row === 2 ? "n-solid" : "cell"} />
+      ))}
+      <path className="link" d="M187 226v62M187 288H80v62M187 288h53v62M187 288h213v62" fill="none" />
+      {facets.map(([x, d]) => (
+        <g key={x}>
+          <circle cx={x} cy="420" r="70" className="n-card" />
+          <svg x={x - 40} y={380} width="80" height="80" viewBox="0 0 24 24" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="i-card"><path d={d} /></svg>
+        </g>
+      ))}
+    </>
+  ));
+}
+
 export function Arrow() {
   return (
     <svg className="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

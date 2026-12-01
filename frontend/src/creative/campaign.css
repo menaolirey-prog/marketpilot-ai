@@ -135,3 +135,21 @@
 .t-campana.no-photo.v-single.s-wide main { flex: 1 1 0; }
 .t-campana.no-photo.v-single.s-wide header { max-width: 660px; }
 .t-campana.narrative.v-cover .hero { height: 1080px; bottom: -150px; } /* el sujeto empieza bajo el titular */
+
+/* diagramas de pieza única */
+.t-campana .art .loop { stroke: var(--accent); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+.t-campana .art .link { stroke: var(--accent); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.t-campana .art .cell { fill: color-mix(in srgb, var(--paper) 14%, transparent); stroke: color-mix(in srgb, var(--accent) 70%, transparent); stroke-width: 2.5; }
+.t-campana.no-photo.v-single.s-square .fg { padding: 52px 68px; gap: 26px; }
+.t-campana.no-photo.v-single.s-square h1 { font-size: calc(68px * var(--s)); }
+.t-campana.no-photo.v-single.s-square .body { font-size: calc(36px * var(--s)); line-height: 1.35; }
+.t-campana.no-photo.v-single.s-square .cta { font-size: 34px; }
+.t-campana.no-photo.v-single.s-wide .art-box { width: 410px; right: 40px; }
+.t-campana.no-photo.v-single.s-wide .art { max-height: 540px; }
+.t-campana.no-photo.v-single.s-wide main, .t-campana.no-photo.v-single.s-wide footer { max-width: 700px; }
+.t-campana.no-photo.v-single.s-wide h1 { font-size: calc(62px * var(--s)); }
+.t-campana.no-photo.v-single.s-wide .cta { font-size: 25px; padding: 20px 26px; white-space: nowrap; }
+/* el diagrama termina sobre el pie para que la llamada completa quepa en una línea */
+.t-campana.no-photo.v-single.s-wide .art-box { top: 34px; bottom: 142px; }
+.t-campana.no-photo.v-single.s-wide footer { max-width: 100%; }
+.t-campana.no-photo.v-single.s-wide footer .cta { max-width: none; }
