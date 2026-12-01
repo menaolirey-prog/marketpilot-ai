@@ -38,7 +38,10 @@ class ReelIn(BaseModel):
 def _existing(request: Request, access: AccessContext, source: uuid.UUID) -> dict[str, Any] | None:
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
         found = conn.execute(
-            text("SELECT id FROM creative_reels WHERE source_render_id = :s"), {"s": source}
+            text(
+                "SELECT id FROM creative_reels WHERE source_render_id = :s AND engine_version = :v"
+            ),
+            {"s": source, "v": motion.ENGINE_VERSION},
         ).scalar_one_or_none()
     return None if found is None else {"reel_id": found, "replayed": True}
 
@@ -162,15 +165,15 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                 reel_id = conn.execute(
                     text(
                         "INSERT INTO creative_reels (tenant_id, campaign_id, artifact_id, brand_kit_id, "
-                        "source_render_id, width, height, duration_ms, storyboard, mp4, sha256, created_by) "
-                        "VALUES (:t, :c, :a, :k, :s, :w, :h, :d, CAST(:sb AS jsonb), :mp4, :sha, :u) "
+                        "source_render_id, width, height, duration_ms, storyboard, mp4, sha256, created_by, engine_version) "
+                        "VALUES (:t, :c, :a, :k, :s, :w, :h, :d, CAST(:sb AS jsonb), :mp4, :sha, :u, :ev) "
                         "RETURNING id"
                     ),
                     {"t": access.tenant_id, "c": first.campaign_id, "a": first.artifact_id,
                      "k": first.brand_kit_id, "s": body.source_render_id, "w": reel.WIDTH,
                      "h": reel.HEIGHT, "d": duration_ms, "sb": json.dumps(storyboard, ensure_ascii=False),
                      "mp4": video, "sha": hashlib.sha256(video).hexdigest(),
-                     "u": access.principal.user_id},
+                     "ev": motion.ENGINE_VERSION, "u": access.principal.user_id},
                 ).scalar_one()  # fmt: skip
                 audit(conn, access, request, "creative.reel_rendered", "creative_reel", reel_id)
         except IntegrityError:
@@ -187,12 +190,15 @@ def list_reels(campaign_id: uuid.UUID, request: Request, access: Reader) -> list
         rows = conn.execute(
             text(
                 "SELECT id, source_render_id, width, height, duration_ms, storyboard, sha256, status, "
-                "created_by, approved_by, created_at, octet_length(mp4) AS bytes FROM creative_reels "
+                "created_by, approved_by, created_at, engine_version, octet_length(mp4) AS bytes FROM creative_reels "
                 "WHERE campaign_id = :c ORDER BY created_at"
             ),
             {"c": campaign_id},
         )
-        return [dict(r._mapping) for r in rows]
+        return [
+            {**dict(r._mapping), "current_engine": r.engine_version == motion.ENGINE_VERSION}
+            for r in rows
+        ]
 
 
 @router.post("/reels/{reel_id}/approve")

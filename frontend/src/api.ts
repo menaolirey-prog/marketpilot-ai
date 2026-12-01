@@ -663,7 +663,7 @@ export type CreativePiece = {
   id: string; render_id: string; format: string; template: string; piece_ref: string; slide_no: number;
   width: number; height: number; status: string; created_by: string; created_at: string;
 };
-export type Reel = { id: string; source_render_id: string; duration_ms: number; status: string; created_by: string };
+export type Reel = { id: string; source_render_id: string; duration_ms: number; status: string; created_by: string; engine_version: number; current_engine: boolean };
 
 async function requestBlob(path: string, session: Session): Promise<Blob> {
   const headers: Record<string, string> = { Authorization: `Bearer ${session.token}` };

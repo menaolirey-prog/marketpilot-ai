@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine
 
-from marketpilot.creative import reel
+from marketpilot.creative import motion, reel
 from marketpilot.creative import render as R
 from marketpilot.db.rls_audit import audit_all
 
@@ -104,6 +104,15 @@ def test_reel_flow_approval_download_and_isolation(
     ]
     assert post("editor1", f"/reels/{rid}/approve").status_code == 403
     assert post("approver1", f"/reels/{rid}/approve").status_code == 200
+    # A newer motion engine gives a new DRAFT from the same approved carousel; the old one stays.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(motion, "ENGINE_VERSION", motion.ENGINE_VERSION + 1)
+        newer = post("editor1", "/reels", source)
+        assert newer.status_code == 201 and newer.json()["reel_id"] != rid, newer.text
+        assert post("editor1", "/reels", source).json()["replayed"] is True
+        both = call("GET", f"/v1/creative/campaigns/{cid}/reels", "viewer1", world.t1).json()
+    assert sorted((x["status"], x["current_engine"]) for x in both) == [
+        ("aprobado", False), ("borrador", True)]  # fmt: skip
 
     url = f"/v1/creative/reels/{rid}/download"
     video = call("GET", url, "viewer1", world.t1)
