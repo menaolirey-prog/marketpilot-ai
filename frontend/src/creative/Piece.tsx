@@ -2,17 +2,18 @@
 // el exportador cambia solo la escala. El texto llega de contenido aprobado y nunca se reescribe.
 import type { CSSProperties } from "react";
 import { Campaign } from "./Campaign";
+import { Direction } from "./Direction";
 import { Visual } from "./Visual";
 
 export type Layer = "all" | "bg" | "fg";
 
 export type PieceData = {
-  template: "editorial" | "comercial" | "minimal" | "infografica" | "campana";
+  template: "editorial" | "comercial" | "minimal" | "infografica" | "campana" | "direccion";
   width: number;
   height: number;
-  brand: { name: string; background: string; text: string; accent: string; onAccent: string; logo: string | null };
+  brand: { name: string; background: string; text: string; accent: string; onAccent: string; accentText?: string; logo: string | null };
   /** role: función narrativa de la lámina; art: concepto visual de una pieza única. */
-  slide: { headline: string; body: string; cta: string; role?: string; art?: string };
+  slide: { headline: string; body: string; cta: string; role?: string; art?: string; layout?: string };
   /** Posición dentro del carrusel o del reel: [actual, total]. */
   number: [number, number] | null;
   photo: string | null;
@@ -47,13 +48,13 @@ export function Piece({ d }: { d: PieceData }) {
   const variant = variantOf(d);
   const { headline, body, cta } = d.slide;
   const shape = d.height / d.width > 1.5 ? "reel" : d.width > d.height ? "wide" : d.width === d.height ? "square" : "tall";
-  const boxed = Boolean(d.photo) && d.template !== "infografica" && d.template !== "campana";
+  const boxed = Boolean(d.photo) && !["infografica", "campana", "direccion"].includes(d.template);
   const style = {
     width: d.width, height: d.height,
-    "--paper": d.brand.background, "--ink": d.brand.text, "--accent": d.brand.accent, "--on-accent": d.brand.onAccent,
+    "--paper": d.brand.background, "--ink": d.brand.text, "--accent": d.brand.accent, "--on-accent": d.brand.onAccent, "--accent-text": d.brand.accentText ?? d.brand.onAccent,
   } as CSSProperties;
   return (
-    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.slide.role ? " narrative" : ""}${d.photo ? "" : " no-photo"}${boxed ? " has-photo" : ""}`} style={style}>
+    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.slide.layout ? ` L-${d.slide.layout}` : ""}${d.slide.role ? " narrative" : ""}${d.photo ? "" : " no-photo"}${boxed ? " has-photo" : ""}`} style={style}>
       <div className="bg">
         {boxed ? <img className="photo" src={d.photo!} alt="" /> : null}
         {d.photo && d.template === "campana" && ["single", "cover", "closing"].includes(variant) ? <><img className="hero" src={d.photo} alt="" /><span className="scrim" /></> : null}
@@ -61,7 +62,11 @@ export function Piece({ d }: { d: PieceData }) {
         <i className="shape-b" />
         {d.number && variant !== "cover" && variant !== "closing" ? <span className="ghost">{String(d.number[0]).padStart(2, "0")}</span> : null}
       </div>
-      {d.template === "campana" ? (
+      {d.template === "direccion" ? (
+        <Direction layout={d.slide.layout ?? ""} headline={headline} body={body} cta={cta} role={d.slide.role ?? ""} concept={d.slide.art ?? ""}
+          photo={d.photo} mark={<Mark d={d} />} linked={linked}
+          folio={d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null} />
+      ) : d.template === "campana" ? (
         <Campaign headline={headline} body={body} cta={cta} role={d.slide.role ?? ""} concept={d.slide.art ?? ""} hasPhoto={Boolean(d.photo)} variant={variant} shape={shape} mark={<Mark d={d} />} linked={linked}
           folio={d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null} />
       ) : d.template === "infografica" ? (

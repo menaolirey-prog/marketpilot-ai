@@ -88,6 +88,8 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             first = slides[0]
             if first.format != "carrusel":
                 raise fail(422, "source_must_be_carousel")
+            if first.template == "direccion":
+                raise fail(422, "template_without_motion")
             if any(s.status != "aprobado" for s in slides):
                 raise fail(409, "source_not_approved")
             artifact, piece = approved_piece(conn, first.campaign_id, first.piece_ref)

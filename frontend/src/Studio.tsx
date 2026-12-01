@@ -1,3 +1,4 @@
+import type { ArtDirection } from "./api";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   campaigns,
@@ -23,6 +24,7 @@ const FORMATS: [string, string][] = [
 ];
 const SHAPES: Record<string, [number, number]> = { post_cuadrado: [56, 56], post_vertical: [52, 65], anuncio_horizontal: [72, 38], carrusel: [56, 56] };
 const TEMPLATES: [string, string, string][] = [
+  ["direccion", "Dirección de arte (automática)", "mini-editorial"],
   ["campana", "Campaña con imagen", "mini-comercial"],
   ["infografica", "Infográfica corporativa", "mini-infografica"],
   ["editorial", "Editorial premium", "mini-editorial"],
@@ -89,6 +91,29 @@ function ReelVideo({ reel }: { reel: Reel }) {
   if (failed) return <p className="muted small">No se pudo cargar el video.</p>;
   if (!url) return <p className="muted small">Cargando video…</p>;
   return <video className="reel-preview" src={url} controls preload="auto" playsInline aria-label="Vista previa del reel" />;
+}
+
+/** Qué composición eligió el director de arte para la pieza, y las repeticiones que quedan. */
+function ArtPlan({ campaignId, pieceRef }: { campaignId: string; pieceRef: string }) {
+  const { run } = useSession();
+  const [plan, setPlan] = useState<ArtDirection | null>(null);
+  useEffect(() => {
+    let live = true;
+    run((s) => creative.artDirection(s, campaignId)).then((p) => { if (live) setPlan(p); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [campaignId, run]);
+  if (!plan) return null;
+  return (
+    <div className="notice notice-info small">
+      <p><strong>Dirección de arte (contenido v{plan.version_no}):</strong></p>
+      <ul className="plain">
+        {plan.units.filter((u) => u.piece_ref === pieceRef).map((u) => (
+          <li key={`${u.key}-${u.slide}`}>{u.slide ? `Lámina ${u.slide} (${u.role})` : `Intención: ${u.intent}`} → <strong>{u.name}</strong> · imagen: {u.image} · sin foto: {u.without_photo}</li>
+        ))}
+      </ul>
+      <p>{plan.notes.length ? `Repeticiones en la campaña: ${plan.notes.map((n) => `${n.code.replace(/_/g, " ")} (${n.detail})`).join("; ")}` : "Sin repeticiones de composición, fondo consecutivo ni posición de imagen en la campaña."}</p>
+    </div>
+  );
 }
 
 function PhotoThumb({ photo }: { photo: BrandPhoto }) {
@@ -174,10 +199,11 @@ export function StudioView() {
   const [content, setContent] = useState<ContentPiece[]>([]);
   const [pieceRef, setPieceRef] = useState("");
   const [format, setFormat] = useState("post_cuadrado");
-  const [template, setTemplate] = useState("infografica");
+  const [template, setTemplate] = useState("direccion");
   const [pieces, setPieces] = useState<CreativePiece[]>([]);
   const [photos, setPhotos] = useState<BrandPhoto[]>([]);
   const [photoId, setPhotoId] = useState("");
+  const [reused, setReused] = useState<string[]>([]);
   const [reels, setReels] = useState<Reel[]>([]);
   const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
   const [busy, setBusy] = useState<string | null>(null);
@@ -267,7 +293,9 @@ export function StudioView() {
 
   const generate = () =>
     attempt("png", async () => {
-      await run((s) => creative.render(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null }));
+      setReused([]);
+      const made = await run((s) => creative.render(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null }));
+      setReused(made.hero_reused_in ?? []);
       await loadPieces(campaignId);
     }, "Piezas listas.");
 
@@ -412,6 +440,8 @@ export function StudioView() {
             ))}
           </div>
         </fieldset>
+        {template === "direccion" && campaignId && pieceRef ? <ArtPlan campaignId={campaignId} pieceRef={pieceRef} /> : null}
+        {reused.length ? <p className="notice notice-error" role="alert">La imagen principal ya se usa en otra pieza de esta campaña: {reused.join(", ")}. Revisa si hay una razón para repetirla antes de aprobar.</p> : null}
         {!activeKit && kits !== null ? <p className="muted small">Para generar hace falta un kit de marca aprobado.</p> : null}
         {selected ? (
           <p className="muted small">
