@@ -268,3 +268,6 @@
 .t-direccion.s-reel:not(.L-car-portada-inmersiva):not(.L-post-inmersiva) .fg > .visual { margin: 64px 40px; }
 .t-direccion.s-reel.L-car-problema-collage .fg > .visual { margin: 64px 76px; overflow: hidden; }
 .t-direccion.s-reel.L-car-problema-collage .art { transform: scale(1.1); }
+
+/* con subtítulos, el párrafo se dibuja como subtítulo sincronizado en su mismo hueco */
+.piece.t-direccion.captions .fg main p.body:not(.kicker):not(.url-pill) { visibility: hidden; }

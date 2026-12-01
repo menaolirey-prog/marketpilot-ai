@@ -4,10 +4,10 @@ import hashlib
 import json
 import uuid
 from dataclasses import asdict
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -16,7 +16,8 @@ from marketpilot.api.creative import _file
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
-from marketpilot.creative import art_direction, motion, reel
+from marketpilot.creative import art_direction, motion, reel, voice
+from marketpilot.creative import captions as captions_module
 from marketpilot.creative import html_render as H
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
@@ -30,18 +31,35 @@ _STATUS = {"renderer_busy": 429, "html_renderer_not_built": 503, "insufficient_m
            "render_timeout": 503, "render_failed": 500, "invalid_video": 500}  # fmt: skip
 
 
+class VoiceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    voice_id: Literal["es_MX-claude-high", "es_ES-davefx-medium", "es_MX-ald-medium"]
+    speed: Annotated[float, Field(ge=voice.MIN_SPEED, le=voice.MAX_SPEED)] = 1.0
+
+
 class ReelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_render_id: uuid.UUID
+    voice: VoiceIn | None = None  # narration of the approved text; without it the reel is silent
+    captions: bool = True  # the body paragraph becomes a synchronised caption
 
 
-def _existing(request: Request, access: AccessContext, source: uuid.UUID) -> dict[str, Any] | None:
+def _voice_key(body: ReelIn) -> str:
+    return (
+        f"{body.voice.voice_id}|{body.voice.speed:.2f}|{int(body.captions)}" if body.voice else ""
+    )
+
+
+def _existing(
+    request: Request, access: AccessContext, source: uuid.UUID, key: str = ""
+) -> dict[str, Any] | None:
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
         found = conn.execute(
             text(
-                "SELECT id FROM creative_reels WHERE source_render_id = :s AND engine_version = :v"
+                "SELECT id FROM creative_reels WHERE source_render_id = :s AND engine_version = :v "
+                "AND voice_key = :k"
             ),
-            {"s": source, "v": motion.ENGINE_VERSION},
+            {"s": source, "v": motion.ENGINE_VERSION, "k": key},
         ).scalar_one_or_none()
     return None if found is None else {"reel_id": found, "replayed": True}
 
@@ -56,8 +74,10 @@ def _scenes(
     photos: list[bytes],
     mirror: bool = False,
     focal: tuple[int, int] | None = None,
-) -> list[tuple[bytes, bytes]]:
-    """Native 9:16 layers from the same approved text: background at 2x (smooth zoom) and text."""
+    captions: bool = False,
+) -> tuple[list[tuple[bytes, bytes]], list[Any]]:
+    """Native 9:16 layers from the same approved text: background at 2x (smooth zoom) and text.
+    With captions it also returns where each scene's paragraph sits (None when it has none)."""
     if template == "direccion":
         taken = art_direction.assign_photos([s.layout for s in texts], len(photos))
         per_scene = [[photos[i] for i in indexes] for indexes in taken]
@@ -67,24 +87,30 @@ def _scenes(
             one = H.photo_for(template, photos[0] if photos else None, i, slide, len(texts))
             per_scene.append([one] if one else [])
     layers: dict[str, list[bytes]] = {}
+    boxes: list[Any] = []
     for layer, scale in (("bg", 4 / 3), ("fg", 2 / 3)):
         with H.studio(brand, scale) as studio:
-            layers[layer] = [
-                studio.png(
-                    template,
-                    SCENE,
-                    slide,
-                    (i, len(texts)),
-                    per_scene[i - 1],
-                    layer,
-                    mirror=mirror and slide.layout in art_direction.MIRRORABLE,
-                    focal=(focal[0] / 100, focal[1] / 100)
-                    if focal and photos and photos[0] in per_scene[i - 1]
-                    else None,
+            built = []
+            for i, slide in enumerate(texts, 1):
+                built.append(
+                    studio.png(
+                        template,
+                        SCENE,
+                        slide,
+                        (i, len(texts)),
+                        per_scene[i - 1],
+                        layer,
+                        mirror=mirror and slide.layout in art_direction.MIRRORABLE,
+                        focal=(focal[0] / 100, focal[1] / 100)
+                        if focal and photos and photos[0] in per_scene[i - 1]
+                        else None,
+                        captions=captions and layer == "fg" and template == "direccion",
+                    )
                 )
-                for i, slide in enumerate(texts, 1)
-            ]
-    return list(zip(layers["bg"], layers["fg"], strict=True))
+                if layer == "fg":
+                    boxes.append(studio.caption_box)
+            layers[layer] = built
+    return list(zip(layers["bg"], layers["fg"], strict=True)), boxes
 
 
 @router.post("/reels", status_code=201)
@@ -116,7 +142,7 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             artifact_pieces = artifact.body["pieces"]
             if artifact.id != first.artifact_id:
                 raise fail(409, "content_changed")
-        existing = _existing(request, access, body.source_render_id)
+        existing = _existing(request, access, body.source_render_id, _voice_key(body))
         if existing:
             return existing
         photos: list[bytes] = []
@@ -142,42 +168,74 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             if len(texts) != len(slides):
                 raise fail(409, "content_changed")
             subtitles = [reel.subtitle_for(t) for t in texts]
+            sound = None
+            narration_json: dict[str, Any] = {}
             if first.template in H.TEMPLATES:
+                scene_layers, boxes = _scenes(
+                    brand, first.template, texts, photos, mirror, focal,
+                    captions=body.voice is not None and body.captions,
+                )  # fmt: skip
+                if body.voice is not None:
+                    narration = voice.plan(
+                        texts,
+                        [box is not None for box in boxes],
+                        body.voice.voice_id,
+                        body.voice.speed,
+                    )
+                    overlays = [
+                        [
+                            (captions_module.caption_png(line.shown, box, brand), line.start, line.start + line.seconds + 0.1)
+                            for line in scene.lines
+                            if line.caption and box is not None
+                        ]
+                        for scene, box in zip(narration.scenes, boxes, strict=True)
+                    ]  # fmt: skip
+                    sound = motion.Soundtrack(narration, overlays, boxes)
+                    narration_json = _narration_json(narration)
                 video, duration_ms = motion.render_motion_reel(
-                    _scenes(brand, first.template, texts, photos, mirror, focal),
-                    subtitles,
-                    [t.role for t in texts],
+                    scene_layers, subtitles, [t.role for t in texts], sound
                 )
             else:
+                if body.voice is not None:
+                    raise fail(422, "voice_needs_motion_template")
                 video, duration_ms = reel.render_reel(
                     brand, [(bytes(s.png), sub) for s, sub in zip(slides, subtitles, strict=True)]
                 )
+        except voice.VoiceError as exc:
+            raise fail(409 if exc.code == "voice_not_installed" else 503, exc.code) from None
         except R.RenderError as exc:
             raise fail(_STATUS.get(exc.code, 422), exc.code) from None
         moves = motion.storyboard([t.role for t in texts]) if first.template in H.TEMPLATES else []
+        seconds = (
+            [sc.seconds for sc in sound.narration.scenes] if sound else reel.durations(subtitles)
+        )
         storyboard = [
-            {"scene": i, "subtitle": sub, "seconds": sec, "role": texts[i - 1].role,
+            {"scene": i, "subtitle": sub, "seconds": round(sec, 2), "role": texts[i - 1].role,
              **(asdict(moves[i - 1]) if moves else {})}
-            for i, (sub, sec) in enumerate(zip(subtitles, reel.durations(subtitles), strict=True), 1)
+            for i, (sub, sec) in enumerate(zip(subtitles, seconds, strict=True), 1)
         ]  # fmt: skip
         try:
             with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
                 reel_id = conn.execute(
                     text(
                         "INSERT INTO creative_reels (tenant_id, campaign_id, artifact_id, brand_kit_id, "
-                        "source_render_id, width, height, duration_ms, storyboard, mp4, sha256, created_by, engine_version) "
-                        "VALUES (:t, :c, :a, :k, :s, :w, :h, :d, CAST(:sb AS jsonb), :mp4, :sha, :u, :ev) "
+                        "source_render_id, width, height, duration_ms, storyboard, mp4, sha256, created_by, engine_version, "
+                        "voice_key, has_audio, narration) "
+                        "VALUES (:t, :c, :a, :k, :s, :w, :h, :d, CAST(:sb AS jsonb), :mp4, :sha, :u, :ev, "
+                        ":vk, :audio, CAST(:nar AS jsonb)) "
                         "RETURNING id"
                     ),
                     {"t": access.tenant_id, "c": first.campaign_id, "a": first.artifact_id,
                      "k": first.brand_kit_id, "s": body.source_render_id, "w": reel.WIDTH,
                      "h": reel.HEIGHT, "d": duration_ms, "sb": json.dumps(storyboard, ensure_ascii=False),
                      "mp4": video, "sha": hashlib.sha256(video).hexdigest(),
-                     "ev": motion.ENGINE_VERSION, "u": access.principal.user_id},
+                     "ev": motion.ENGINE_VERSION, "u": access.principal.user_id,
+                     "vk": _voice_key(body), "audio": sound is not None,
+                     "nar": json.dumps(narration_json, ensure_ascii=False)},
                 ).scalar_one()  # fmt: skip
                 audit(conn, access, request, "creative.reel_rendered", "creative_reel", reel_id)
         except IntegrityError:
-            existing = _existing(request, access, body.source_render_id)
+            existing = _existing(request, access, body.source_render_id, _voice_key(body))
             if existing:
                 return existing
             raise fail(409, "render_conflict") from None
@@ -190,7 +248,8 @@ def list_reels(campaign_id: uuid.UUID, request: Request, access: Reader) -> list
         rows = conn.execute(
             text(
                 "SELECT id, source_render_id, width, height, duration_ms, storyboard, sha256, status, "
-                "created_by, approved_by, created_at, engine_version, octet_length(mp4) AS bytes FROM creative_reels "
+                "created_by, approved_by, created_at, engine_version, has_audio, voice_key, narration, "
+                "octet_length(mp4) AS bytes FROM creative_reels "
                 "WHERE campaign_id = :c ORDER BY created_at"
             ),
             {"c": campaign_id},
@@ -241,3 +300,58 @@ def download_reel(reel_id: uuid.UUID, request: Request, access: Reader) -> Respo
     if row is None:
         raise fail(404, "reel_not_found")
     return _file(bytes(row.mp4), "video/mp4", f"reel-{row.status}.mp4")
+
+
+def _narration_json(narration: voice.Narration) -> dict[str, Any]:
+    chosen = voice.VOICES[narration.voice]
+    return {
+        "voice": chosen.id, "speed": narration.speed, "trimmed": narration.trimmed,
+        "licence": chosen.licence, "licence_url": chosen.licence_url, "engine": voice.ENGINE_LICENCE,
+        "scenes": [
+            {"seconds": round(scene.seconds, 2),
+             "lines": [{"text": ln.text, "caption": ln.caption, "start": round(ln.start, 2),
+                        "seconds": round(ln.seconds, 2)} for ln in scene.lines]}
+            for scene in narration.scenes
+        ],
+    }  # fmt: skip
+
+
+@router.get("/reels/voices")
+def list_voices(request: Request, access: Reader) -> dict[str, Any]:
+    """Voices that can narrate a reel, with the licence read from their official model cards."""
+    return {
+        "engine": voice.ENGINE_LICENCE,
+        "min_speed": voice.MIN_SPEED,
+        "max_speed": voice.MAX_SPEED,
+        "voices": [
+            {
+                **asdict(v),
+                "installed": voice.installed(v.id),
+                "default": v.id == voice.DEFAULT_VOICE,
+            }
+            for v in voice.VOICES.values()
+        ],
+    }
+
+
+@router.post("/reels/voices/{voice_id}/preview")
+def preview_voice(voice_id: str, request: Request, access: Writer, speed: float = 1.0) -> Response:
+    """A short sample so a person can LISTEN before choosing: whether a voice sounds natural is not
+    something the system can judge. Local; it consumes no external service."""
+    if voice_id not in voice.VOICES:
+        raise fail(404, "voice_not_found")
+    speed = min(voice.MAX_SPEED, max(voice.MIN_SPEED, speed))
+    limiter: AgentLimiter = request.app.state.agent_limiter
+    try:
+        with limiter.slot(access.tenant_id, access.principal.user_id):
+            (wav,) = voice.synthesize(
+                voice_id,
+                [
+                    "Antes de elegir herramienta, elija la tarea. Cinco pasos para identificar oportunidades."
+                ],
+                speed,
+            )
+    except voice.VoiceError as exc:
+        raise fail(409 if exc.code == "voice_not_installed" else 503, exc.code) from None
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    return Response(wav, media_type="audio/wav", headers=headers)

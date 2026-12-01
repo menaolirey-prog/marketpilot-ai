@@ -14,7 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from marketpilot.creative import focus
+from marketpilot.creative import captions, focus
 from marketpilot.creative.reel import available_memory_mb
 from marketpilot.creative.render import (
     FONTS,
@@ -86,6 +86,7 @@ class Studio:
         self.page = page
         self.brand = brand
         self.subjects: list[focus.Focus] = []
+        self.caption_box: Any = None
 
     def png(
         self,
@@ -97,6 +98,8 @@ class Studio:
         layer: str = "all",
         mirror: bool = False,
         focal: tuple[float, float] | None = None,
+        captions: bool = False,
+        video_scale: float = 2 / 3,
     ) -> bytes:
         width, height = size
         self.page.set_viewport_size({"width": width, "height": height})
@@ -128,13 +131,34 @@ class Studio:
             "photo": _data_url(photos[0], "image/jpeg") if photos else None,
             "photos": [_data_url(raw, "image/jpeg") for raw in photos],
             "mirror": mirror,
+            "captions": captions,
             "layer": layer,
         }
         if not self.page.evaluate("d => window.renderPiece(d)", data):
             raise RenderError("text_does_not_fit")
+        self.caption_box = self._paragraph(video_scale) if captions else None
         return bytes(
             self.page.screenshot(type="png", omit_background=layer == "fg", scale="device")
         )
+
+    def _paragraph(self, scale: float) -> Any:
+        """Where the body paragraph sits (video pixels) so a caption can take its place. None when
+        the scene has no paragraph (cards, call to action only)."""
+        found = self.page.evaluate(
+            """() => {
+              const p = document.querySelector('.fg main p.body:not(.kicker):not(.url-pill)');
+              if (!p) return null;
+              const r = p.getBoundingClientRect(), css = getComputedStyle(p);
+              return { x: r.left, y: r.top, w: r.width, h: r.height, size: parseFloat(css.fontSize),
+                       align: css.textAlign, colour: css.color.match(/[\\d.]+/g).slice(0, 3).map(Number) };
+            }"""
+        )
+        if not found:
+            return None
+        return captions.Box(
+            round(found["x"] * scale), round(found["y"] * scale), round(found["w"] * scale),
+            round(found["h"] * scale), found["size"] * scale, found["align"], tuple(round(c) for c in found["colour"]),
+        )  # fmt: skip
 
 
 @contextmanager

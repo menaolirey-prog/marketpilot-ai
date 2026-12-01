@@ -106,7 +106,7 @@ def command(ffmpeg: str, frames: list[Path], seconds: list[float], output: Path)
             "-movflags", "+faststart", "-fs", str(MAX_BYTES + 1), str(output)]  # fmt: skip
 
 
-def validate(path: Path) -> int:
+def validate(path: Path, audio: bool = False) -> int:
     """Checks the real file; returns its duration in milliseconds."""
     data = path.read_bytes()
     if not 1000 <= len(data) <= MAX_BYTES or data[4:8] != b"ftyp":
@@ -121,8 +121,9 @@ def validate(path: Path) -> int:
     info = json.loads(probe.stdout)
     streams = info.get("streams", [])
     seconds = float(info.get("format", {}).get("duration", 0))
+    kinds = [s.get("codec_type") for s in streams]
     if (
-        len(streams) != 1
+        kinds != (["video", "audio"] if audio else ["video"])
         or (streams[0].get("codec_name"), streams[0].get("pix_fmt")) != ("h264", "yuv420p")
         or (streams[0].get("width"), streams[0].get("height")) != (WIDTH, HEIGHT)
         or not MIN_SECONDS <= seconds <= MAX_SECONDS
