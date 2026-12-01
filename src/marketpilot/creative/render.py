@@ -58,6 +58,7 @@ class Slide:
     cta: str = ""
     role: str = ""  # narrative role of a carousel slide; empty for older content
     art: str = ""  # visual concept: vector art for a single piece without photo
+    layout: str = ""  # composition chosen by the art director
 
 
 @dataclass(frozen=True)
@@ -325,7 +326,7 @@ def piece_slides(piece: dict[str, Any], fmt: str, template: str) -> list[Slide]:
     """Slides of an approved piece: its own narrative slides, or its sentences split in order."""
     narrative = piece.get("slides") or []
     if fmt == "carrusel" and narrative:
-        if template != "campana":
+        if template not in ("campana", "direccion"):
             raise RenderError("template_without_slides")
         cta = str(piece.get("cta", ""))
         return [
@@ -338,6 +339,15 @@ def piece_slides(piece: dict[str, Any], fmt: str, template: str) -> list[Slide]:
     )  # fmt: skip
     concept = str(piece.get("visual_concept") or "")
     return slides if fmt == "carrusel" else [replace(s, art=concept) for s in slides]
+
+
+def directed(slides: list[Slide], layouts: list[str], concept: str) -> list[Slide]:
+    """Attaches the art director's layout to each slide (one per slide, same order)."""
+    if len(layouts) != len(slides):
+        raise RenderError("no_layout_for_format")
+    return [
+        replace(s, layout=k, art=s.art or concept) for s, k in zip(slides, layouts, strict=True)
+    ]
 
 
 def slides_for(fmt: str, headline: str, body: str, cta: str) -> list[Slide]:

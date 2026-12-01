@@ -198,6 +198,9 @@ export type ContentPiece = {
   slides?: { role: string; headline: string; body: string }[];
 };
 
+export type ArtUnit = { piece_ref: string; slide: number | null; role: string | null; intent: string; key: string; name: string; family: string; ground: string; image: string; without_photo: string };
+export type ArtDirection = { version_no: number; units: ArtUnit[]; notes: { code: string; detail: string }[] };
+
 export type EditorialNote = { code: string; pieces: string[]; detail: string };
 
 export type ContentBundle = { schema_version: "content_bundle.v1"; pieces: ContentPiece[] };
@@ -493,6 +496,8 @@ const MESSAGES: Record<string, string> = {
   version_not_draft: "Solo un borrador que no se haya enviado puede enviarse a aprobación.",
   version_not_submitted: "Primero hay que enviar la versión a aprobación.",
   version_not_approved: "Solo una versión aprobada puede usarse para producir.",
+  template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
+  no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
   template_without_slides: "Un carrusel con láminas narrativas requiere la plantilla «Campaña con imagen».",
   content_not_editable: "Solo se puede corregir el contenido cuando está bloqueado.",
   invalid_content: "El contenido corregido no es válido: revisa canales, asuntos de correo y fuentes.",
@@ -692,7 +697,8 @@ export const creative = {
   approveKit: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/brand-kits/${id}/approve`, s),
   pieces: (s: Session, campaign: string) => request<CreativePiece[]>("GET", `/v1/creative/campaigns/${campaign}/pieces`, s),
   render: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null }) =>
-    request<{ render_id: string; replayed: boolean }>("POST", "/v1/creative/renders", s, body),
+    request<{ render_id: string; replayed: boolean; hero_reused_in?: string[] }>("POST", "/v1/creative/renders", s, body),
+  artDirection: (s: Session, campaign: string) => request<ArtDirection>("GET", `/v1/creative/campaigns/${campaign}/art-direction`, s),
   previewPiece: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null; slide: number }) =>
     requestPreview("/v1/creative/renders/preview", s, body),
   approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),

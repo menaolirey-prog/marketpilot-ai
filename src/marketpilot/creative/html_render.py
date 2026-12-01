@@ -27,7 +27,7 @@ from marketpilot.creative.render import (
 )
 
 WEB_DIR = Path(__file__).parent / "web"
-TEMPLATES = frozenset({"editorial", "comercial", "minimal", "infografica", "campana"})
+TEMPLATES = frozenset({"editorial", "comercial", "minimal", "infografica", "campana", "direccion"})
 MIN_AVAILABLE_MB = 350
 WAIT_SECONDS = 60
 _LOCK = threading.Lock()
@@ -39,6 +39,9 @@ def photo_for(
     """The photo goes on the single piece or the cover. Older campaign carousels also close with
     it; narrative carousels never repeat their main image."""
     closes = template == "campana" and number == total and not slide.role
+    if template == "direccion":
+        # The photo is used by ONE unit: the first whose layout has a place for it.
+        return photo if number == 1 else None
     return photo if number == 1 or closes else None
 
 
@@ -104,6 +107,9 @@ class Studio:
                 "text": b.text_color,
                 "accent": b.accent,
                 "onAccent": on_accent(b.accent),
+                "accentText": b.text_color
+                if contrast(b.text_color, b.accent) >= MIN_CONTRAST
+                else on_accent(b.accent),
                 "logo": _data_url(b.logo, "image/png") if b.logo else None,
             },
             "slide": asdict(slide),

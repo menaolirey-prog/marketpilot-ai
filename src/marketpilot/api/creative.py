@@ -7,6 +7,7 @@ import hashlib
 import io
 import uuid
 import zipfile
+from dataclasses import asdict
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -18,9 +19,10 @@ from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
+from marketpilot.campaigns.versions import active_content
+from marketpilot.creative import art_direction, similarity
 from marketpilot.creative import html_render as H
 from marketpilot.creative import render as R
-from marketpilot.creative import similarity
 from marketpilot.db.tenancy import tenant_transaction
 from marketpilot.publishing.verify import approved_piece
 
@@ -49,7 +51,7 @@ class RenderIn(_In):
     piece_ref: Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,40}$")]
     format: Literal["post_cuadrado", "post_vertical", "anuncio_horizontal", "carrusel"]
     template: Literal[
-        "campana", "infografica", "editorial", "comercial", "minimal", "banda", "marco"
+        "direccion", "campana", "infografica", "editorial", "comercial", "minimal", "banda", "marco"
     ] = "banda"
     photo_id: uuid.UUID | None = None
 
@@ -63,6 +65,39 @@ class PhotoIn(_In):
     provenance: Annotated[str, Field(min_length=5, max_length=500)]
     rights_confirmed: Literal[True]  # the uploader declares the company may use the photo
     image_base64: Annotated[str, Field(max_length=5_600_000)]
+
+
+@router.get("/campaigns/{campaign_id}/art-direction")
+def campaign_art_direction(
+    campaign_id: uuid.UUID, request: Request, access: Reader
+) -> dict[str, Any]:
+    """The composition the art director chose for each piece and slide of the active content, and
+    any visual repetition left. Reads only; generates nothing."""
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        artifact = active_content(conn, campaign_id)
+        if artifact is None:
+            raise fail(409, "content_not_approved")
+    pieces = artifact.body.get("pieces", [])
+    planned = art_direction.plan(pieces)
+    units: list[dict[str, Any]] = []
+    for piece in pieces:
+        roles = [s["role"] for s in piece.get("slides") or []] or [""]
+        for number, (role, key) in enumerate(zip(roles, planned[piece["id"]], strict=True), 1):
+            layout = art_direction.CATALOGUE[key]
+            units.append(
+                {
+                    "piece_ref": piece["id"],
+                    "slide": number if role else None,
+                    "role": role or None,
+                    "intent": art_direction.intent_of(piece),
+                    **asdict(layout),
+                }
+            )
+    return {
+        "version_no": artifact.version_no,
+        "units": units,
+        "notes": art_direction.review([(u["piece_ref"], u["key"]) for u in units]),
+    }
 
 
 @router.get("/photos")
@@ -244,6 +279,10 @@ def _images(
     brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
     try:
         slides = R.piece_slides(piece, fmt, template)
+        if template == "direccion":
+            slides = R.directed(
+                slides, piece.get("layouts") or [], str(piece.get("visual_concept") or "")
+            )
         if template in H.TEMPLATES:
             return _html_images(brand, slides, fmt, template, photo)
         return [
@@ -300,6 +339,13 @@ def _approved_inputs(
     engine = engine_of(request)
     with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
         artifact, piece = approved_piece(conn, body.campaign_id, body.piece_ref)
+        # The art director looks at the whole approved campaign, so pieces differ from each other.
+        piece = {
+            **piece,
+            "layouts": art_direction.layouts_for(
+                artifact.body["pieces"], body.piece_ref, body.format
+            ),
+        }
         kit = conn.execute(
             text(
                 "SELECT id, brand_name, background, text_color, accent, font, logo FROM brand_kits "
@@ -333,6 +379,10 @@ def preview_render(body: PreviewIn, request: Request, access: Writer) -> Respons
         brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
         try:
             slides = R.piece_slides(piece, body.format, body.template)
+            if body.template == "direccion":
+                slides = R.directed(
+                    slides, piece.get("layouts") or [], str(piece.get("visual_concept") or "")
+                )
             if body.slide > len(slides):
                 raise R.RenderError("slide_out_of_range")
             if body.template in H.TEMPLATES:
