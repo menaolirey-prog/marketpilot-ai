@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError
 
 from marketpilot.api.common import audit, engine_of, fail
@@ -20,11 +20,11 @@ from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
 from marketpilot.campaigns.versions import active_content
-from marketpilot.creative import art_direction, similarity
+from marketpilot.creative import art_direction, library, quality, similarity
 from marketpilot.creative import html_render as H
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
-from marketpilot.publishing.verify import approved_piece
+from marketpilot.publishing.verify import approved_piece, require_usable_photos
 
 router = APIRouter(prefix="/v1/creative")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
@@ -54,10 +54,33 @@ class RenderIn(_In):
         "direccion", "campana", "infografica", "editorial", "comercial", "minimal", "banda", "marco"
     ] = "banda"
     photo_id: uuid.UUID | None = None
+    # Only for "direccion": a chosen proposal for the first unit, mirrored or not, and more photos
+    # for the following slots (never repeated).
+    design: Annotated[str, Field(max_length=60)] = ""
+    mirror: bool = False
+    extra_photo_ids: Annotated[list[uuid.UUID], Field(max_length=4)] = []
 
 
 class PreviewIn(RenderIn):
     slide: Annotated[int, Field(ge=1, le=5)] = 1
+
+
+class PhotoDetailsIn(_In):
+    source: Literal["pexels", "unsplash", "pixabay", "propia", "otra"]
+    author: Annotated[str, Field(max_length=160)] = ""
+    source_url: Annotated[str, Field(max_length=500)] = ""
+    license_name: Annotated[str, Field(min_length=2, max_length=120)]
+    license_terms: Annotated[str, Field(max_length=600)] = ""
+    commercial_use: bool
+    no_watermark: bool
+    topic: Annotated[str, Field(max_length=120)] = ""
+    sector: Annotated[str, Field(max_length=80)] = ""
+    style: Annotated[str, Field(max_length=80)] = ""
+    campaign_id: uuid.UUID | None = None
+
+
+class PhotoBlockIn(_In):
+    reason: Annotated[str, Field(min_length=3, max_length=300)]
 
 
 class PhotoIn(_In):
@@ -65,6 +88,7 @@ class PhotoIn(_In):
     provenance: Annotated[str, Field(min_length=5, max_length=500)]
     rights_confirmed: Literal[True]  # the uploader declares the company may use the photo
     image_base64: Annotated[str, Field(max_length=5_600_000)]
+    details: PhotoDetailsIn | None = None
 
 
 @router.get("/campaigns/{campaign_id}/art-direction")
@@ -100,16 +124,88 @@ def campaign_art_direction(
     }
 
 
+_PHOTOS_SQL = (
+    "SELECT p.id, p.title, p.provenance, p.width, p.height, p.created_by, p.approved_by, p.created_at, "
+    "p.approved_at, CASE WHEN e.event IS NULL THEN p.status ELSE e.event END AS status, "
+    "e.reason AS blocked_reason, e.actor AS blocked_by, e.created_at AS blocked_at, "
+    "d.source, d.author, d.source_url, d.license_name, d.license_terms, d.topic, d.sector, d.style, d.campaign_id, "
+    "(SELECT count(DISTINCT c.render_id) FROM creative_pieces c WHERE c.photo_id = p.id "
+    "OR p.id = ANY (c.extra_photo_ids)) AS used_in "
+    "FROM brand_photos p LEFT JOIN photo_events e ON e.photo_id = p.id "
+    "LEFT JOIN photo_details d ON d.photo_id = p.id ORDER BY p.created_at DESC LIMIT 200"
+)
+
+
 @router.get("/photos")
 def list_photos(request: Request, access: Reader) -> list[dict[str, Any]]:
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
-        rows = conn.execute(
-            text(
-                "SELECT id, title, provenance, width, height, status, created_by, approved_by, created_at "
-                "FROM brand_photos ORDER BY created_at DESC LIMIT 200"
-            )
-        )
-        return [dict(r._mapping) for r in rows]
+        return [dict(r._mapping) for r in conn.execute(text(_PHOTOS_SQL))]
+
+
+@router.get("/campaigns/{campaign_id}/photo-suggestions")
+def photo_suggestions(
+    campaign_id: uuid.UUID, piece_ref: str, request: Request, access: Reader
+) -> list[dict[str, Any]]:
+    """Approved photos ranked by the words their tags share with the approved piece."""
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        _, piece = approved_piece(conn, campaign_id, piece_ref)
+        photos = [dict(r._mapping) for r in conn.execute(text(_PHOTOS_SQL))]
+        used = {
+            str(v)
+            for v in conn.execute(
+                text(
+                    "SELECT photo_id FROM creative_pieces WHERE campaign_id = :c AND photo_id IS NOT NULL "
+                    "AND piece_ref <> :p"
+                ),
+                {"c": campaign_id, "p": piece_ref},
+            ).scalars()
+        }
+    approved = [p for p in photos if p["status"] == "aprobado"]
+    return library.suggest(piece, approved, str(campaign_id), used)
+
+
+@router.post("/photos/{photo_id}/block/{action}", response_model=None)
+def block_photo(
+    photo_id: uuid.UUID,
+    action: Literal["reject", "withdraw"],
+    body: PhotoBlockIn,
+    request: Request,
+    access: Approver,
+) -> dict[str, Any]:
+    """Rejects a pending photo or withdraws an approval. Final: it can never be used again; the
+    file, the pieces already made and the history are kept."""
+    event, required = ("rechazada", "borrador") if action == "reject" else ("retirada", "aprobado")
+    try:
+        with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+            status = conn.execute(
+                text("SELECT status FROM brand_photos WHERE id = :i FOR UPDATE"), {"i": photo_id}
+            ).scalar_one_or_none()
+            if status is None:
+                raise fail(404, "photo_not_found")
+            if status != required:
+                raise fail(409, "photo_wrong_status")
+            conn.execute(
+                text(
+                    "INSERT INTO photo_events (tenant_id, photo_id, event, reason, actor) "
+                    "VALUES (:t, :p, :e, :r, :u)"
+                ),
+                {"t": access.tenant_id, "p": photo_id, "e": event, "r": body.reason,
+                 "u": access.principal.user_id},
+            )  # fmt: skip
+            audit(conn, access, request, f"creative.photo_{action}", "brand_photo", photo_id)
+    except IntegrityError:
+        raise fail(409, "photo_already_blocked") from None
+    return {"id": photo_id, "status": event}
+
+
+def _require_unblocked(conn: Connection, ids: list[uuid.UUID]) -> None:
+    if conn.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM photo_events WHERE photo_id = ANY (CAST(:i AS uuid[])))"
+        ),
+        {"i": ids},
+    ).scalar_one():
+        raise fail(409, "photo_blocked")
 
 
 @router.post("/photos", status_code=201)
@@ -120,8 +216,23 @@ def create_photo(body: PhotoIn, request: Request, access: Writer) -> dict[str, A
         raise fail(422, "photo_invalid") from None
     except R.RenderError as exc:
         raise fail(422, exc.code) from None
+    details = body.details.model_dump() if body.details else None
+    if details is not None:
+        try:
+            library.check_details(details, width, height)
+        except library.LibraryError as exc:
+            raise fail(422, exc.code) from None
     try:
         with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+            wanted = similarity.fingerprint(image)
+            digest = hashlib.sha256(image).hexdigest()
+            for other in conn.execute(text("SELECT image, sha256 FROM brand_photos")):
+                if (
+                    other.sha256 != digest
+                    and (similarity.fingerprint(bytes(other.image)) ^ wanted).bit_count()
+                    <= similarity.NEAR_DUPLICATE_BITS
+                ):
+                    raise fail(409, "photo_too_similar")
             photo_id = conn.execute(
                 text(
                     "INSERT INTO brand_photos (tenant_id, title, provenance, rights_confirmed, image, "
@@ -132,6 +243,21 @@ def create_photo(body: PhotoIn, request: Request, access: Writer) -> dict[str, A
                  "w": width, "h": height, "sha": hashlib.sha256(image).hexdigest(),
                  "u": access.principal.user_id},
             ).scalar_one()  # fmt: skip
+            if details is not None:
+                conn.execute(
+                    text(
+                        "INSERT INTO photo_details (tenant_id, photo_id, source, author, source_url, license_name, "
+                        "license_terms, commercial_use, no_watermark, topic, sector, style, campaign_id, created_by) "
+                        "VALUES (:t, :p, :source, :author, :source_url, :license_name, :license_terms, "
+                        ":commercial_use, :no_watermark, :topic, :sector, :style, :campaign_id, :u)"
+                    ),
+                    {
+                        **details,
+                        "t": access.tenant_id,
+                        "p": photo_id,
+                        "u": access.principal.user_id,
+                    },
+                )
             audit(conn, access, request, "creative.photo_uploaded", "brand_photo", photo_id)
     except IntegrityError:
         raise fail(409, "photo_duplicated") from None
@@ -147,6 +273,7 @@ def approve_photo(photo_id: uuid.UUID, request: Request, access: Approver) -> di
         ).one_or_none()
         if photo is None:
             raise fail(404, "photo_not_found")
+        _require_unblocked(conn, [photo_id])
         if photo.created_by == access.principal.user_id:
             raise fail(403, "author_cannot_approve")
         if photo.status != "borrador":
@@ -265,7 +392,8 @@ def _existing(
             text(
                 "SELECT render_id FROM creative_pieces WHERE artifact_id = :a AND brand_kit_id = :k "
                 "AND format = :f AND template = :tp AND piece_ref = :p "
-                "AND photo_id IS NOT DISTINCT FROM CAST(:ph AS uuid)"
+                "AND photo_id IS NOT DISTINCT FROM CAST(:ph AS uuid) AND design = :d "
+                "AND extra_photo_ids = CAST(:x AS uuid[])"
             ),
             key,
         ).scalars().all()  # fmt: skip
@@ -273,7 +401,12 @@ def _existing(
 
 
 def _images(
-    kit: Any, piece: dict[str, Any], fmt: str, template: str, photo: bytes | None
+    kit: Any,
+    piece: dict[str, Any],
+    fmt: str,
+    template: str,
+    photo: list[bytes],
+    mirror: bool = False,
 ) -> list[bytes]:
     logo = bytes(kit.logo) if kit.logo is not None else None
     brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
@@ -284,7 +417,7 @@ def _images(
                 slides, piece.get("layouts") or [], str(piece.get("visual_concept") or "")
             )
         if template in H.TEMPLATES:
-            return _html_images(brand, slides, fmt, template, photo)
+            return _html_images(brand, slides, fmt, template, photo, mirror=mirror)
         return [
             R.render(
                 brand,
@@ -292,7 +425,7 @@ def _images(
                 fmt,
                 template,
                 (i, len(slides)) if fmt == "carrusel" else None,
-                photo if i == 1 else None,  # the photo goes on the single piece or the cover
+                photo[0] if i == 1 and photo else None,  # single piece or cover only
             )
             for i, s in enumerate(slides, 1)
         ]
@@ -306,35 +439,51 @@ MAX_PNG_BYTES = 3 * 1024 * 1024  # same limit as the database constraint
 PREVIEW_SCALE = 0.5
 
 
+def _photos_per_unit(
+    slides: list[R.Slide], template: str, photos: list[bytes]
+) -> list[list[bytes]]:
+    if template == "direccion":
+        return [
+            [photos[i] for i in taken]
+            for taken in art_direction.assign_photos([s.layout for s in slides], len(photos))
+        ]
+    out = []
+    for i, slide in enumerate(slides, 1):
+        one = H.photo_for(template, photos[0] if photos else None, i, slide, len(slides))
+        out.append([one] if one else [])
+    return out
+
+
 def _html_images(
     brand: R.Brand,
     slides: list[R.Slide],
     fmt: str,
     template: str,
-    photo: bytes | None,
+    photos: list[bytes],
     only: int | None = None,
     scale: float = 1.0,
+    mirror: bool = False,
+    findings: list[dict[str, Any]] | None = None,
 ) -> list[bytes]:
+    per_unit = _photos_per_unit(slides, template, photos)
+    out = []
     with H.studio(brand, scale) as studio:
-        return [
-            R.within_limit(
-                studio.png(
-                    template,
-                    R.SIZES[fmt],
-                    slide,
-                    (i, len(slides)) if fmt == "carrusel" else None,
-                    H.photo_for(template, photo, i, slide, len(slides)),
-                ),
-                MAX_PNG_BYTES,
-            )
-            for i, slide in enumerate(slides, 1)
-            if only is None or i == only
-        ]
+        for i, slide in enumerate(slides, 1):
+            if only is not None and i != only:
+                continue
+            png = studio.png(
+                template, R.SIZES[fmt], slide, (i, len(slides)) if fmt == "carrusel" else None,
+                per_unit[i - 1], mirror=mirror and slide.layout in art_direction.MIRRORABLE,
+            )  # fmt: skip
+            if findings is not None:
+                findings.extend({"slide": i, **f} for f in quality.probe(studio.page))
+            out.append(R.within_limit(png, MAX_PNG_BYTES))
+    return out
 
 
 def _approved_inputs(
     body: RenderIn, request: Request, access: AccessContext
-) -> tuple[Any, dict[str, Any], Any, bytes | None]:
+) -> tuple[Any, dict[str, Any], Any, list[bytes]]:
     """Approved content, approved brand kit and (optional) approved photo of this tenant."""
     engine = engine_of(request)
     with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
@@ -354,19 +503,35 @@ def _approved_inputs(
         ).one_or_none()
     if kit is None:
         raise fail(409, "brand_kit_not_approved")
-    photo = None
-    if body.photo_id is not None:
+    if body.design:
+        layout = art_direction.CATALOGUE.get(body.design)
+        if (
+            body.template != "direccion"
+            or layout is None
+            or layout.kind != art_direction.kind_of(body.format, piece)
+            or not piece["layouts"]
+        ):
+            raise fail(422, "design_not_available")
+        piece["layouts"] = [body.design, *piece["layouts"][1:]]
+    if body.extra_photo_ids and (body.template != "direccion" or body.photo_id is None):
+        raise fail(422, "extra_photos_not_available")
+    wanted = [i for i in [body.photo_id, *body.extra_photo_ids] if i is not None]
+    if len(set(wanted)) != len(wanted):
+        raise fail(422, "photo_repeated")
+    photos: list[bytes] = []
+    if wanted:
         with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
-            row = conn.execute(
-                text("SELECT image, status FROM brand_photos WHERE id = :i"),
-                {"i": body.photo_id},
-            ).one_or_none()
-        if row is None:
-            raise fail(404, "photo_not_found")
-        if row.status != "aprobado":
-            raise fail(409, "photo_not_approved")
-        photo = bytes(row.image)
-    return artifact, piece, kit, photo
+            _require_unblocked(conn, wanted)
+            for photo_id in wanted:
+                row = conn.execute(
+                    text("SELECT image, status FROM brand_photos WHERE id = :i"), {"i": photo_id}
+                ).one_or_none()
+                if row is None:
+                    raise fail(404, "photo_not_found")
+                if row.status != "aprobado":
+                    raise fail(409, "photo_not_approved")
+                photos.append(bytes(row.image))
+    return artifact, piece, kit, photos
 
 
 @router.post("/renders/preview")
@@ -387,7 +552,14 @@ def preview_render(body: PreviewIn, request: Request, access: Writer) -> Respons
                 raise R.RenderError("slide_out_of_range")
             if body.template in H.TEMPLATES:
                 png = _html_images(
-                    brand, slides, body.format, body.template, photo, body.slide, PREVIEW_SCALE
+                    brand,
+                    slides,
+                    body.format,
+                    body.template,
+                    photo,
+                    body.slide,
+                    PREVIEW_SCALE,
+                    body.mirror,
                 )[0]
             else:
                 png = _images(kit, piece, body.format, body.template, photo)[body.slide - 1]
@@ -396,6 +568,54 @@ def preview_render(body: PreviewIn, request: Request, access: Writer) -> Respons
     headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
                "X-Slide-Count": str(len(slides))}  # fmt: skip
     return Response(png, media_type="image/png", headers=headers)
+
+
+@router.post("/renders/proposals")
+def render_proposals(body: RenderIn, request: Request, access: Writer) -> dict[str, Any]:
+    """Three clearly different layouts for the single piece (or the cover). Reads only."""
+    _, piece, _, photo = _approved_inputs(body.model_copy(update={"design": ""}), request, access)
+    if body.template != "direccion" or not piece["layouts"]:
+        raise fail(422, "design_not_available")
+    roles = [s["role"] for s in piece.get("slides") or []] if body.format == "carrusel" else []
+    keys = art_direction.proposals(
+        art_direction.kind_of(body.format, piece), art_direction.intent_of(piece), piece["layouts"][0],
+        bool(photo), roles[0] if roles else "",
+    )  # fmt: skip
+    return {"proposals": [{**asdict(art_direction.CATALOGUE[k]), "mirrorable": k in art_direction.MIRRORABLE,
+                           "recommended": k == piece["layouts"][0]} for k in keys]}  # fmt: skip
+
+
+@router.post("/renders/check")
+def check_render(body: RenderIn, request: Request, access: Writer) -> dict[str, Any]:
+    """Measurable quality checks of every slide, plus repetition. Saves nothing."""
+    _, piece, kit, photo = _approved_inputs(body, request, access)
+    if body.template not in H.TEMPLATES:
+        raise fail(422, "check_not_available")
+    logo = bytes(kit.logo) if kit.logo is not None else None
+    brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
+    findings: list[dict[str, Any]] = []
+    try:
+        slides = R.piece_slides(piece, body.format, body.template)
+        if body.template == "direccion":
+            slides = R.directed(slides, piece["layouts"], str(piece.get("visual_concept") or ""))
+        _html_images(
+            brand,
+            slides,
+            body.format,
+            body.template,
+            photo,
+            scale=PREVIEW_SCALE,
+            mirror=body.mirror,
+            findings=findings,
+        )
+    except R.RenderError as exc:
+        raise fail(_RENDER_STATUS.get(exc.code, 422), exc.code) from None
+    if body.template == "direccion":
+        repeats = art_direction.review([(str(i), s.layout) for i, s in enumerate(slides, 1)])
+        findings.extend({"slide": 0, **r} for r in repeats)
+    for ref in _reused_hero(request, access, body, photo[0] if photo else None):
+        findings.append({"slide": 0, "code": "foto_principal_repetida", "detail": ref})
+    return {"findings": findings, "human_review": list(quality.HUMAN_REVIEW)}
 
 
 @router.post("/renders", status_code=201)
@@ -412,11 +632,13 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
             "tp": body.template,
             "p": body.piece_ref,
             "ph": body.photo_id,
+            "d": f"{body.design}{':espejo' if body.mirror else ''}",
+            "x": list(body.extra_photo_ids),
         }
         existing = _existing(request, access, key)
         if existing:
             return existing
-        images = _images(kit, piece, body.format, body.template, photo)
+        images = _images(kit, piece, body.format, body.template, photo, body.mirror)
         render_id = uuid.uuid4()
         width, height = R.SIZES[body.format]
         try:
@@ -426,8 +648,8 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
                         text(
                             "INSERT INTO creative_pieces (tenant_id, campaign_id, artifact_id, "
                             "brand_kit_id, render_id, format, template, piece_ref, slide_no, width, "
-                            "height, png, sha256, created_by, photo_id) VALUES (:t, :c, :a, :k, :r, :f, :tp, :p, "
-                            ":n, :w, :h, :png, :sha, :u, :ph)"
+                            "height, png, sha256, created_by, photo_id, design, extra_photo_ids) VALUES (:t, :c, :a, :k, :r, :f, :tp, :p, "
+                            ":n, :w, :h, :png, :sha, :u, :ph, :d, CAST(:x AS uuid[]))"
                         ),
                         {**key, "t": access.tenant_id, "c": body.campaign_id, "r": render_id, "n": i,
                          "w": width, "h": height, "png": png, "sha": hashlib.sha256(png).hexdigest(),
@@ -439,7 +661,7 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
             if existing:
                 return existing
             raise fail(409, "render_conflict") from None
-    reused = _reused_hero(request, access, body, photo)
+    reused = _reused_hero(request, access, body, photo[0] if photo else None)
     return {
         "render_id": render_id,
         "slides": len(images),
@@ -490,6 +712,7 @@ def approve_render(render_id: uuid.UUID, request: Request, access: Approver) -> 
         artifact, _ = approved_piece(conn, rows[0].campaign_id, rows[0].piece_ref)  # re-verified
         if artifact.id != rows[0].artifact_id:
             raise fail(409, "content_changed")
+        require_usable_photos(conn, render_id)
         conn.execute(
             text(
                 "UPDATE creative_pieces SET status = 'aprobado', approved_by = :u WHERE render_id = :r"

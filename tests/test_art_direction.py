@@ -55,8 +55,8 @@ def test_every_layout_renders_its_words_inside_the_canvas(with_photo: bool) -> N
     sizes = {"post": (1080, 1080), "carrusel": (1080, 1350), "horizontal": (1200, 628)}
     cta = "Conozca más en https://www.example.invalid/"
     roles = dict(zip(("car-portada-inmersiva", "car-portada-tarjeta", "car-problema-collage",
-                      "car-posibilidades-diagrama", "car-evaluacion-pasos", "car-cierre-tipografico"),
-                     ("gancho", "gancho", *ROLES[1:]), strict=True))  # fmt: skip
+                      "car-posibilidades-diagrama", "car-evaluacion-pasos", "car-cierre-tipografico", "car-problema-fotocollage"),
+                     ("gancho", "gancho", *ROLES[1:], "problema"), strict=True))  # fmt: skip
     problems = []
     with H.studio(brand, 0.5) as studio:
         for key, layout in D.CATALOGUE.items():

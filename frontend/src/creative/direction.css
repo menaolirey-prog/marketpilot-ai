@@ -156,3 +156,49 @@
 .t-direccion.L-post-editorial .body { font-size: calc(34px * var(--s)); }
 .t-direccion.L-post-editorial .cta { font-size: 26px; }
 .t-direccion.L-car-problema-collage .art { transform: scale(1.3); }
+
+/* ---------- pantalla dividida (post) */
+.t-direccion.L-post-dividida .fg { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "visual head" "visual text" "visual foot"; }
+.t-direccion.L-post-dividida .visual { margin: -60px 0 -60px -72px; background: color-mix(in srgb, var(--accent) 18%, var(--ink)); }
+.t-direccion.L-post-dividida .visual .art { width: 92%; }
+.t-direccion.L-post-dividida h1 { font-size: calc(62px * var(--s)); }
+.t-direccion.L-post-dividida .body { font-size: calc(32px * var(--s)); }
+.t-direccion.L-post-dividida .cta { font-size: 26px; padding: 18px 22px; }
+/* ---------- collage: una pieza grande y dos menores desfasadas */
+.t-direccion.L-post-collage, .t-direccion.L-post-collage .bg { background-color: var(--paper); }
+.t-direccion.L-post-collage { color: var(--ink); --hl: var(--accent); --cta-bg: var(--ink); --cta-ink: #fff; }
+.t-direccion.L-post-collage .visual, .t-direccion.L-car-problema-fotocollage .visual { display: grid; grid-template-columns: 1.35fr 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.t-direccion .tile { min-height: 0; min-width: 0; display: grid; place-items: center; overflow: hidden; border-radius: 28px; background: var(--soft); padding: 0; }
+.t-direccion .tile-1 { grid-row: 1 / -1; }
+.t-direccion .tile-2 { background: color-mix(in srgb, var(--accent) 30%, #fff); transform: rotate(2deg); }
+.t-direccion .tile-3 { background: var(--ink); transform: translateX(-26px) rotate(-2deg); }
+.t-direccion .tile-3 .icon { background: var(--accent); color: var(--on-accent); }
+.t-direccion .tile .icon { width: 130px; height: 130px; border-radius: 32px; }
+.t-direccion .tile .art { width: 94%; }
+.t-direccion.L-post-collage h1 { font-size: calc(60px * var(--s)); }
+.t-direccion.L-post-collage .body { font-size: calc(31px * var(--s)); }
+.t-direccion.L-car-problema-fotocollage .fg { grid-template-areas: "head" "visual" "text" "foot"; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.t-direccion.L-car-problema-fotocollage .body { font-size: calc(42px * var(--s)); }
+/* ---------- panorámica a sangre (LinkedIn) */
+.t-direccion.L-hor-inmersiva .visual { grid-area: auto; position: absolute; inset: 0; z-index: 0; justify-content: flex-end; }
+.t-direccion.L-hor-inmersiva .visual::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, var(--ink) 30%, color-mix(in srgb, var(--ink) 72%, transparent) 58%, transparent 82%); }
+.t-direccion.L-hor-inmersiva .visual .art { width: 38%; margin-right: 30px; }
+.t-direccion.L-hor-inmersiva header, .t-direccion.L-hor-inmersiva main, .t-direccion.L-hor-inmersiva footer { position: relative; z-index: 1; max-width: 760px; }
+.t-direccion.L-hor-inmersiva .fg { grid-template-areas: "head" "text" "foot"; }
+/* ---------- espejo: la imagen cambia de lado */
+.t-direccion.mirror.L-post-dividida .fg { grid-template-areas: "head visual" "text visual" "foot visual"; }
+.t-direccion.mirror.L-post-dividida .visual { margin: -60px -72px -60px 0; }
+.t-direccion.mirror.L-post-editorial .fg { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); grid-template-areas: "visual head" "visual text" "visual foot"; }
+.t-direccion.mirror.L-post-editorial .visual { margin: -60px 0 -60px -72px; }
+.t-direccion.mirror.L-post-recuadro .fg { grid-template-columns: 300px minmax(0, 1fr); grid-template-areas: "visual head" "text text" "foot foot"; }
+.t-direccion.mirror.L-post-recuadro header { justify-self: end; }
+.t-direccion.mirror.L-hor-ejecutiva .fg { grid-template-columns: 390px minmax(0, 1fr); grid-template-areas: "visual head" "visual text" "foot foot"; }
+.t-direccion.mirror.L-hor-columna-izquierda .fg { grid-template-columns: minmax(0, 1fr) 440px; grid-template-areas: "head visual" "text visual" "foot visual"; }
+.t-direccion.mirror.L-hor-columna-izquierda .visual { margin: -40px -52px -40px 0; }
+.t-direccion.mirror.L-hor-editorial .fg { grid-template-columns: 250px minmax(0, 1fr); grid-template-areas: "head head" "visual text" "foot foot"; }
+.t-direccion.mirror.L-hor-declaracion .fg { grid-template-columns: minmax(0, 1fr) 210px; grid-template-areas: "head visual" "text visual" "foot visual"; }
+/* la columna de texto es la ancha: una URL larga debe caber entera */
+.t-direccion.L-post-dividida .fg { grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr); }
+.t-direccion.mirror.L-post-dividida .fg { grid-template-columns: minmax(0, 1.22fr) minmax(0, 0.78fr); }
+.t-direccion.L-post-dividida .cta { font-size: 24px; padding: 18px 20px; gap: 12px; }
+.t-direccion.L-post-dividida .cta .arrow { width: 26px; height: 26px; }

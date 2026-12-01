@@ -300,3 +300,8 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .render-group:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
 
 @media (prefers-reduced-motion: reduce) { * { transition-duration: 0ms !important; scroll-behavior: auto !important; } .loading::after { animation: none; } }
+
+.proposal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; align-items: start; margin-block: 12px; }
+.proposal-grid figure { margin: 0; padding: 10px; border: 2px solid var(--border, #d0d5dd); border-radius: 12px; }
+.proposal-grid figure.chosen { border-color: var(--accent, #029fc0); }
+.proposal-grid img { width: 100%; height: auto; display: block; border-radius: 6px; }
