@@ -158,15 +158,18 @@ def test_blocked_photos_cannot_be_used_and_history_is_isolated(
     assert other_design.json()["render_id"] != first.json()["render_id"]
 
     reason = {"reason": "Licencia en duda"}
-    assert api("POST", "editor1", f"/photos/{photo}/withdraw", reason).status_code == 403
-    assert api("POST", "other2", f"/photos/{photo}/withdraw", reason, world.t2).status_code in (
+    assert api("POST", "editor1", f"/photos/{photo}/block/withdraw", reason).status_code == 403
+    assert api(
+        "POST", "other2", f"/photos/{photo}/block/withdraw", reason, world.t2
+    ).status_code in (
         403,
         404,
     )
     assert (
-        detail(api("POST", "approver2", f"/photos/{photo}/reject", reason)) == "photo_wrong_status"
+        detail(api("POST", "approver2", f"/photos/{photo}/block/reject", reason))
+        == "photo_wrong_status"
     )
-    assert api("POST", "approver2", f"/photos/{photo}/withdraw", reason).status_code == 200
+    assert api("POST", "approver2", f"/photos/{photo}/block/withdraw", reason).status_code == 200
     listed = api("GET", "viewer1", "/photos").json()[0]
     assert listed["status"] == "retirada" and listed["blocked_reason"] == "Licencia en duda"
     assert detail(api("POST", "editor1", "/renders/preview", render)) == "photo_blocked"

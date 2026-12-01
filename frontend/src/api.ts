@@ -731,7 +731,7 @@ export const creative = {
   suggestPhotos: (s: Session, campaign: string, piece: string) =>
     request<PhotoSuggestion[]>("GET", `/v1/creative/campaigns/${campaign}/photo-suggestions?piece_ref=${encodeURIComponent(piece)}`, s),
   blockPhoto: (s: Session, id: string, action: "reject" | "withdraw", reason: string) =>
-    request<unknown>("POST", `/v1/creative/photos/${id}/${action}`, s, { reason }),
+    request<unknown>("POST", `/v1/creative/photos/${id}/block/${action}`, s, { reason }),
   render: (s: Session, body: RenderBody) =>
     request<{ render_id: string; replayed: boolean; hero_reused_in?: string[] }>("POST", "/v1/creative/renders", s, body),
   artDirection: (s: Session, campaign: string) => request<ArtDirection>("GET", `/v1/creative/campaigns/${campaign}/art-direction`, s),

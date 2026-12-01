@@ -164,7 +164,7 @@ def photo_suggestions(
     return library.suggest(piece, approved, str(campaign_id), used)
 
 
-@router.post("/photos/{photo_id}/{action}", response_model=None)
+@router.post("/photos/{photo_id}/block/{action}", response_model=None)
 def block_photo(
     photo_id: uuid.UUID,
     action: Literal["reject", "withdraw"],
@@ -199,7 +199,12 @@ def block_photo(
 
 
 def _require_unblocked(conn: Connection, ids: list[uuid.UUID]) -> None:
-    if conn.execute(text("SELECT photos_blocked(CAST(:i AS uuid[]))"), {"i": ids}).scalar_one():
+    if conn.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM photo_events WHERE photo_id = ANY (CAST(:i AS uuid[])))"
+        ),
+        {"i": ids},
+    ).scalar_one():
         raise fail(409, "photo_blocked")
 
 
