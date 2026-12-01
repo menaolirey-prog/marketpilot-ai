@@ -257,3 +257,33 @@ def test_generated_drafts_feed_drafts_but_uploads_and_blocked_images_do_not(
     )
     assert detail(render(generated)) == "photo_blocked"
     assert detail(api("approver1", f"/renders/{rid}/approve")) == "photo_blocked"
+
+
+def test_camera_moves_never_push_a_drawing_into_text_logo_or_edges() -> None:
+    """Applies the strongest camera transform to the image layer and checks it against the still text."""
+    probe = """k => {
+      const W = innerWidth, H = innerHeight, v = document.querySelector('.fg > .visual');
+      if (!v || getComputedStyle(v).position === 'absolute') return [];
+      const parts = [v, ...v.querySelectorAll('*')].map(e => e.getBoundingClientRect()).filter(r => r.width && r.height);
+      const a = { l: Math.min(...parts.map(r => r.left)), t: Math.min(...parts.map(r => r.top)),
+                  r: Math.max(...parts.map(r => r.right)), b: Math.max(...parts.map(r => r.bottom)) };
+      const out = [];
+      const grown = { l: W / 2 + (a.l - W / 2) * k, r: W / 2 + (a.r - W / 2) * k,
+                      t: H / 2 + (a.t - H / 2) * k, b: H / 2 + (a.b - H / 2) * k };
+      if (grown.l < 0 || grown.r > W) out.push('borde');
+      for (const e of document.querySelectorAll('.fg .mark, .fg main > *, .fg footer > *')) {
+        const r = e.getBoundingClientRect();
+        if (r.height && Math.min(grown.r, r.right) - Math.max(grown.l, r.left) > 2 && Math.min(grown.b, r.bottom) - Math.max(grown.t, r.top) > 2)
+          out.push(e.tagName + '.' + e.className);
+      }
+      return out;
+    }"""
+    strongest = max(1 + motion.ZOOM, motion.PAN_ZOOM)
+    clashes = {}
+    with H.studio(BRAND, 0.5) as studio:
+        for i, slide in enumerate(_reel_slides(), 1):
+            studio.png("direccion", (1080, 1920), slide, (i, 5))
+            found = studio.page.evaluate(probe, strongest)
+            if found:
+                clashes[slide.layout] = found
+    assert clashes == {}

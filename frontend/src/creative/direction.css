@@ -264,3 +264,7 @@
 .piece.t-direccion.l-bg .fg { visibility: visible; }
 .piece.t-direccion.l-bg .fg > header, .piece.t-direccion.l-bg .fg > main, .piece.t-direccion.l-bg .fg > footer { visibility: hidden; }
 .piece.t-direccion.l-fg .fg > .visual, .piece.t-direccion.l-fg .fg > .mini { visibility: hidden; }
+/* margen de seguridad: la cámara mueve el diagrama sin llegar al logo, al texto ni a los bordes */
+.t-direccion.s-reel:not(.L-car-portada-inmersiva):not(.L-post-inmersiva) .fg > .visual { margin: 64px 40px; }
+.t-direccion.s-reel.L-car-problema-collage .fg > .visual { margin: 64px 76px; overflow: hidden; }
+.t-direccion.s-reel.L-car-problema-collage .art { transform: scale(1.1); }
