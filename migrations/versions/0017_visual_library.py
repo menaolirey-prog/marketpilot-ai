@@ -113,17 +113,11 @@ def upgrade() -> None:
 
     op.execute(
         """
-        CREATE FUNCTION photos_blocked(ids uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $$
-            SELECT EXISTS (SELECT 1 FROM photo_events e WHERE e.photo_id = ANY (ids))
-        $$
-        """
-    )
-    op.execute(
-        """
         CREATE FUNCTION creative_photos_usable() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF (TG_OP = 'INSERT' OR (NEW.status = 'aprobado' AND OLD.status <> 'aprobado'))
-               AND photos_blocked(array_append(NEW.extra_photo_ids, NEW.photo_id)) THEN
+               AND EXISTS (SELECT 1 FROM photo_events e
+                           WHERE e.photo_id = ANY (array_append(NEW.extra_photo_ids, NEW.photo_id))) THEN
                 RAISE EXCEPTION 'photo_err:blocked';
             END IF;
             RETURN NEW;
@@ -134,18 +128,15 @@ def upgrade() -> None:
         """
         CREATE FUNCTION publication_photos_usable() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
-            IF EXISTS (SELECT 1 FROM creative_pieces p WHERE p.render_id = NEW.render_id
-                       AND photos_blocked(array_append(p.extra_photo_ids, p.photo_id))) THEN
+            IF EXISTS (SELECT 1 FROM creative_pieces p JOIN photo_events e
+                       ON e.photo_id = ANY (array_append(p.extra_photo_ids, p.photo_id))
+                       WHERE p.render_id = NEW.render_id) THEN
                 RAISE EXCEPTION 'photo_err:blocked';
             END IF;
             RETURN NEW;
         END $$
         """
     )
-    # Read-only and subject to the caller's RLS: the application role needs it, directly and from
-    # the triggers.
-    op.execute("REVOKE ALL ON FUNCTION photos_blocked(uuid[]) FROM PUBLIC")
-    op.execute("GRANT EXECUTE ON FUNCTION photos_blocked(uuid[]) TO mp_app")
     for function in ("creative_photos_usable", "publication_photos_usable"):
         op.execute(f"REVOKE ALL ON FUNCTION {function}() FROM PUBLIC")
     op.execute(
@@ -164,7 +155,6 @@ def downgrade() -> None:
     for function in (
         "publication_photos_usable()",
         "creative_photos_usable()",
-        "photos_blocked(uuid[])",
     ):
         op.execute(f"DROP FUNCTION IF EXISTS {function}")
     op.execute("ALTER TABLE creative_pieces DROP CONSTRAINT creative_slide_key")
