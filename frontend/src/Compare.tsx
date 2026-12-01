@@ -5,6 +5,7 @@ import { creative, describeError, type Proposal, type QualityReport, type Render
 import { useSession } from "./session";
 
 const FINDING: Record<string, string> = {
+  recorte_pierde_sujeto: "El recorte deja fuera buena parte de la zona principal",
   texto_fuera_del_lienzo: "Texto fuera del lienzo", margen_insuficiente: "Margen insuficiente", texto_desbordado: "Texto desbordado",
   texto_pequeno: "Texto pequeño", contraste_bajo: "Contraste bajo", bloques_superpuestos: "Bloques superpuestos", logo_pequeno: "Logotipo pequeño",
   url_incompleta_o_partida: "URL incompleta o partida", foto_ampliada: "Foto ampliada (puede verse borrosa)", foto_principal_repetida: "Foto principal repetida en otra pieza",

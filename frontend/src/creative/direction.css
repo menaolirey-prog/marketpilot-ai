@@ -202,3 +202,57 @@
 .t-direccion.mirror.L-post-dividida .fg { grid-template-columns: minmax(0, 1.22fr) minmax(0, 0.78fr); }
 .t-direccion.L-post-dividida .cta { font-size: 24px; padding: 18px 20px; gap: 12px; }
 .t-direccion.L-post-dividida .cta .arrow { width: 26px; height: 26px; }
+
+/* ---------- A «imagen a sangre»: la foto ocupa todo el ancho en la zona alta; el degradado empieza bajo el sujeto */
+.t-direccion.L-post-inmersiva .visual { bottom: 24%; }
+.t-direccion.L-post-inmersiva .visual::after { background: linear-gradient(to bottom, color-mix(in srgb, var(--ink) 30%, transparent), transparent 22%, transparent 66%, color-mix(in srgb, var(--ink) 78%, transparent) 84%, var(--ink) 100%); }
+.t-direccion.L-post-inmersiva h1 { font-size: calc(60px * var(--s)); text-shadow: 0 2px 18px var(--ink); }
+.t-direccion.L-post-inmersiva .body { font-size: calc(30px * var(--s)); line-height: 1.34; text-shadow: 0 1px 12px var(--ink); }
+.t-direccion.L-post-inmersiva main { gap: calc(18px * var(--s)); }
+.t-direccion.L-post-inmersiva .fg { gap: 20px; padding-block: 52px; }
+.t-direccion.L-post-inmersiva .cta { font-size: 28px; padding: 20px 30px; }
+/* B «pantalla dividida»: CTA legible */
+.t-direccion.L-post-dividida .fg { column-gap: 36px; }
+.t-direccion.L-post-dividida .fg { padding-right: 52px; }
+.t-direccion.mirror.L-post-dividida .fg { padding-right: 72px; padding-left: 52px; }
+.t-direccion.L-post-dividida .cta { font-size: 26px; padding: 18px 20px; }
+
+/* ---------- vertical 4:5 y 9:16: más aire y letra mayor */
+.t-direccion.s-tall[class*="L-post-"] h1 { font-size: calc(76px * var(--s)); }
+.t-direccion.s-tall[class*="L-post-"] .body { font-size: calc(40px * var(--s)); }
+.t-direccion.s-tall.L-post-inmersiva .visual { bottom: 30%; }
+.t-direccion.s-tall.L-post-dividida .fg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 560px minmax(0, 1fr) auto; grid-template-areas: "head" "visual" "text" "foot"; padding: 52px 72px; }
+.t-direccion.s-tall.L-post-dividida .visual { margin: 0 -72px; }
+/* reel: márgenes de seguridad para la interfaz de la red (arriba y abajo) */
+.t-direccion.s-reel .fg { padding-top: 150px; padding-bottom: 240px; gap: 44px; }
+.t-direccion.s-reel h1 { font-size: calc(100px * var(--s)); }
+.t-direccion.s-reel .body { font-size: calc(48px * var(--s)); }
+.t-direccion.s-reel .steps li { font-size: calc(48px * var(--s)); }
+.t-direccion.s-reel .mini { top: 150px; }
+.t-direccion.s-reel .cta { font-size: 38px; }
+.t-direccion.s-reel .cta.big { font-size: 46px; }
+.t-direccion.s-reel.L-car-portada-inmersiva .visual::after { background: linear-gradient(to bottom, color-mix(in srgb, var(--ink) 30%, transparent), transparent 24%, color-mix(in srgb, var(--ink) 88%, transparent) 60%, var(--ink) 90%); }
+/* A: la foto baja un poco para no cortar el remate superior ni dejar una costura visible */
+.t-direccion.L-post-inmersiva .visual { top: 46px; bottom: 22%; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 84%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 84%, transparent 100%); }
+/* B: columna de imagen algo más ancha para que el punto focal no toque el borde */
+.t-direccion.L-post-dividida .fg { grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr); }
+.t-direccion.mirror.L-post-dividida .fg { grid-template-columns: minmax(0, 1.14fr) minmax(0, 0.86fr); }
+/* reel, portada con foto: titular arriba y la imagen casi sin ampliar abajo (no pierde el sujeto) */
+.t-direccion.s-reel.L-car-portada-inmersiva .fg { grid-template-areas: "head" "text" "visual" "foot"; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.t-direccion.s-reel.L-car-portada-inmersiva main { justify-content: flex-start; }
+.t-direccion.s-reel.L-car-portada-inmersiva .visual { inset: auto 0 0 0; height: 1090px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22%); mask-image: linear-gradient(to bottom, transparent 0, #000 22%); }
+.t-direccion.s-reel.L-car-portada-inmersiva .visual::after { background: linear-gradient(to bottom, transparent 78%, color-mix(in srgb, var(--ink) 70%, transparent)); }
+.t-direccion.s-reel.L-car-portada-inmersiva .visual .art { height: 70%; margin-top: 60px; }
+/* vertical: el recuadro crece para no dejar un hueco */
+.t-direccion.s-tall.L-post-recuadro .fg { grid-template-columns: minmax(0, 1fr) 520px; }
+.t-direccion.s-tall.mirror.L-post-recuadro .fg { grid-template-columns: 520px minmax(0, 1fr); }
+.t-direccion.s-tall.L-post-recuadro .visual { height: 520px; }
+/* la franja del logo deja libre el hueco de la miniatura */
+.t-direccion.L-post-infografia header, .t-direccion.L-car-posibilidades-diagrama header { justify-self: start; width: calc(100% - 190px); }
+/* editorial en vertical: imagen arriba y texto a todo el ancho */
+.t-direccion.s-tall.L-post-editorial .fg, .t-direccion.s-tall.mirror.L-post-editorial .fg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 540px minmax(0, 1fr) auto; grid-template-areas: "head" "visual" "text" "foot"; }
+.t-direccion.s-tall.L-post-editorial .visual, .t-direccion.s-tall.mirror.L-post-editorial .visual { margin: 0 -72px; }
+/* anuncio 9:16: las columnas pasan a filas y la llamada cabe entera */
+.t-direccion.s-reel.L-post-editorial .fg, .t-direccion.s-reel.L-post-dividida .fg, .t-direccion.s-reel.mirror.L-post-editorial .fg, .t-direccion.s-reel.mirror.L-post-dividida .fg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 760px minmax(0, 1fr) auto; grid-template-areas: "head" "visual" "text" "foot"; padding: 150px 72px 240px; }
+.t-direccion.s-reel.L-post-editorial .visual, .t-direccion.s-reel.L-post-dividida .visual { margin: 0 -72px; }
+.t-direccion.s-reel[class*="L-post-"] .cta { font-size: 32px; }

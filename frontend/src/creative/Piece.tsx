@@ -19,6 +19,7 @@ export type PieceData = {
   photo: string | null;
   photos?: string[];
   mirror?: boolean;
+  focus?: number[][];
   layer: Layer;
 };
 

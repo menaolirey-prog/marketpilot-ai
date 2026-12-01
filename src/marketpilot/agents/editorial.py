@@ -13,6 +13,11 @@ from marketpilot.agents.schemas import NARRATIVE, ContentBundle, ContentPiece
 from marketpilot.claims.textnorm import normalize
 
 SIMILAR_HEADLINE = 0.75
+# A call to action that says nothing about the next step.
+GENERIC_CTA = frozenset(
+    {"mas informacion", "haz clic aqui", "clic aqui", "click aqui", "ver mas", "saber mas", "info"}
+)
+MAX_IMAGE_WORDS = 45
 REPEATED_SENTENCE_WORDS = 6
 SIMILAR_SENTENCE = 0.85
 MAX_HEADLINE = 90
@@ -47,6 +52,17 @@ def _sentences(piece: ContentPiece) -> list[str]:
 def review(bundle: ContentBundle) -> list[Note]:
     notes: list[Note] = []
     for piece in bundle.pieces:
+        if normalize(piece.cta).strip(" .:!¡") in GENERIC_CTA:
+            notes.append(Note("cta_generico", (piece.id,), piece.cta))
+        # Only channels whose body is drawn inside the image: a post, not a carousel caption.
+        if (
+            piece.channel in ("instagram", "facebook")
+            and not piece.slides
+            and len(piece.body.split()) > MAX_IMAGE_WORDS
+        ):
+            notes.append(
+                Note("texto_denso_en_imagen", (piece.id,), f"{len(piece.body.split())} palabras")
+            )
         if piece.headline and len(piece.headline) > MAX_HEADLINE:
             notes.append(Note("titular_largo", (piece.id,), piece.headline))
         limit = MAX_BODY.get(piece.channel)

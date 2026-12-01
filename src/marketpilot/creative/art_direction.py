@@ -225,3 +225,19 @@ def review(units: Sequence[tuple[str, str]]) -> list[dict[str, str]]:
                 {"code": "estilo_dominante", "detail": f"{family}: {count} de {len(layouts)}"}
             )
     return notes
+
+
+def encode_design(key: str, mirror: bool, focal: tuple[int, int] | None) -> str:
+    """How a person's choices are stored with the piece, so a reel repeats them exactly."""
+    out = key + (":espejo" if mirror else "")
+    return out + (f"@{focal[0]},{focal[1]}" if focal else "")
+
+
+def decode_design(stored: str) -> tuple[str, bool, tuple[int, int] | None]:
+    body, _, point = stored.partition("@")
+    key, _, flag = body.partition(":")
+    focal = None
+    if point:
+        x, y = point.split(",")
+        focal = (int(x), int(y))
+    return key, flag == "espejo", focal

@@ -241,7 +241,7 @@ const ROLE_LABEL: Record<string, string> = { gancho: "Gancho", problema: "Proble
 const NOTE_LABEL: Record<string, string> = {
   titular_repetido: "Titulares casi iguales", frase_repetida: "Frase repetida", titular_largo: "Titular largo", texto_largo: "Texto largo para el canal",
   lamina_larga: "Lámina con demasiado texto", secuencia_incompleta: "Secuencia narrativa incompleta", funcion_repetida: "Dos piezas con la misma función",
-  concepto_visual_repetido: "Concepto visual repetido",
+  concepto_visual_repetido: "Concepto visual repetido", cta_generico: "Llamada a la acción genérica", texto_denso_en_imagen: "Demasiado texto dentro de la imagen",
 };
 
 function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: Finding[]; refs: Refs }) {

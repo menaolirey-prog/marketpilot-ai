@@ -509,6 +509,8 @@ const MESSAGES: Record<string, string> = {
   extra_photos_not_available: "Las fotos adicionales requieren «Dirección de arte» y una foto principal.",
   design_not_available: "Esa composición no está disponible para este formato o plantilla.",
   check_not_available: "El control de calidad automático no está disponible para esta plantilla antigua.",
+  focal_not_available: "El punto focal requiere «Dirección de arte» y una foto.",
+  batch_items_repeated: "El lote no puede repetir la misma pieza y variante.",
   template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
   template_without_slides: "Un carrusel con láminas narrativas requiere la plantilla «Campaña con imagen».",
@@ -651,7 +653,7 @@ export type PhotoBody = {
 };
 export type RenderBody = {
   campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null;
-  design?: string; mirror?: boolean; extra_photo_ids?: string[];
+  design?: string; mirror?: boolean; extra_photo_ids?: string[]; focal_x?: number | null; focal_y?: number | null;
 };
 export type Proposal = { key: string; name: string; image: string; without_photo: string; mirrorable: boolean; recommended: boolean };
 export type QualityReport = { findings: { slide: number; code: string; detail: string }[]; human_review: string[] };
@@ -726,6 +728,8 @@ export const creative = {
   createKit: (s: Session, body: BrandKitInput) => request<BrandKit>("POST", "/v1/creative/brand-kits", s, body),
   approveKit: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/brand-kits/${id}/approve`, s),
   pieces: (s: Session, campaign: string) => request<CreativePiece[]>("GET", `/v1/creative/campaigns/${campaign}/pieces`, s),
+  imageBatch: (s: Session, body: { campaign_id: string; items: { piece_ref: string; variant: "a" | "b" }[]; rights_confirmed: true }) =>
+    request<{ requested: number; results: { piece_ref: string; variant: string; status: string; error?: string }[] }>("POST", "/v1/creative/images/batch", s, body),
   proposals: (s: Session, body: RenderBody) => request<{ proposals: Proposal[] }>("POST", "/v1/creative/renders/proposals", s, body),
   checkPiece: (s: Session, body: RenderBody) => request<QualityReport>("POST", "/v1/creative/renders/check", s, body),
   suggestPhotos: (s: Session, campaign: string, piece: string) =>
