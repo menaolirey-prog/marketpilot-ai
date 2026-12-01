@@ -129,7 +129,12 @@ def test_caption_fills_the_paragraph_box_highlights_one_long_word_and_stays_insi
         rgba = image.convert("RGBA")
         assert rgba.size == (640, 260)
         box_of_ink = rgba.getchannel("A").getbbox()
-        accent = sum(1 for r, g, b, a in rgba.getdata() if a > 200 and (r, g, b) == (2, 159, 192))
+        raw = rgba.tobytes()
+        accent = sum(
+            1
+            for k in range(0, len(raw), 4)
+            if raw[k + 3] > 200 and tuple(raw[k : k + 3]) == (2, 159, 192)
+        )
     assert box_of_ink is not None and box_of_ink[2] <= 640 and box_of_ink[3] <= 260
     assert accent > 200  # the highlighted word is drawn in the brand accent
     assert captions.highlight_index(["sí", "no", "ya"]) is None
