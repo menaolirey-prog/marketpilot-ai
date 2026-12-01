@@ -1,6 +1,6 @@
 // Plantilla «Campaña»: la fotografía aprobada es la base de la composición (capa de fondo) y el texto
 // aprobado se muestra palabra por palabra encima. Cada lámina del carrusel tiene su propia puesta en escena.
-import { Arrow, Checklist, Conversation, Glyph, Paths, Pile, Pipeline, topicOf } from "./art";
+import { Arrow, Checklist, Conversation, Focus, Glyph, Paths, Pick, Pile, Pipeline, topicOf } from "./art";
 import { structure } from "./Visual";
 
 type Props = {
@@ -20,7 +20,8 @@ function Headline({ text, linked }: { text: string; linked: (t: string) => React
 }
 
 const CONCEPT_ART: Record<string, () => React.ReactNode> = {
-  flujo_conectado: Pipeline, clasificacion: Pile, conversacion: Conversation, evaluacion: Checklist, red_modular: Paths,
+  // Single pieces have their own drawings, never the ones carousel slides use by role.
+  flujo_conectado: Pipeline, clasificacion: Pick, conversacion: Conversation, evaluacion: Focus, red_modular: Paths,
 };
 const ROLE_ART: Record<string, () => React.ReactNode> = { problema: Pile, posibilidades: Pipeline, evaluacion: Checklist };
 

@@ -108,6 +108,25 @@ def test_narrative_slides_fit_with_a_different_drawing_each() -> None:
     assert len(drawings) == 4 and len(set(drawings)) == 4
 
 
+def test_single_pieces_never_reuse_carousel_drawings_and_the_button_fits() -> None:
+    cta = "Plantee su caso a partir de https://www.example.invalid/"
+    drawings: list[str] = []
+    with H.studio(BRAND, 0.5) as studio:
+        singles = (("clasificacion", (1080, 1080)), ("evaluacion", (1200, 628)))
+        slides = [(R.Slide("Un titular propio", "", cta, "", art), size) for art, size in singles]
+        for role in ("problema", "posibilidades", "evaluacion"):
+            slides.append((R.Slide("Una idea", "Un apoyo.", "", role), (1080, 1350)))
+        for slide, size in slides:
+            studio.png("campana", size, slide)
+            drawing, spills = studio.page.evaluate(
+                "() => { const c = document.querySelector('.cta'); return [document.querySelector('.fg .art').innerHTML, "
+                "!!c && (c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > innerWidth)] }"
+            )
+            assert not spills
+            drawings.append(drawing)
+    assert len(set(drawings)) == len(drawings)
+
+
 def test_markup_in_approved_text_is_drawn_as_text() -> None:
     with H.studio(BRAND, 0.5) as studio:
         studio.png("minimal", (1080, 1080), R.Slide("<img src=x> <b>hola</b>"))
