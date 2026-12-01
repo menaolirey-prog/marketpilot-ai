@@ -19,7 +19,7 @@ from marketpilot.creative import html_render as H
 from marketpilot.creative import motion, reel
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
-from marketpilot.publishing.verify import approved_piece
+from marketpilot.publishing.verify import approved_piece, require_usable_photos
 
 router = APIRouter(prefix="/v1/creative")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
@@ -90,6 +90,7 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                 raise fail(422, "source_must_be_carousel")
             if first.template == "direccion":
                 raise fail(422, "template_without_motion")
+            require_usable_photos(conn, body.source_render_id)
             if any(s.status != "aprobado" for s in slides):
                 raise fail(409, "source_not_approved")
             artifact, piece = approved_piece(conn, first.campaign_id, first.piece_ref)

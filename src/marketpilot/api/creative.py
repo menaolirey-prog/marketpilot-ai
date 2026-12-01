@@ -24,7 +24,7 @@ from marketpilot.creative import art_direction, library, quality, similarity
 from marketpilot.creative import html_render as H
 from marketpilot.creative import render as R
 from marketpilot.db.tenancy import tenant_transaction
-from marketpilot.publishing.verify import approved_piece
+from marketpilot.publishing.verify import approved_piece, require_usable_photos
 
 router = APIRouter(prefix="/v1/creative")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
@@ -712,6 +712,7 @@ def approve_render(render_id: uuid.UUID, request: Request, access: Approver) -> 
         artifact, _ = approved_piece(conn, rows[0].campaign_id, rows[0].piece_ref)  # re-verified
         if artifact.id != rows[0].artifact_id:
             raise fail(409, "content_changed")
+        require_usable_photos(conn, render_id)
         conn.execute(
             text(
                 "UPDATE creative_pieces SET status = 'aprobado', approved_by = :u WHERE render_id = :r"

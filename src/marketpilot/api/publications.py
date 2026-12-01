@@ -13,7 +13,7 @@ from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
 from marketpilot.db.tenancy import tenant_transaction
-from marketpilot.publishing.verify import approved_piece
+from marketpilot.publishing.verify import approved_piece, require_usable_photos
 
 router = APIRouter(prefix="/v1/publications")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
@@ -119,6 +119,7 @@ def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, An
             artifact, _ = approved_piece(conn, piece.campaign_id, piece.piece_ref)
             if artifact.id != piece.artifact_id:
                 raise fail(409, "content_changed")
+            require_usable_photos(conn, body.render_id)
             existing = conn.execute(find, key).scalar_one_or_none()
             if existing is not None:
                 return {"id": existing, "replayed": True}

@@ -28,3 +28,22 @@ def approved_piece(
     if piece is None:
         raise fail(404, "piece_not_found")
     return artifact, piece
+
+
+def render_uses_blocked_photo(conn: Connection, render_id: uuid.UUID) -> bool:
+    """A photo rejected or withdrawn after the design was made stops any further use of it."""
+    return bool(
+        conn.execute(
+            text(
+                "SELECT 1 FROM creative_pieces c JOIN photo_events e "
+                "ON e.photo_id = ANY (array_append(c.extra_photo_ids, c.photo_id)) "
+                "WHERE c.render_id = :r LIMIT 1"
+            ),
+            {"r": render_id},
+        ).first()
+    )
+
+
+def require_usable_photos(conn: Connection, render_id: uuid.UUID) -> None:
+    if render_uses_blocked_photo(conn, render_id):
+        raise fail(409, "photo_blocked")

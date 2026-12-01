@@ -173,10 +173,18 @@ def test_blocked_photos_cannot_be_used_and_history_is_isolated(
     listed = api("GET", "viewer1", "/photos").json()[0]
     assert listed["status"] == "retirada" and listed["blocked_reason"] == "Licencia en duda"
     assert detail(api("POST", "editor1", "/renders/preview", render)) == "photo_blocked"
-    # An already made draft that used it can no longer be approved (database barrier).
-    assert (
-        api("POST", "approver1", f"/renders/{first.json()['render_id']}/approve").status_code >= 400
-    )
+    # An already made draft that used it can no longer be approved: clear refusal from the API...
+    rid = first.json()["render_id"]
+    blocked = api("POST", "approver1", f"/renders/{rid}/approve")
+    assert blocked.status_code == 409 and detail(blocked) == "photo_blocked"
+    # ...and the database refuses it too, without the application check.
+    with pytest.raises(Exception, match="photo_err"), admin.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE creative_pieces SET status = 'aprobado', approved_by = created_by WHERE render_id = :r"
+            ),
+            {"r": rid},
+        )
     pieces = api("GET", "viewer1", f"/campaigns/{cid}/pieces").json()
     assert {p["status"] for p in pieces} == {"borrador"}
     assert (

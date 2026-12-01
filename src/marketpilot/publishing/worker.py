@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
 
 from marketpilot.db.tenancy import Actor, tenant_transaction
-from marketpilot.publishing.verify import approved_piece
+from marketpilot.publishing.verify import approved_piece, render_uses_blocked_photo
 
 logger = logging.getLogger("marketpilot.publishing")
 
@@ -85,6 +85,8 @@ def _blocking_reason(conn: Connection, job: object) -> str | None:
         return str(detail.get("code") if isinstance(detail, dict) else detail)[:80]
     if artifact.id != job.artifact_id:  # type: ignore[attr-defined]
         return "content_changed"
+    if render_uses_blocked_photo(conn, job.render_id):  # type: ignore[attr-defined]
+        return "photo_blocked"
     statuses = set(
         conn.execute(
             text("SELECT status FROM creative_pieces WHERE render_id = :r"),
