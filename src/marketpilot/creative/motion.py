@@ -28,6 +28,8 @@ from marketpilot.creative.reel import (
 from marketpilot.creative.render import RenderError
 
 TRANSITION = 0.5  # must match reel.FADE: durations() already accounts for the overlaps
+# Raise it when the engine changes what a reel looks like: an approved carousel can then get a new draft.
+ENGINE_VERSION = 2
 
 
 @dataclass(frozen=True)
