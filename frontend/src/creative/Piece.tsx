@@ -17,6 +17,8 @@ export type PieceData = {
   /** Posición dentro del carrusel o del reel: [actual, total]. */
   number: [number, number] | null;
   photo: string | null;
+  photos?: string[];
+  mirror?: boolean;
   layer: Layer;
 };
 
@@ -54,7 +56,7 @@ export function Piece({ d }: { d: PieceData }) {
     "--paper": d.brand.background, "--ink": d.brand.text, "--accent": d.brand.accent, "--on-accent": d.brand.onAccent, "--accent-text": d.brand.accentText ?? d.brand.onAccent,
   } as CSSProperties;
   return (
-    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.slide.layout ? ` L-${d.slide.layout}` : ""}${d.slide.role ? " narrative" : ""}${d.photo ? "" : " no-photo"}${boxed ? " has-photo" : ""}`} style={style}>
+    <div className={`piece t-${d.template} v-${variant} s-${shape} l-${d.layer}${d.mirror ? " mirror" : ""}${d.slide.layout ? ` L-${d.slide.layout}` : ""}${d.slide.role ? " narrative" : ""}${d.photo ? "" : " no-photo"}${boxed ? " has-photo" : ""}`} style={style}>
       <div className="bg">
         {boxed ? <img className="photo" src={d.photo!} alt="" /> : null}
         {d.photo && d.template === "campana" && ["single", "cover", "closing"].includes(variant) ? <><img className="hero" src={d.photo} alt="" /><span className="scrim" /></> : null}
@@ -64,7 +66,7 @@ export function Piece({ d }: { d: PieceData }) {
       </div>
       {d.template === "direccion" ? (
         <Direction layout={d.slide.layout ?? ""} headline={headline} body={body} cta={cta} role={d.slide.role ?? ""} concept={d.slide.art ?? ""}
-          photo={d.photo} mark={<Mark d={d} />} linked={linked}
+          photo={d.photo} photos={d.photos ?? (d.photo ? [d.photo] : [])} mark={<Mark d={d} />} linked={linked}
           folio={d.number ? <span className="folio">{d.number[0]}<em>/{d.number[1]}</em></span> : null} />
       ) : d.template === "campana" ? (
         <Campaign headline={headline} body={body} cta={cta} role={d.slide.role ?? ""} concept={d.slide.art ?? ""} hasPhoto={Boolean(d.photo)} variant={variant} shape={shape} mark={<Mark d={d} />} linked={linked}

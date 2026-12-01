@@ -49,6 +49,8 @@ SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "publication_events": frozenset({"r", "a"}),
     "image_generations": frozenset({"r", "a", "w"}),
     "content_version_events": frozenset({"r", "a"}),
+    "photo_details": frozenset({"r", "a"}),
+    "photo_events": frozenset({"r", "a"}),
     "automation_settings": frozenset({"r", "a", "w"}),
 }
 
@@ -100,6 +102,8 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "publication_events": frozenset({"SELECT", "INSERT"}),
     "image_generations": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "content_version_events": frozenset({"SELECT", "INSERT"}),
+    "photo_details": frozenset({"SELECT", "INSERT"}),
+    "photo_events": frozenset({"SELECT", "INSERT"}),
     "automation_settings": frozenset({"SELECT", "INSERT", "UPDATE"}),
 }
 EXPECTED_SCHEDULER_PRIVILEGES: Mapping[str, frozenset[str]] = {

@@ -44,8 +44,62 @@ CATALOGUE: dict[str, Layout] = {
         _l("hor-columna-izquierda", "Imagen a la izquierda", "horizontal", "imagen", "claro", "columna izquierda", "diagrama a la izquierda"),
         _l("hor-editorial", "Editorial con recuadro", "horizontal", "editorial", "claro", "recuadro pequeño", "icono en recuadro"),
         _l("hor-declaracion", "Declaración tipográfica", "horizontal", "tipografica", "acento", "sin imagen", "icono"),
+        _l("post-dividida", "Pantalla dividida", "post", "editorial", "oscuro", "mitad izquierda", "diagrama en la mitad"),
+        _l("post-collage", "Collage", "post", "collage", "claro", "collage de hasta tres", "collage de dibujo e iconos"),
+        _l("car-problema-fotocollage", "Collage de fotos", "carrusel", "collage", "oscuro", "collage de hasta tres", "collage de dibujo e iconos"),
+        _l("hor-inmersiva", "Panorámica a sangre", "horizontal", "imagen", "foto", "fondo completo", "diagrama sobre tinta"),
     )
 }  # fmt: skip
+
+COLLAGE = frozenset({"post-collage", "car-problema-fotocollage"})
+MIRRORABLE = frozenset({"post-dividida", "post-editorial", "post-recuadro", "hor-ejecutiva",
+                        "hor-columna-izquierda", "hor-editorial", "hor-declaracion"})  # fmt: skip
+
+
+def slots(key: str) -> int:
+    """How many different photos a layout can place."""
+    return 3 if key in COLLAGE else 0 if CATALOGUE[key].image == "sin imagen" else 1
+
+
+def assign_photos(keys: Sequence[str], count: int) -> list[list[int]]:
+    """Photo indexes per unit, in order and WITHOUT repeating any photo inside the piece."""
+    out, following = [], 0
+    for key in keys:
+        take = min(slots(key), count - following)
+        out.append(list(range(following, following + take)))
+        following += take
+    return out
+
+
+def proposals(kind: str, intent: str, planned: str, has_photo: bool, role: str = "") -> list[str]:
+    """Three clearly different layouts for one unit: different family or ground AND different image
+    place. The director's own choice comes first when it fits."""
+    if kind == "carrusel":
+        pool = [k for k, x in CATALOGUE.items() if x.kind == kind and k.startswith("car-portada")]
+        pool += ["car-posibilidades-diagrama", "car-problema-collage", "car-problema-fotocollage"]
+        pool = [planned, *pool] if role == "gancho" else [planned, *_SLIDE.get(role, ()), *pool]
+    else:
+        preferred = _SINGLE[kind].get(intent, _SINGLE[kind]["interes"])
+        pool = [planned, *preferred, *(k for k, x in CATALOGUE.items() if x.kind == kind)]
+    if has_photo:
+        with_image = [
+            k for k in pool if CATALOGUE[k].image not in ("sin imagen", "miniatura secundaria")
+        ]
+        order = ("fondo completo", "mitad izquierda", "recuadro pequeño")
+        pool = sorted(
+            with_image,
+            key=lambda k: order.index(CATALOGUE[k].image) if CATALOGUE[k].image in order else 3,
+        )
+    chosen: list[str] = []
+    for key in pool:
+        a = CATALOGUE[key]
+        if all(a.image != CATALOGUE[c].image and (a.family, a.ground) != (CATALOGUE[c].family, CATALOGUE[c].ground)
+               for c in chosen):  # fmt: skip
+            chosen.append(key)
+        if len(chosen) == 3:
+            break
+    return chosen
+
 
 # Preference order per (kind, intent). The first layout not yet overused wins.
 _SINGLE: dict[str, dict[str, tuple[str, ...]]] = {

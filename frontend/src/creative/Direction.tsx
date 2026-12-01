@@ -4,7 +4,7 @@ import { Arrow, Checklist, Conversation, Focus, Glyph, Paths, Pick, Pile, Pipeli
 
 type Props = {
   layout: string; headline: string; body: string; cta: string; role: string; concept: string;
-  photo: string | null; mark: React.ReactNode; folio: React.ReactNode; linked: (t: string) => React.ReactNode;
+  photo: string | null; photos: string[]; mark: React.ReactNode; folio: React.ReactNode; linked: (t: string) => React.ReactNode;
 };
 
 const BY_ROLE: Record<string, () => React.ReactNode> = { gancho: Paths, problema: Pile, posibilidades: Pipeline, evaluacion: Checklist };
@@ -17,6 +17,8 @@ const NO_VISUAL = new Set(["car-evaluacion-pasos"]);
 const ICON_ONLY = new Set(["post-tipografica", "car-cierre-tipografico", "hor-declaracion"]);
 const ICON_FALLBACK = new Set(["post-recuadro", "hor-editorial"]);
 
+const COLLAGE = new Set(["post-collage", "car-problema-fotocollage"]);
+
 const questions = (text: string) => text.split(/(?<=[.!?])\s+/).filter(Boolean);
 
 function Title({ text, linked }: { text: string; linked: (t: string) => React.ReactNode }) {
@@ -26,7 +28,7 @@ function Title({ text, linked }: { text: string; linked: (t: string) => React.Re
   return <h1>{words.slice(0, cut).join(" ")} <em>{words.slice(cut).join(" ")}</em></h1>;
 }
 
-export function Direction({ layout, headline, body, cta, role, concept, photo, mark, folio, linked }: Props) {
+export function Direction({ layout, headline, body, cta, role, concept, photo, photos, mark, folio, linked }: Props) {
   const contact = cta.match(/^(.*?)\s*(https?:\/\/\S+)$/);
   const closing = layout === "car-cierre-tipografico";
   const steps = layout === "car-evaluacion-pasos" ? questions(body) : [];
@@ -35,7 +37,14 @@ export function Direction({ layout, headline, body, cta, role, concept, photo, m
   const Drawing = (role ? BY_ROLE[role] : BY_CONCEPT[concept]) ?? Pipeline;
   const icon = <span className="icon"><Glyph topic={topic} /></span>;
   let visual: React.ReactNode = null;
-  if (ICON_ONLY.has(layout)) visual = icon;
+  if (COLLAGE.has(layout)) {
+    // Tres piezas siempre distintas: fotos diferentes primero; los huecos se completan con dibujo e icono.
+    const tiles: React.ReactNode[] = photos.slice(0, 3).map((src) => <img key={src.slice(-48)} className="shot" src={src} alt="" />);
+    if (tiles.length < 3) tiles.push(<Drawing key="dibujo" />);
+    if (tiles.length < 3) tiles.push(<span key="icono" className="icon"><Glyph topic={topic} /></span>);
+    if (tiles.length < 3) tiles.push(<span key="icono-2" className="icon"><Glyph topic="flow" /></span>);
+    visual = tiles.map((tile, i) => <div key={i} className={`tile tile-${i + 1}`}>{tile}</div>);
+  } else if (ICON_ONLY.has(layout)) visual = icon;
   else if (!NO_VISUAL.has(layout)) {
     visual = photo && !secondary ? <img className="shot" src={photo} alt="" /> : ICON_FALLBACK.has(layout) ? icon : <Drawing />;
   }

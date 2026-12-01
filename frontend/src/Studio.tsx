@@ -1,4 +1,6 @@
-import type { ArtDirection } from "./api";
+import type { ArtDirection, PhotoSuggestion } from "./api";
+import { Compare } from "./Compare";
+import { shortId, VisualLibrary } from "./Library";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   campaigns,
@@ -116,76 +118,6 @@ function ArtPlan({ campaignId, pieceRef }: { campaignId: string; pieceRef: strin
   );
 }
 
-function PhotoThumb({ photo }: { photo: BrandPhoto }) {
-  const { url, failed } = usePreview((s) => creative.photoFile(s, photo.id), photo.id);
-  if (failed) return <p className="muted small">No se pudo cargar.</p>;
-  if (!url) return <p className="muted small">Cargando…</p>;
-  return <img src={url} width={photo.width} height={photo.height} alt={photo.title} />;
-}
-
-type PhotoBody = { title: string; provenance: string; rights_confirmed: true; image_base64: string };
-
-function PhotoLibrary({ photos, canWrite, canApprove, mine, busy, onUpload, onApprove }: {
-  photos: BrandPhoto[];
-  canWrite: boolean;
-  canApprove: boolean;
-  mine: (id: string) => boolean;
-  busy: boolean;
-  onUpload: (body: PhotoBody) => Promise<void>;
-  onApprove: (id: string) => void;
-}) {
-  const [title, setTitle] = useState("");
-  const [provenance, setProvenance] = useState("");
-  const [rights, setRights] = useState(false);
-  const [image, setImage] = useState("");
-
-  function read(file: File | undefined) {
-    if (!file) return setImage("");
-    const reader = new FileReader();
-    reader.onload = () => setImage(String(reader.result).split(",")[1] ?? "");
-    reader.readAsDataURL(file);
-  }
-
-  return (
-    <article className="panel">
-      <h3>Fotografías de la empresa</h3>
-      {photos.length === 0 ? <p className="muted">Todavía no hay fotografías.</p> : null}
-      <div className="gallery">
-        {photos.map((p) => (
-          <figure key={p.id}>
-            <PhotoThumb photo={p} />
-            <figcaption className="small">
-              {p.title} <StatusBadge status={p.status} />
-              <span className="muted"> · {p.provenance}</span>
-            </figcaption>
-            {p.status === "borrador" && canApprove && !mine(p.created_by) ? (
-              <button type="button" className="btn" disabled={busy} onClick={() => onApprove(p.id)}>Aprobar foto</button>
-            ) : null}
-          </figure>
-        ))}
-      </div>
-      {canWrite ? (
-        <details>
-          <summary>Cargar fotografía</summary>
-          <form className="form" onSubmit={(e) => {
-            e.preventDefault();
-            if (!rights || !image) return;
-            void onUpload({ title, provenance, rights_confirmed: true, image_base64: image });
-          }}>
-            <label>Título<input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={120} /></label>
-            <label>Procedencia (quién la tomó o de dónde se obtuvo)<input value={provenance} onChange={(e) => setProvenance(e.target.value)} required minLength={5} maxLength={500} /></label>
-            <label>Archivo JPG o PNG<input type="file" accept="image/jpeg,image/png" onChange={(e) => read(e.target.files?.[0])} required /></label>
-            <label className="check"><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
-              Confirmo que la empresa tiene derecho a usar esta fotografía y el consentimiento de las personas visibles.
-            </label>
-            <button type="submit" className="btn btn-primary" disabled={busy || !rights || !image}>Cargar fotografía</button>
-          </form>
-        </details>
-      ) : null}
-    </article>
-  );
-}
-
 export function StudioView() {
   const { run, tenant, me } = useSession();
   const role = tenant?.role ?? "";
@@ -204,6 +136,9 @@ export function StudioView() {
   const [photos, setPhotos] = useState<BrandPhoto[]>([]);
   const [photoId, setPhotoId] = useState("");
   const [reused, setReused] = useState<string[]>([]);
+  const [design, setDesign] = useState({ design: "", mirror: false });
+  const [extras, setExtras] = useState<string[]>([]);
+  const [suggested, setSuggested] = useState<PhotoSuggestion[] | null>(null);
   const [reels, setReels] = useState<Reel[]>([]);
   const [form, setForm] = useState<BrandKitInput>(EMPTY_KIT);
   const [busy, setBusy] = useState<string | null>(null);
@@ -291,22 +226,32 @@ export function StudioView() {
     reader.readAsDataURL(file);
   }
 
+  const directed = template === "direccion";
+  const renderBody = {
+    campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null,
+    design: directed ? design.design : "", mirror: directed && design.mirror,
+    extra_photo_ids: directed && photoId ? extras.filter((id) => id !== photoId) : [],
+  };
+  useEffect(() => { setDesign({ design: "", mirror: false }); setSuggested(null); }, [campaignId, pieceRef, format, template]);
+  const suggest = () =>
+    attempt("preview", async () => { setSuggested(await run((s) => creative.suggestPhotos(s, campaignId, pieceRef))); });
+
   const generate = () =>
     attempt("png", async () => {
       setReused([]);
-      const made = await run((s) => creative.render(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null }));
+      const made = await run((s) => creative.render(s, renderBody));
       setReused(made.hero_reused_in ?? []);
       await loadPieces(campaignId);
     }, "Piezas listas.");
 
   // La vista previa solo vale para la selección con la que se pidió.
-  const previewKey = [tenant?.id, campaignId, pieceRef, format, template, photoId].join("|");
+  const previewKey = [tenant?.id, campaignId, pieceRef, format, template, photoId, design.design, design.mirror, extras.join()].join("|");
   useEffect(() => () => {
     if (preview) URL.revokeObjectURL(preview.url);
   }, [preview]);
   const showPreview = (slide: number) =>
     attempt("preview", async () => {
-      const result = await run((s) => creative.previewPiece(s, { campaign_id: campaignId, piece_ref: pieceRef, format, template, photo_id: photoId || null, slide }));
+      const result = await run((s) => creative.previewPiece(s, { ...renderBody, slide }));
       setPreview({ key: previewKey, url: URL.createObjectURL(result.blob), slide, slides: result.slides });
     });
 
@@ -381,17 +326,19 @@ export function StudioView() {
         ) : null}
       </article> : null}
 
-      {tab === "fotos" ? <PhotoLibrary
+      {tab === "fotos" ? <VisualLibrary
         photos={photos}
+        campaigns={approved}
         canWrite={canWrite}
         canApprove={canApprove}
         mine={mine}
         busy={!!busy}
         onUpload={(body) => attempt("photo", async () => {
           await run((s) => creative.uploadPhoto(s, body));
-          await loadBase();
-        }, "Fotografía cargada. Debe aprobarla otra persona.")}
+          setPhotos(await run((s) => creative.photos(s)));
+        }, "Fotografía importada; queda pendiente de revisión por otra persona.")}
         onApprove={(id) => void act("photo", (s) => creative.approvePhoto(s, id), "Fotografía aprobada.")}
+        onBlock={(id, action, reason) => void act("photo", (s) => creative.blockPhoto(s, id, action, reason), action === "reject" ? "Imagen rechazada." : "Aprobación retirada.")}
       /> : null}
 
       {tab === "piezas" ? <article className="panel">
@@ -416,6 +363,28 @@ export function StudioView() {
             </select>
           </label>
         </div>
+        {directed && photoId ? (
+          <fieldset className="picker">
+            <legend>Fotos adicionales (cada una ocupa otro hueco; nunca se repiten)</legend>
+            {photos.filter((p) => p.status === "aprobado" && p.id !== photoId).map((p) => (
+              <label key={p.id} className="check">
+                <input type="checkbox" checked={extras.includes(p.id)} disabled={!extras.includes(p.id) && extras.length >= 4}
+                  onChange={(e) => setExtras(e.target.checked ? [...extras, p.id] : extras.filter((x) => x !== p.id))} />
+                #{shortId(p.id)} {p.title}
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
+        {campaignId && pieceRef && canWrite ? (
+          <div className="small">
+            <button type="button" className="btn small" disabled={!!busy} onClick={() => void suggest()}>Sugerir fotografías</button>
+            {suggested ? (suggested.length ? (
+              <ul className="plain">{suggested.map((x) => (
+                <li key={x.id}><button type="button" className="btn small" onClick={() => setPhotoId(x.id)}>Usar #{shortId(x.id)}</button> {photos.find((p) => p.id === x.id)?.title} · coincide en: {x.shared_words.join(", ")}{x.already_used ? " · ya es principal en otra pieza" : ""}</li>
+              ))}</ul>
+            ) : <p className="muted">Ninguna foto aprobada comparte temas con el texto. Añade temas al importarlas o elige una a mano.</p>) : null}
+          </div>
+        ) : null}
         <fieldset className="picker">
           <legend>Formato</legend>
           <div className="options">
@@ -447,6 +416,9 @@ export function StudioView() {
           <p className="muted small">
             <strong>{selected.headline ?? selected.subject ?? ""}</strong> {selected.body} <em>{selected.cta}</em>
           </p>
+        ) : null}
+        {canWrite && directed && activeKit && pieceRef ? (
+          <Compare body={renderBody} chosen={design} onChoose={(d, mirror) => setDesign({ design: d, mirror })} />
         ) : null}
         {canWrite ? (
           <>

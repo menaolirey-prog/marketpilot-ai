@@ -91,12 +91,14 @@ class Studio:
         size: tuple[int, int],
         slide: Slide,
         number: tuple[int, int] | None = None,
-        photo: bytes | None = None,
+        photo: bytes | list[bytes] | None = None,
         layer: str = "all",
+        mirror: bool = False,
     ) -> bytes:
         width, height = size
         self.page.set_viewport_size({"width": width, "height": height})
         b = self.brand
+        photos = [photo] if isinstance(photo, bytes) else list(photo or [])
         data = {
             "template": template,
             "width": width,
@@ -114,7 +116,9 @@ class Studio:
             },
             "slide": asdict(slide),
             "number": list(number) if number else None,
-            "photo": _data_url(photo, "image/jpeg") if photo else None,
+            "photo": _data_url(photos[0], "image/jpeg") if photos else None,
+            "photos": [_data_url(raw, "image/jpeg") for raw in photos],
+            "mirror": mirror,
             "layer": layer,
         }
         if not self.page.evaluate("d => window.renderPiece(d)", data):

@@ -496,6 +496,19 @@ const MESSAGES: Record<string, string> = {
   version_not_draft: "Solo un borrador que no se haya enviado puede enviarse a aprobación.",
   version_not_submitted: "Primero hay que enviar la versión a aprobación.",
   version_not_approved: "Solo una versión aprobada puede usarse para producir.",
+  photo_license_not_commercial: "Solo se importan fotos cuya licencia permita uso comercial.",
+  photo_has_watermark: "No se importan fotos con marcas de agua.",
+  photo_low_resolution: "Resolución insuficiente: el lado menor debe tener al menos 1080 px.",
+  photo_source_url_mismatch: "El enlace debe ser https y del mismo banco que el origen elegido.",
+  photo_author_required: "Indica el autor de la foto del banco.",
+  photo_too_similar: "Ya hay una imagen casi igual en la biblioteca.",
+  photo_blocked: "Esa imagen fue rechazada o se retiró su aprobación: no puede usarse.",
+  photo_wrong_status: "Solo se rechaza una imagen pendiente y solo se retira una aprobada.",
+  photo_already_blocked: "Esa imagen ya estaba rechazada o retirada.",
+  photo_repeated: "No repitas la misma foto dentro de una pieza.",
+  extra_photos_not_available: "Las fotos adicionales requieren «Dirección de arte» y una foto principal.",
+  design_not_available: "Esa composición no está disponible para este formato o plantilla.",
+  check_not_available: "El control de calidad automático no está disponible para esta plantilla antigua.",
   template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
   template_without_slides: "Un carrusel con láminas narrativas requiere la plantilla «Campaña con imagen».",
@@ -625,7 +638,24 @@ export type BrandKit = {
   id: string; version_no: number; status: string; brand_name: string; background: string; text_color: string;
   accent: string; font: string; has_logo: boolean; created_by: string;
 };
-export type BrandPhoto = { id: string; title: string; provenance: string; status: string; created_by: string; width: number; height: number };
+export type BrandPhoto = {
+  id: string; title: string; provenance: string; status: string; created_by: string; created_at: string; width: number; height: number;
+  approved_by?: string | null; approved_at?: string | null; blocked_by?: string | null; blocked_at?: string | null; blocked_reason?: string | null;
+  source?: string | null; author?: string | null; source_url?: string | null; license_name?: string | null; license_terms?: string | null;
+  topic?: string | null; sector?: string | null; style?: string | null; campaign_id?: string | null; used_in?: number;
+};
+export type PhotoBody = {
+  title: string; provenance: string; rights_confirmed: true; image_base64: string;
+  details?: { source: string; author: string; source_url: string; license_name: string; license_terms: string; commercial_use: boolean;
+    no_watermark: boolean; topic: string; sector: string; style: string; campaign_id: string | null };
+};
+export type RenderBody = {
+  campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null;
+  design?: string; mirror?: boolean; extra_photo_ids?: string[];
+};
+export type Proposal = { key: string; name: string; image: string; without_photo: string; mirrorable: boolean; recommended: boolean };
+export type QualityReport = { findings: { slide: number; code: string; detail: string }[]; human_review: string[] };
+export type PhotoSuggestion = { id: string; score: number; shared_words: string[]; already_used: boolean };
 export type BrandKitInput = Pick<BrandKit, "brand_name" | "background" | "text_color" | "accent" | "font"> & { logo_png_base64: string | null };
 export type CreativePiece = {
   id: string; render_id: string; format: string; template: string; piece_ref: string; slide_no: number;
@@ -696,10 +726,16 @@ export const creative = {
   createKit: (s: Session, body: BrandKitInput) => request<BrandKit>("POST", "/v1/creative/brand-kits", s, body),
   approveKit: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/brand-kits/${id}/approve`, s),
   pieces: (s: Session, campaign: string) => request<CreativePiece[]>("GET", `/v1/creative/campaigns/${campaign}/pieces`, s),
-  render: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null }) =>
+  proposals: (s: Session, body: RenderBody) => request<{ proposals: Proposal[] }>("POST", "/v1/creative/renders/proposals", s, body),
+  checkPiece: (s: Session, body: RenderBody) => request<QualityReport>("POST", "/v1/creative/renders/check", s, body),
+  suggestPhotos: (s: Session, campaign: string, piece: string) =>
+    request<PhotoSuggestion[]>("GET", `/v1/creative/campaigns/${campaign}/photo-suggestions?piece_ref=${encodeURIComponent(piece)}`, s),
+  blockPhoto: (s: Session, id: string, action: "reject" | "withdraw", reason: string) =>
+    request<unknown>("POST", `/v1/creative/photos/${id}/${action}`, s, { reason }),
+  render: (s: Session, body: RenderBody) =>
     request<{ render_id: string; replayed: boolean; hero_reused_in?: string[] }>("POST", "/v1/creative/renders", s, body),
   artDirection: (s: Session, campaign: string) => request<ArtDirection>("GET", `/v1/creative/campaigns/${campaign}/art-direction`, s),
-  previewPiece: (s: Session, body: { campaign_id: string; piece_ref: string; format: string; template: string; photo_id: string | null; slide: number }) =>
+  previewPiece: (s: Session, body: RenderBody & { slide: number }) =>
     requestPreview("/v1/creative/renders/preview", s, body),
   approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),
   reels: (s: Session, campaign: string) => request<Reel[]>("GET", `/v1/creative/campaigns/${campaign}/reels`, s),
@@ -707,7 +743,7 @@ export const creative = {
     request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, { source_render_id }),
   approveReel: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/reels/${id}/approve`, s),
   photos: (s: Session) => request<BrandPhoto[]>("GET", "/v1/creative/photos", s),
-  uploadPhoto: (s: Session, body: { title: string; provenance: string; rights_confirmed: true; image_base64: string }) =>
+  uploadPhoto: (s: Session, body: PhotoBody) =>
     request<unknown>("POST", "/v1/creative/photos", s, body),
   approvePhoto: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/photos/${id}/approve`, s),
   photoFile: (s: Session, id: string) => requestBlob(`/v1/creative/photos/${id}/download`, s),
