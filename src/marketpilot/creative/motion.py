@@ -5,6 +5,7 @@ brings the text in from a different side and picks the transition. Nothing is su
 Scenes are encoded one at a time (low memory) and then joined.
 """
 
+import logging
 import subprocess
 import tempfile
 from collections.abc import Sequence
@@ -31,6 +32,7 @@ from marketpilot.creative.render import RenderError
 
 TRANSITION = 0.5  # must match reel.FADE: durations() already accounts for the overlaps
 # Raise it when the engine changes what a reel looks like: an approved carousel can then get a new draft.
+logger = logging.getLogger(__name__)
 ENGINE_VERSION = 3
 
 
@@ -172,6 +174,9 @@ def _run(command: list[str], output: Path) -> None:
     except subprocess.TimeoutExpired:
         raise RenderError("render_timeout") from None
     if done.returncode != 0 or not output.exists():
+        logger.error(
+            "ffmpeg falló (%s): %s", done.returncode, done.stderr.decode("utf-8", "replace")[-600:]
+        )
         raise RenderError("render_failed")
 
 
@@ -190,7 +195,8 @@ def mix_command(
     ]
     labels = "".join(f"[a{i}]" for i in range(len(voices)))
     graph.append(f"{labels}amix=inputs={len(voices)}:normalize=0:duration=longest,"
-                 f"loudnorm=I=-16:TP=-1.5:LRA=9,apad=whole_dur={total:.2f},asplit=2[voice][key]")  # fmt: skip
+                 f"loudnorm=I=-16:TP=-1.5:LRA=9,apad=whole_dur={total:.2f}"
+                 + (",asplit=2[voice][key]" if music is not None else "[voice]"))  # fmt: skip
     final = "voice"
     if music is not None:
         cmd += ["-stream_loop", "-1", "-i", str(music)]
