@@ -172,16 +172,16 @@ class Narration:
     trimmed: bool  # True when only headlines are spoken because the reel would not fit
 
 
-def _scene_parts(slide: Slide, with_body: bool, captionable: bool) -> list[tuple[str, bool]]:
-    """(approved words, shown as caption?). The headline is already large on screen: spoken, not
-    captioned. The body paragraph is the caption; a call to action is spoken and shown as it is."""
-    parts: list[tuple[str, bool]] = []
+def _scene_parts(slide: Slide, captionable: bool) -> list[tuple[str, bool, str]]:
+    """(approved words, shown as caption?, kind). The headline is already large on screen: spoken,
+    not captioned. The body paragraph is the caption; a call to action is spoken and shown as it is."""
+    parts: list[tuple[str, bool, str]] = []
     if slide.headline:
-        parts.append((slide.headline, False))
-    if slide.body and with_body:
-        parts.append((slide.body, captionable))
+        parts.append((slide.headline, False, "head"))
+    if slide.body:
+        parts.append((slide.body, captionable, "body"))
     if slide.cta:
-        parts.append((slide.cta, False))
+        parts.append((slide.cta, False, "cta"))
     return parts
 
 
@@ -196,40 +196,54 @@ def plan(
     synth: Callable[[str, Sequence[str], float], list[bytes]] = synthesize,
 ) -> Narration:
     """Speaks every scene and times it from the real audio. A reel that is too long is first spoken
-    a little faster (never beyond MAX_SPEED), then with headlines only; a short one gets longer pauses."""
+    a little faster (never beyond MAX_SPEED); if it still does not fit, the paragraphs that do not
+    fit stay on screen as text, unspoken (the shortest ones are spoken first). A short reel gets
+    longer pauses."""
 
-    def build(pace: float, with_body: bool) -> tuple[list[SceneAudio], float]:
-        spoken = [[(shown, speech_text(shown), cap) for shown, cap in _scene_parts(s, with_body, c)]
-                  for s, c in zip(slides, captionable, strict=True)]  # fmt: skip
-        lines: list[str] = []
-        shape: list[list[tuple[str, bool, int]]] = []
-        for scene in spoken:
-            items = []
-            for _shown, said, cap in scene:
-                for phrase in phrases(said):
-                    items.append((phrase, cap, len(lines)))
-                    lines.append(phrase)
-            shape.append(items)
-        wavs = synth(voice_id, lines, pace)
+    def speak(pace: float) -> list[list[tuple[str, bool, str, bytes]]]:
+        shape = [
+            [(phrase, cap, kind) for shown, cap, kind in _scene_parts(s, c) for phrase in phrases(speech_text(shown))]
+            for s, c in zip(slides, captionable, strict=True)
+        ]  # fmt: skip
+        wavs = iter(synth(voice_id, [phrase for scene in shape for phrase, _c, _k in scene], pace))
+        return [[(phrase, cap, kind, next(wavs)) for phrase, cap, kind in scene] for scene in shape]
+
+    def assemble(
+        spoken: list[list[tuple[str, bool, str, bytes]]], bodies: set[int]
+    ) -> tuple[list[SceneAudio], float]:
         scenes = []
-        for items in shape:
+        for index, scene in enumerate(spoken):
             at, built = LEAD, []
-            for phrase, cap, index in items:
-                seconds = wav_seconds(wavs[index])
-                built.append(Line(phrase, phrase, cap, at, seconds, wavs[index]))
+            for phrase, cap, kind, wav in scene:
+                if kind == "body" and index not in bodies:
+                    continue
+                seconds = wav_seconds(wav)
+                built.append(Line(phrase, phrase, cap, at, seconds, wav))
                 at += seconds + GAP
             scenes.append(SceneAudio(tuple(built), max(2.4, at - GAP + TAIL)))
-        total = sum(s.seconds for s in scenes) - overlap * (len(scenes) - 1)
-        return scenes, total
+        return scenes, sum(sc.seconds for sc in scenes) - overlap * (len(scenes) - 1)
 
-    pace, trimmed = speed, False
-    scenes, total = build(pace, True)
+    def body_seconds(scene: list[tuple[str, bool, str, bytes]]) -> float:
+        return sum(wav_seconds(w) + GAP for _p, _c, k, w in scene if k == "body")
+
+    everything = set(range(len(slides)))
+    pace = speed
+    spoken = speak(pace)
+    scenes, total = assemble(spoken, everything)
     if total > max_total and pace < MAX_SPEED:
         pace = min(MAX_SPEED, pace * 1.12)
-        scenes, total = build(pace, True)
+        spoken = speak(pace)
+        scenes, total = assemble(spoken, everything)
+    trimmed = False
     if total > max_total:
         trimmed = True
-        scenes, total = build(pace, False)
+        kept: set[int] = set()
+        for index in sorted(everything, key=lambda i: body_seconds(spoken[i])):
+            if body_seconds(spoken[index]) == 0:
+                continue
+            if assemble(spoken, kept | {index})[1] <= max_total:
+                kept.add(index)
+        scenes, total = assemble(spoken, kept)
     if total < min_total:  # breathe: spread the missing time over the scenes
         extra = (min_total - total) / len(scenes)
         scenes = [SceneAudio(s.lines, s.seconds + extra) for s in scenes]

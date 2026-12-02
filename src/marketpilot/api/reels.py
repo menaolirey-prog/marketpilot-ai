@@ -182,6 +182,17 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                         body.voice.voice_id,
                         body.voice.speed,
                     )
+                    unspoken = [
+                        i for i, (box, scene) in enumerate(zip(boxes, narration.scenes, strict=True))
+                        if box is not None and not any(line.caption for line in scene.lines)
+                    ]  # fmt: skip
+                    if unspoken:  # paragraphs that were not read stay on screen as approved text
+                        plain, _ = _scenes(
+                            brand, first.template, texts, photos, mirror, focal, captions=False
+                        )
+                        for i in unspoken:
+                            scene_layers[i] = (scene_layers[i][0], plain[i][1])
+                            boxes[i] = None
                     overlays = [
                         [
                             (captions_module.caption_png(line.shown, box, brand), line.start, line.start + line.seconds + 0.1)

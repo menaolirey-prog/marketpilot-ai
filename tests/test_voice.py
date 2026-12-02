@@ -169,6 +169,32 @@ def test_caption_slot_is_the_hidden_paragraph_and_is_none_for_cards() -> None:
     assert 0 < box.x < 720 and 0 < box.y < 1280 and box.width > 300 and box.size > 15
 
 
+def test_a_long_reel_speaks_the_shortest_paragraphs_that_fit_and_marks_the_rest_unspoken() -> None:
+    plan = voice.plan(_slides(), [True] * 5, voice.DEFAULT_VOICE, synth=fake_synth(0.58))
+    assert plan.trimmed
+    assert sum(1 for s in plan.scenes for ln in s.lines if ln.caption) >= 1
+    assert any(not any(ln.caption for ln in s.lines) for s in plan.scenes)
+    total = sum(s.seconds for s in plan.scenes) - 0.5 * (len(plan.scenes) - 1)
+    assert total <= 29.6
+
+
+@pytest.mark.parametrize("with_music", [False, True])
+def test_mix_runs_with_and_without_music(tmp_path: Path, with_music: bool) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("ffmpeg not installed")
+    path = tmp_path / "v.wav"
+    path.write_bytes(_tone(2.0, 300))
+    music = tmp_path / "m.wav"
+    music.write_bytes(_tone(1.0, 110))
+    out = tmp_path / "mix.m4a"
+    done = subprocess.run(  # noqa: S603
+        motion.mix_command(ffmpeg, [path], [0.0], 4.0, out, music if with_music else None),
+        capture_output=True, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr[-300:]
+
+
 def test_mix_has_voice_and_ducked_music_in_a_valid_audio_track(tmp_path: Path) -> None:
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
