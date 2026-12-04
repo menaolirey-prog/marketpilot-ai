@@ -521,14 +521,16 @@ export function StudioView() {
                 </div>
                 {own.map((reel) => (
                   <div key={reel.id}>
-                    <h4>Reel · motor v{reel.engine_version}{reel.current_engine ? "" : " (anterior)"} · {(reel.duration_ms / 1000).toFixed(1)} s · {reel.has_audio ? `con voz ${reel.narration?.voice ?? ""} · ${reel.narration?.speed ?? 1}×${reel.narration?.trimmed ? " · solo titulares" : ""}` : "sin audio"} <StatusBadge status={reel.status} /></h4>
+                    <h4>Reel · motor v{reel.engine_version}{reel.current_engine ? "" : " (anterior)"} · {(reel.duration_ms / 1000).toFixed(1)} s · {reel.has_audio ? `con voz ${reel.narration?.voice ?? ""} · ${reel.narration?.speed ?? 1}×${reel.narration?.trimmed ? " · algunos párrafos solo en pantalla" : ""}` : "sin audio"} {reel.discarded_reason ? <strong>DESCARTADO</strong> : <StatusBadge status={reel.status} />}</h4>
+                    {reel.discarded_reason ? <p className="notice notice-error">Descartado: {reel.discarded_reason}. Se conserva como historial; no se puede aprobar ni publicar.</p> : null}
                     <ReelVideo reel={reel} />
                     <div className="row wrap">
                       <button type="button" className="btn" disabled={!!busy} onClick={() => void download("reel.mp4", (s) => creative.reelFile(s, reel.id))}>Descargar MP4</button>
-                      {reel.status === "borrador" && canApprove && !mine(reel.created_by) ? (
+                      {!reel.discarded_reason && canWrite ? <button type="button" className="btn" disabled={!!busy} onClick={() => { const reason = window.prompt("¿Por qué se descarta este reel? No se podrá deshacer.")?.trim(); if (reason && reason.length >= 3) void act("discard", (s) => creative.discardReel(s, reel.id, reason), "Reel descartado."); }}>Descartar</button> : null}
+                      {reel.status === "borrador" && !reel.discarded_reason && canApprove && !mine(reel.created_by) ? (
                         <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("approve", (s) => creative.approveReel(s, reel.id), "Reel aprobado.")}>Aprobar reel</button>
                       ) : null}
-                      {reel.status === "borrador" && mine(reel.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
+                      {reel.status === "borrador" && !reel.discarded_reason && mine(reel.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
                     </div>
                   </div>
                 ))}

@@ -114,6 +114,16 @@ def test_reel_flow_approval_download_and_isolation(
     assert sorted((x["status"], x["current_engine"]) for x in both) == [
         ("aprobado", False), ("borrador", True)]  # fmt: skip
 
+    draft = next(x["id"] for x in both if x["status"] == "borrador")
+    reason = {"reason": "Subtítulo ilegible"}
+    assert post("viewer1", f"/reels/{draft}/discard", reason).status_code == 403
+    assert post("other2", f"/reels/{draft}/discard", reason, tenant=world.t2).status_code == 404
+    assert post("editor1", f"/reels/{draft}/discard", reason).status_code == 200
+    assert post("editor1", f"/reels/{draft}/discard", reason).status_code == 200  # idempotent
+    assert detail(post("approver1", f"/reels/{draft}/approve")) == "reel_discarded"
+    again = call("GET", f"/v1/creative/campaigns/{cid}/reels", "viewer1", world.t1).json()
+    assert {x["id"]: x["discarded_reason"] for x in again}[draft] == "Subtítulo ilegible"
+
     url = f"/v1/creative/reels/{rid}/download"
     video = call("GET", url, "viewer1", world.t1)
     assert video.headers["content-type"] == "video/mp4" and video.content[4:8] == b"ftyp"

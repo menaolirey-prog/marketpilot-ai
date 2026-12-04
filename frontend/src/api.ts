@@ -515,6 +515,7 @@ const MESSAGES: Record<string, string> = {
   voice_timeout: "La voz tardó demasiado; inténtalo de nuevo.",
   voice_failed: "No se pudo generar la voz.",
   voice_needs_motion_template: "La voz requiere una plantilla con movimiento (Dirección de arte).",
+  reel_discarded: "Ese reel está descartado: no se puede aprobar ni publicar.",
   voice_not_found: "Esa voz no existe.",
   template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
@@ -670,12 +671,12 @@ export type CreativePiece = {
 };
 export type Reel = {
   id: string; source_render_id: string; duration_ms: number; status: string; created_by: string; engine_version: number; current_engine: boolean;
-  has_audio?: boolean; voice_key?: string;
+  has_audio?: boolean; voice_key?: string; discarded_reason?: string | null;
   narration?: { voice?: string; speed?: number; trimmed?: boolean; licence?: string; scenes?: { seconds: number; lines: { text: string; caption: boolean; start: number; seconds: number }[] }[] };
 };
 export type VoiceCatalog = {
   engine: string; min_speed: number; max_speed: number;
-  voices: { id: string; label: string; locale: string; quality: string; licence: string; licence_url: string; installed: boolean; default: boolean }[];
+  voices: { id: string; label: string; locale: string; quality: string; licence: string; licence_url: string; engine: string; engine_detail: string; installed: boolean; default: boolean }[];
 };
 
 async function requestBlob(path: string, session: Session): Promise<Blob> {
@@ -760,6 +761,7 @@ export const creative = {
     request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, audio ? { source_render_id, voice: { voice_id: audio.voice_id, speed: audio.speed }, captions: audio.captions } : { source_render_id }),
   voices: (s: Session) => request<VoiceCatalog>("GET", "/v1/creative/reels/voices", s),
   voiceSample: (s: Session, id: string, speed: number) => requestPreview(`/v1/creative/reels/voices/${id}/preview?speed=${speed}`, s, {}),
+  discardReel: (s: Session, id: string, reason: string) => request<unknown>("POST", `/v1/creative/reels/${id}/discard`, s, { reason }),
   approveReel: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/reels/${id}/approve`, s),
   photos: (s: Session) => request<BrandPhoto[]>("GET", "/v1/creative/photos", s),
   uploadPhoto: (s: Session, body: PhotoBody) =>

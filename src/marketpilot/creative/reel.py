@@ -20,6 +20,7 @@ WIDTH, HEIGHT, FPS = 720, 1280, 30
 IMAGE_HEIGHT = 900  # 1080x1350 slide scaled to 720x900; subtitles below
 FADE = 0.5
 MIN_SECONDS, MAX_SECONDS = 15.0, 30.0
+MAX_NARRATED_SECONDS = 45.0  # a narrated reel follows its voice instead of hurrying it
 THREADS = 2
 TIMEOUT_SECONDS = 150
 MIN_AVAILABLE_MB = 300
@@ -126,7 +127,7 @@ def validate(path: Path, audio: bool = False) -> int:
         kinds != (["video", "audio"] if audio else ["video"])
         or (streams[0].get("codec_name"), streams[0].get("pix_fmt")) != ("h264", "yuv420p")
         or (streams[0].get("width"), streams[0].get("height")) != (WIDTH, HEIGHT)
-        or not MIN_SECONDS <= seconds <= MAX_SECONDS
+        or not MIN_SECONDS <= seconds <= (MAX_NARRATED_SECONDS if audio else MAX_SECONDS)
     ):
         raise RenderError("invalid_video")
     return int(seconds * 1000)

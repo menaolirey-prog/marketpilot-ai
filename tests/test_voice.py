@@ -83,10 +83,12 @@ def test_scene_timing_follows_the_audio_and_the_reel_fits_its_limits() -> None:
         _slides(), [True, True, True, False, True], voice.DEFAULT_VOICE, synth=fake_synth(0.32)
     )
     total = sum(s.seconds for s in narration.scenes) - 0.5 * (len(narration.scenes) - 1)
-    assert 15.5 <= total <= 29.6 and not narration.trimmed
+    assert 15.5 <= total <= 44.1 and not narration.trimmed
     for scene in narration.scenes:
         ends = [ln.start + ln.seconds for ln in scene.lines]
-        assert all(a.start + a.seconds <= b.start for a, b in itertools.pairwise(scene.lines))
+        assert all(
+            a.start + a.seconds <= b.start + 1e-6 for a, b in itertools.pairwise(scene.lines)
+        )
         assert scene.lines[0].start >= voice.LEAD and scene.seconds >= ends[-1]
     assert all(
         ln.caption is False for ln in narration.scenes[3].lines
@@ -95,16 +97,35 @@ def test_scene_timing_follows_the_audio_and_the_reel_fits_its_limits() -> None:
     assert not any(ln.caption for ln in narration.scenes[0].lines if ln.text.startswith("Antes"))
 
 
-def test_a_reel_too_long_is_spoken_faster_then_with_headlines_only() -> None:
-    plans = [
-        voice.plan(_slides(), [True] * 5, voice.DEFAULT_VOICE, synth=fake_synth(rate))
-        for rate in (0.42, 0.45, 0.48, 0.52)
-    ]
-    assert any(p.speed > 1.0 and not p.trimmed for p in plans)
-    short = voice.plan(_slides(), [True] * 5, voice.DEFAULT_VOICE, synth=fake_synth(0.9))
-    assert short.trimmed
-    spoken = " ".join(ln.text for s in short.scenes for ln in s.lines)
-    assert "Cinco pasos" not in spoken and "Antes de elegir" in spoken
+def test_the_voice_is_never_hurried_and_what_does_not_fit_stays_as_text() -> None:
+    plan = voice.plan(_slides(), [True] * 5, voice.DEFAULT_VOICE, synth=fake_synth(0.9))
+    assert plan.trimmed and plan.speed == 1.0
+    assert sum(1 for s in plan.scenes for ln in s.lines if ln.caption) >= 1
+    assert any(not any(ln.caption for ln in s.lines) for s in plan.scenes)
+    assert sum(s.seconds for s in plan.scenes) - 0.5 * 4 <= 44.1
+
+
+def test_whole_sentences_are_spoken_at_once() -> None:
+    heard: list[str] = []
+
+    def synth(voice_id: str, lines: Sequence[str], speed: float) -> list[bytes]:
+        heard.extend(lines)
+        return [_tone(1.5) for _ in lines]
+
+    plan = voice.plan(_slides(), [True] * 5, voice.DEFAULT_VOICE, synth=synth)
+    assert "Mientras no esté identificado, cuesta decidir qué revisar primero." in heard
+    assert "Antes de elegir herramienta, elija la tarea." in heard
+    assert sum(1 for s in plan.scenes for ln in s.lines if ln.wav) == len(heard)
+
+
+def test_a_word_is_not_highlighted_in_a_colour_that_would_vanish() -> None:
+    box = captions.Box(0, 0, 640, 120, 34.0, "left", (20, 33, 61))
+    png = captions.caption_png("El alcance se define", box, BRAND, (2, 159, 192))
+    with Image.open(io.BytesIO(png)) as image:
+        raw = image.convert("RGBA").tobytes()
+    assert not any(
+        raw[k + 3] > 200 and tuple(raw[k : k + 3]) == (2, 159, 192) for k in range(0, len(raw), 4)
+    )
 
 
 def test_a_short_reel_gets_air_instead_of_failing_the_minimum() -> None:
@@ -167,15 +188,6 @@ def test_caption_slot_is_the_hidden_paragraph_and_is_none_for_cards() -> None:
         none = studio.caption_box
     assert hidden == "hidden" and box is not None and none is None
     assert 0 < box.x < 720 and 0 < box.y < 1280 and box.width > 300 and box.size > 15
-
-
-def test_a_long_reel_speaks_the_shortest_paragraphs_that_fit_and_marks_the_rest_unspoken() -> None:
-    plan = voice.plan(_slides(), [True] * 5, voice.DEFAULT_VOICE, synth=fake_synth(0.58))
-    assert plan.trimmed
-    assert sum(1 for s in plan.scenes for ln in s.lines if ln.caption) >= 1
-    assert any(not any(ln.caption for ln in s.lines) for s in plan.scenes)
-    total = sum(s.seconds for s in plan.scenes) - 0.5 * (len(plan.scenes) - 1)
-    assert total <= 29.6
 
 
 @pytest.mark.parametrize("with_music", [False, True])
@@ -258,7 +270,7 @@ def test_narrated_reel_is_one_mp4_with_video_and_audio_and_captions() -> None:
     ]  # fmt: skip
     sound = motion.Soundtrack(narration, overlays, boxes, music=_tone(2.0, 110))
     video, duration_ms = motion.render_motion_reel(scenes, ["x"] * 5, list(ROLES), sound)
-    assert video[4:8] == b"ftyp" and 15_000 <= duration_ms <= 30_500
+    assert video[4:8] == b"ftyp" and 15_000 <= duration_ms <= 45_000
 
 
 @pytest.mark.skipif(

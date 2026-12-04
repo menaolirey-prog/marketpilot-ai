@@ -46,11 +46,43 @@ def _lines(
     return lines
 
 
-def caption_png(text: str, box: Box, brand: Brand) -> bytes:
+def _luminance(colour: tuple[int, int, int]) -> float:
+    r, g, b = (
+        (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+        for c in (v / 255 for v in colour)
+    )
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(one: tuple[int, int, int], other: tuple[int, int, int]) -> float:
+    high, low = sorted((_luminance(one), _luminance(other)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def backdrop(background_png: bytes, box: Box, frame_width: int) -> tuple[int, int, int]:
+    """Average colour of the scene behind the caption (the background layer may be larger)."""
+    with Image.open(io.BytesIO(background_png)) as image:
+        scale = image.width / frame_width
+        area = (
+            box.x * scale,
+            box.y * scale,
+            (box.x + box.width) * scale,
+            (box.y + box.height) * scale,
+        )
+        small = image.convert("RGB").crop(area).resize((1, 1), Image.Resampling.BOX)
+    red, green, blue = small.tobytes()[:3]
+    return red, green, blue
+
+
+def caption_png(
+    text: str, box: Box, brand: Brand, behind: tuple[int, int, int] | None = None
+) -> bytes:
     """Transparent PNG of exactly the paragraph's box, text in the paragraph's own colour and one
-    word in the brand accent."""
+    word in the brand accent, unless the accent would not be readable on what is `behind`."""
     words = text.split()
     mark = highlight_index(words)
+    if behind is not None and contrast(_rgb(brand.accent), behind) < 3:
+        mark = None
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
     size = max(MIN_SIZE, round(box.size * GROWTH))
     while True:

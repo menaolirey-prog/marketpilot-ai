@@ -61,7 +61,7 @@ export function ReelVoice({ value, onChange }: { value: ReelAudio; onChange: (v:
           {current ? (
             <p className="muted small">
               Licencia de la voz: <a href={current.licence_url} target="_blank" rel="noreferrer noopener">{current.licence}</a> (uso comercial permitido según su ficha oficial).
-              Motor: {catalog.engine}. Se lee el texto aprobado; la dirección web se pronuncia como dominio. Escucha la muestra: la naturalidad la decides tú.
+              Motor: {current.engine_detail}. Idioma: {current.locale}. Naturalidad: pendiente de tu evaluación. Se lee el texto aprobado; la dirección web se pronuncia como dominio. Escucha la muestra: la naturalidad la decides tú.
             </p>
           ) : null}
         </>

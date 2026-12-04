@@ -29,7 +29,7 @@ COPY --from=builder /app/.venv /app/.venv
 # Voz en off local: intérprete SEPARADO (Piper, GPL-3.0, proceso aparte) y tres voces con licencia
 # comercial leída de sus fichas oficiales. Los modelos se verifican por checksum. Sin servicios externos.
 COPY docker/install_voices.py /tmp/install_voices.py
-RUN python -m venv /opt/voice && /opt/voice/bin/pip install --no-cache-dir piper-tts==1.8.0  && mkdir -p /opt/voice/models && python /tmp/install_voices.py && rm /tmp/install_voices.py
+RUN python -m venv /opt/voice && /opt/voice/bin/pip install --no-cache-dir piper-tts==1.8.0 kokoro-onnx==0.6.1  && mkdir -p /opt/voice/models && python /tmp/install_voices.py && rm /tmp/install_voices.py
 # Chromium sin interfaz para exportar las plantillas a PNG (descarga gratuita, solo al construir).
 RUN playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY alembic.ini ./
