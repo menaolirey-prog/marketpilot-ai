@@ -352,3 +352,6 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .reel-jobs { display: grid; gap: var(--s2); margin: var(--s3) 0; }
 .reel-job { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
 .reel-job progress { width: min(14rem, 100%); accent-color: var(--accent); }
+.social-list { list-style: none; padding: 0; margin: 0 0 var(--s3); display: grid; gap: var(--s2); }
+.social-list li { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; }
+.social-providers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: var(--s3); }

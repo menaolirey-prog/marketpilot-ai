@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { describeError, integrations, type Integration } from "./api";
 import { Loading } from "./components";
 import { useSession } from "./session";
+import { SocialConnections } from "./SocialConnections";
 
 const LEVEL = ["No implementado", "Implementado localmente", "Validado con simulador", "Conectado a la API real", "Verificado con cuenta real", "Habilitado para producción"];
 
@@ -40,6 +41,7 @@ export function IntegrationsView() {
           </article>
         ))}
       </div>
+      <SocialConnections />
       <section className="panel">
         <h3>Lista única de requisitos pendientes ({pending.length})</h3>
         <ol className="small">{pending.map((p) => <li key={p}>{p}</li>)}</ol>

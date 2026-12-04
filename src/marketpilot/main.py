@@ -21,6 +21,7 @@ from marketpilot.api import (
     publications,
     reels,
     sales,
+    social,
     trends,
     v1,
     whatsapp,
@@ -35,6 +36,7 @@ from marketpilot.db.session import create_db_engine
 from marketpilot.llm.registry import PROVIDER_FACTORIES, ProviderFactory
 from marketpilot.llm.secrets import SecretResolver
 from marketpilot.llm.service import LlmService
+from marketpilot.publishing.dispatch import SocialPublisher
 from marketpilot.publishing.worker import Worker
 
 
@@ -86,7 +88,16 @@ def create_app(
                 pool_pre_ping=True,
                 connect_args={"connect_timeout": 5},
             )
-            worker = Worker(scheduler_engine, engine)
+            worker = Worker(
+                scheduler_engine,
+                engine,
+                social=SocialPublisher(
+                    real_enabled=resolved.social_real_publishing,
+                    public_media_base=resolved.public_media_base_url,
+                    graph_version=resolved.meta_graph_version,
+                    linkedin_version=resolved.linkedin_version,
+                ),
+            )
             worker.start()
             reel_worker = ReelWorker(scheduler_engine, engine, reels.produce)
             reel_worker.start()
@@ -143,6 +154,8 @@ def create_app(
     app.include_router(integrations.router)
     app.include_router(analytics.router)
     app.include_router(sales.router)
+    app.include_router(social.router)
+    app.include_router(social.callback)
     return app
 
 

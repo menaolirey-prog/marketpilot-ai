@@ -8,12 +8,14 @@ approved and verified against the authorised knowledge base and that every piece
 import logging
 import threading
 import uuid
-from typing import Protocol
+from typing import Any, Protocol
 
 from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
 
 from marketpilot.db.tenancy import Actor, tenant_transaction
+from marketpilot.publishing.dispatch import SocialPublisher
+from marketpilot.publishing.social import SocialError
 from marketpilot.publishing.verify import approved_piece, render_uses_blocked_photo
 
 logger = logging.getLogger("marketpilot.publishing")
@@ -50,7 +52,8 @@ def due_jobs(scheduler: Engine, limit: int = 20) -> list[tuple[uuid.UUID, uuid.U
         rows = conn.execute(
             text(
                 "SELECT tenant_id, id FROM publications WHERE status = 'programada' "
-                "AND next_attempt_at <= now() ORDER BY next_attempt_at LIMIT :n"
+                "AND next_attempt_at <= now() AND (mode <> 'REAL' OR confirmed_by IS NOT NULL) "
+                "ORDER BY next_attempt_at LIMIT :n"
             ),
             {"n": limit},
         ).all()
@@ -97,15 +100,24 @@ def _blocking_reason(conn: Connection, job: object) -> str | None:
 
 
 def process_job(
-    engine: Engine, tenant_id: uuid.UUID, publication_id: uuid.UUID, publisher: Publisher
+    engine: Engine,
+    tenant_id: uuid.UUID,
+    publication_id: uuid.UUID,
+    publisher: Publisher,
+    social: SocialPublisher | None = None,
 ) -> str | None:
-    """Returns the resulting state, or None if there was nothing to do."""
+    """Returns the resulting state, or None if there was nothing to do.
+
+    DEMO: one transaction (nothing leaves the server). SIMULADOR / REAL: two phases. The row is
+    committed as «enviando» BEFORE the network call; the result is written afterwards. If the process
+    dies in between, the row is moved to «revisar» and never retried automatically."""
     with tenant_transaction(engine, tenant_id, Actor.system()) as conn:
         if conn.execute(text("SELECT paused FROM automation_settings")).scalar_one_or_none():
             return None
         job = conn.execute(
             text(
-                "SELECT id, campaign_id, artifact_id, render_id, piece_ref, channel, attempts, scheduled_by "
+                "SELECT id, campaign_id, artifact_id, render_id, piece_ref, channel, attempts, scheduled_by, "
+                "mode, connection_id, confirmed_by "
                 "FROM publications WHERE id = :i AND status = 'programada' AND next_attempt_at <= now() "
                 "FOR UPDATE SKIP LOCKED"
             ),
@@ -121,35 +133,124 @@ def process_job(
                 {"e": reason, "i": job.id},
             )
             return "fallida"
+        if job.mode == "DEMO":
+            try:
+                reference = publisher.publish(idempotency_key=str(job.id), channel=job.channel)
+            except TransientPublishError as exc:
+                return _retry_or_fail(conn, job, exc.code)
+            _published(conn, job.id, reference)
+            return "publicada"
+        sender = social or SocialPublisher()
         try:
-            reference = publisher.publish(idempotency_key=str(job.id), channel=job.channel)
-        except TransientPublishError as exc:
-            attempts = job.attempts + 1
-            state = "fallida" if attempts >= MAX_ATTEMPTS else "programada"
-            wait = RETRY_SECONDS[min(attempts, len(RETRY_SECONDS)) - 1]
+            outgoing = sender.prepare(conn, tenant_id, job)
+        except SocialError as exc:
             conn.execute(
-                text(
-                    "UPDATE publications SET status = :s, attempts = :a, last_error = :e, "
-                    "next_attempt_at = now() + make_interval(secs => :w) WHERE id = :i"
-                ),
-                {"s": state, "a": attempts, "e": exc.code[:80], "w": wait, "i": job.id},
+                text("UPDATE publications SET status = 'fallida', last_error = :e WHERE id = :i"),
+                {"e": exc.code, "i": job.id},
             )
-            return state
+            return "fallida"
         conn.execute(
             text(
-                "UPDATE publications SET status = 'publicada', external_ref = :x, last_error = NULL, "
-                "published_at = now() WHERE id = :i"
+                "UPDATE publications SET status = 'enviando', attempts = attempts + 1, next_attempt_at = now() WHERE id = :i"
             ),
-            {"x": reference, "i": job.id},
+            {"i": job.id},
         )
-        return "publicada"
+    try:
+        reference = sender.send(outgoing)
+    except SocialError as exc:
+        with tenant_transaction(engine, tenant_id, Actor.system()) as conn:
+            if exc.transient and job.attempts + 1 < MAX_ATTEMPTS:
+                wait = RETRY_SECONDS[min(job.attempts + 1, len(RETRY_SECONDS)) - 1]
+                conn.execute(
+                    text(
+                        "UPDATE publications SET status = 'programada', last_error = :e, "
+                        "next_attempt_at = now() + make_interval(secs => :w) WHERE id = :i"
+                    ),
+                    {"e": exc.code, "w": wait, "i": job.id},
+                )
+                return "programada"
+            conn.execute(
+                text("UPDATE publications SET status = 'fallida', last_error = :e WHERE id = :i"),
+                {"e": exc.code, "i": job.id},
+            )
+            return "fallida"
+    except Exception:  # unknown outcome: the post may exist; a person must check before retrying
+        logger.exception("Resultado desconocido al publicar")
+        with tenant_transaction(engine, tenant_id, Actor.system()) as conn:
+            conn.execute(
+                text(
+                    "UPDATE publications SET status = 'revisar', last_error = 'unknown_outcome' WHERE id = :i"
+                ),
+                {"i": job.id},
+            )
+        return "revisar"
+    with tenant_transaction(engine, tenant_id, Actor.system()) as conn:
+        _published(conn, job.id, reference)
+    return "publicada"
 
 
-def run_once(scheduler: Engine, engine: Engine, publisher: Publisher) -> int:
+def _retry_or_fail(conn: Connection, job: Any, code: str) -> str:
+    attempts = job.attempts + 1
+    state = "fallida" if attempts >= MAX_ATTEMPTS else "programada"
+    wait = RETRY_SECONDS[min(attempts, len(RETRY_SECONDS)) - 1]
+    conn.execute(
+        text(
+            "UPDATE publications SET status = :s, attempts = :a, last_error = :e, "
+            "next_attempt_at = now() + make_interval(secs => :w) WHERE id = :i"
+        ),
+        {"s": state, "a": attempts, "e": code[:80], "w": wait, "i": job.id},
+    )
+    return state
+
+
+def _published(conn: Connection, publication_id: uuid.UUID, reference: str) -> None:
+    conn.execute(
+        text(
+            "UPDATE publications SET status = 'publicada', external_ref = :x, last_error = NULL, "
+            "published_at = now() WHERE id = :i"
+        ),
+        {"x": reference[:200], "i": publication_id},
+    )
+
+
+STALE_SENDING_MINUTES = 10
+
+
+def stale_sending(scheduler: Engine) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    with scheduler.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT tenant_id, id FROM publications WHERE status = 'enviando' "
+                "AND next_attempt_at < now() - make_interval(mins => :m)"
+            ),
+            {"m": STALE_SENDING_MINUTES},
+        ).all()
+    return [(r.tenant_id, r.id) for r in rows]
+
+
+def mark_for_review(engine: Engine, tenant_id: uuid.UUID, publication_id: uuid.UUID) -> None:
+    with tenant_transaction(engine, tenant_id, Actor.system()) as conn:
+        conn.execute(
+            text(
+                "UPDATE publications SET status = 'revisar', last_error = 'interrupted_while_sending' "
+                "WHERE id = :i AND status = 'enviando'"
+            ),
+            {"i": publication_id},
+        )
+
+
+def run_once(
+    scheduler: Engine, engine: Engine, publisher: Publisher, social: SocialPublisher | None = None
+) -> int:
     done = 0
+    for tenant_id, publication_id in stale_sending(scheduler):
+        try:
+            mark_for_review(engine, tenant_id, publication_id)
+        except Exception:
+            logger.exception("No se pudo marcar una publicación interrumpida")
     for tenant_id, publication_id in due_jobs(scheduler):
         try:
-            done += process_job(engine, tenant_id, publication_id, publisher) is not None
+            done += process_job(engine, tenant_id, publication_id, publisher, social) is not None
         except Exception:  # one broken job must not stop the queue; the row stays pending
             logger.exception("Fallo al procesar una publicación")
     return done
@@ -159,9 +260,13 @@ class Worker:
     """A single background thread inside the API process (no extra service to run)."""
 
     def __init__(
-        self, scheduler: Engine, engine: Engine, publisher: Publisher | None = None
+        self,
+        scheduler: Engine,
+        engine: Engine,
+        publisher: Publisher | None = None,
+        social: SocialPublisher | None = None,
     ) -> None:
-        self._args = (scheduler, engine, publisher or DemoPublisher())
+        self._args = (scheduler, engine, publisher or DemoPublisher(), social)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="publication-worker", daemon=True)
 

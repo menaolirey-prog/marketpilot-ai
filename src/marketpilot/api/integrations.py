@@ -11,6 +11,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
+from marketpilot.api import social as social_api
 from marketpilot.api.common import engine_of
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
@@ -58,9 +59,23 @@ def status(request: Request, access: Reader) -> list[dict[str, Any]]:
                 "SELECT count(*) FROM sandbox_conversations WHERE channel = 'whatsapp' AND synthetic"
             )
         ).scalar_one()
-        demo_published = conn.execute(
-            text("SELECT count(*) FROM publications WHERE status = 'publicada'")
-        ).scalar_one()
+        published = {
+            (r.channel, r.mode): r.n
+            for r in conn.execute(
+                text(
+                    "SELECT channel, mode, count(*) AS n FROM publications WHERE status = 'publicada' GROUP BY 1, 2"
+                )
+            )
+        }
+        connections = {
+            (r.provider, r.mode): r.n
+            for r in conn.execute(
+                text(
+                    "SELECT provider, mode, count(*) AS n FROM social_connections WHERE status = 'activa' GROUP BY 1, 2"
+                )
+            )
+        }
+        agenda = conn.execute(text("SELECT count(*) FROM crm_appointments")).scalar_one()
     out: list[dict[str, Any]] = []
 
     groq_policy = settings.llm_providers.get("groq")
@@ -119,14 +134,57 @@ def status(request: Request, access: Reader) -> list[dict[str, Any]]:
                      f"{wa_real} conversaciones reales, {wa_sim} simuladas; respuestas solo en borrador", wa_missing,
                      "conversaciones de servicio gratuitas; las plantillas de marketing tienen tarifa de Meta"))  # fmt: skip
 
-    publish_missing = ["App de Meta con revisión de permisos (pages_manage_posts, instagram_content_publish)",
-                       "Página de Facebook e Instagram profesional vinculadas", "Autorización OAuth desde MarketPilot (pendiente)"]  # fmt: skip
-    out.append(_item("meta_publish", "Publicación en Facebook e Instagram", "probado con simulador" if demo_published else "pendiente de credenciales",
-                     2 if demo_published else 1, f"{demo_published} publicaciones en modo DEMO (nada real)", publish_missing,
-                     "gratuito (API de Meta)"))  # fmt: skip
-    out.append(_item("linkedin", "Publicación en LinkedIn", "pendiente de credenciales", 1, "solo piezas adaptadas; sin adaptador de publicación todavía",
-                     ["App de LinkedIn con producto «Share on LinkedIn» / Community Management", "Página de empresa y permisos w_organization_social"],
-                     "gratuito (API de LinkedIn)"))  # fmt: skip
-    out.append(_item("google_calendar", "Google Calendar (opcional)", "no implementado", 0, "la agenda interna aún no existe",
-                     ["Pendiente de desarrollo antes de pedir credenciales"], "gratuito"))  # fmt: skip
+    for key, name, provider, channels, perms in (
+        ("meta_publish", "Publicación en Facebook e Instagram", "meta", ("facebook", "instagram"),
+         "pages_show_list, pages_manage_posts, pages_read_engagement, instagram_basic, instagram_content_publish, business_management"),
+        ("linkedin", "Publicación en LinkedIn", "linkedin", ("linkedin",),
+         "w_member_social; para página de empresa: w_organization_social y r_organization_admin (Community Management API)"),
+    ):  # fmt: skip
+        sim_posts = sum(published.get((c, "SIMULADOR"), 0) for c in channels)
+        real_posts = sum(published.get((c, "REAL"), 0) for c in channels)
+        demo_posts = sum(published.get((c, "DEMO"), 0) for c in channels)
+        real_conn = connections.get((provider, "real"), 0)
+        missing = social_api.missing_for(settings, provider)
+        if not real_conn:
+            missing.append(f"Revisión de la app por la plataforma con los permisos: {perms}")
+            missing.append(
+                "Una persona administradora autoriza la cuenta con OAuth desde Integraciones"
+            )
+        if provider == "meta" and not settings.public_media_base_url:
+            missing.append(
+                "MARKETPILOT_PUBLIC_MEDIA_BASE_URL: alojamiento HTTPS público para que Instagram descargue las imágenes"
+            )
+        if not settings.social_real_publishing:
+            missing.append(
+                "Activar MARKETPILOT_SOCIAL_REAL_PUBLISHING (interruptor general; apagado)"
+            )
+        level = (
+            5
+            if real_posts and settings.social_real_publishing
+            else 4
+            if real_conn
+            else 2
+            if sim_posts
+            else 1
+        )
+        state = ("operativo" if real_posts else "cuenta conectada" if real_conn else
+                 "probado con simulador" if sim_posts else "pendiente de credenciales")  # fmt: skip
+        evidence = (f"adaptador oficial; {sim_posts} publicaciones en el simulador, {real_posts} reales, "
+                    f"{demo_posts} DEMO; {real_conn} cuentas reales conectadas")  # fmt: skip
+        out.append(
+            _item(
+                key,
+                name,
+                state,
+                level,
+                evidence,
+                missing,
+                f"gratuito (API de {'Meta' if provider == 'meta' else 'LinkedIn'})",
+            )
+        )
+    out.append(_item("agenda", "Agenda interna y archivo .ics", "operativo", 5,
+                     f"{agenda} citas registradas; sin calendarios externos", [], "gratuito (local)", external=False))  # fmt: skip
+    out.append(_item("google_calendar", "Google Calendar (opcional)", "no implementado", 0,
+                     "la agenda interna exporta .ics; la sincronización directa no está construida",
+                     ["Decidir si hace falta: el .ics ya permite añadir citas a cualquier calendario"], "gratuito"))  # fmt: skip
     return out
