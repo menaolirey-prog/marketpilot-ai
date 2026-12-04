@@ -11,6 +11,7 @@ import {
   type RunDetail,
   type RunMode,
 } from "./api";
+import { crm } from "./api";
 import { Loading } from "./components";
 import { useIsDemo } from "./demo";
 import { useSession } from "./session";
@@ -61,6 +62,7 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
   const [open, setOpen] = useState<ConversationDetail | null>(null);
   const [draft, setDraft] = useState("");
   const [operator, setOperator] = useState("");
+  const [crmNote, setCrmNote] = useState("");
 
   const load = useCallback(async () => setItems(await act((s) => agents.conversations(s))), [act]);
   useEffect(() => {
@@ -124,6 +126,8 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
             <h3>
               {open.contact_name} <span className="badge">SINTÉTICO</span> <span className="badge">{open.status}</span>
             </h3>
+            <button type="button" className="btn small" disabled={busy || !open.messages.some((m) => m.role === "cliente")} onClick={() => void act((s) => crm.fromConversation(s, open.id)).then((r) => r && setCrmNote(r.replayed ? "Conversación actualizada en el CRM." : "Contacto y oportunidad creados en el CRM (simulados)."))}>Registrar en CRM</button>
+            {crmNote ? <p className="notice notice-info" role="status">{crmNote}</p> : null}
             {open.handoff_reason ? <p className="notice notice-info">Derivada a una persona (motivo: {open.handoff_reason}). El agente no responde hasta que un operador la devuelva.</p> : null}
             <ol className="chat">
               {open.messages.map((m) => (

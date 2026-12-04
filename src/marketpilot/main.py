@@ -11,13 +11,17 @@ from marketpilot.api import (
     agents,
     campaigns,
     creative,
+    crm,
     health,
     images,
+    integrations,
     kb,
     llm,
     publications,
     reels,
+    trends,
     v1,
+    whatsapp,
 )
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
@@ -82,6 +86,7 @@ def create_app(
             worker = Worker(scheduler_engine, engine)
             worker.start()
         app.state.publication_worker = worker
+        app.state.scheduler_engine = scheduler_engine
         try:
             yield
         finally:
@@ -123,6 +128,11 @@ def create_app(
     app.include_router(reels.router)
     app.include_router(publications.router)
     app.include_router(images.router)
+    app.include_router(trends.router)
+    app.include_router(crm.router)
+    app.include_router(whatsapp.router)
+    app.include_router(whatsapp.webhook)
+    app.include_router(integrations.router)
     return app
 
 

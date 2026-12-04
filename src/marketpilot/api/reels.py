@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import asdict
+from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -16,6 +17,7 @@ from marketpilot.api.creative import _file
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
+from marketpilot.campaigns.service import CampaignService
 from marketpilot.creative import art_direction, motion, reel, voice
 from marketpilot.creative import captions as captions_module
 from marketpilot.creative import html_render as H
@@ -33,7 +35,10 @@ _STATUS = {"renderer_busy": 429, "html_renderer_not_built": 503, "insufficient_m
 
 class VoiceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    voice_id: Literal["es_MX-claude-high", "es_ES-davefx-medium", "es_MX-ald-medium"]
+    voice_id: Literal[
+        "es_MX-claude-high", "es_ES-davefx-medium", "es_MX-ald-medium",
+        "kokoro-ef_dora", "kokoro-em_alex", "kokoro-em_santa",
+    ]  # fmt: skip
     speed: Annotated[float, Field(ge=voice.MIN_SPEED, le=voice.MAX_SPEED)] = 1.0
 
 
@@ -41,13 +46,32 @@ class ReelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_render_id: uuid.UUID
     voice: VoiceIn | None = None  # narration of the approved text; without it the reel is silent
+    script: list[Annotated[str, Field(min_length=3, max_length=400)]] | None = Field(
+        default=None, min_length=2, max_length=10
+    )  # spoken text per scene; verified against the authorised information like any content
     captions: bool = True  # the body paragraph becomes a synchronised caption
 
 
 def _voice_key(body: ReelIn) -> str:
-    return (
-        f"{body.voice.voice_id}|{body.voice.speed:.2f}|{int(body.captions)}" if body.voice else ""
+    if body.voice is None:
+        return ""
+    key = f"{body.voice.voice_id}|{body.voice.speed:.2f}|{int(body.captions)}"
+    if body.script:
+        key += "|" + hashlib.sha256("\n".join(body.script).encode()).hexdigest()[:12]
+    return key
+
+
+def _script_verified(conn: Any, artifact: Any, piece_ref: str, script: list[str]) -> bool:
+    """The spoken text passes the same deterministic claim check as written content."""
+    pieces = [p for p in artifact.body["pieces"] if p["id"] == piece_ref]
+    body = {**artifact.body, "pieces": [{**p, "body": "\n".join(script)} for p in pieces]}
+    spoken = SimpleNamespace(
+        id=artifact.id,
+        body=body,
+        campaign_id=artifact.campaign_id,
+        kb_snapshot_no=artifact.kb_snapshot_no,
     )
+    return CampaignService._verify_artifact(conn, spoken).passed
 
 
 def _existing(
@@ -142,6 +166,13 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             artifact_pieces = artifact.body["pieces"]
             if artifact.id != first.artifact_id:
                 raise fail(409, "content_changed")
+            if body.script is not None:
+                if body.voice is None:
+                    raise fail(422, "script_needs_voice")
+                if len(body.script) != len(slides):
+                    raise fail(422, "script_scene_count")
+                if not _script_verified(conn, artifact, first.piece_ref, body.script):
+                    raise fail(422, "script_not_verified")
         existing = _existing(request, access, body.source_render_id, _voice_key(body))
         if existing:
             return existing
@@ -181,6 +212,7 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                         [box is not None for box in boxes],
                         body.voice.voice_id,
                         body.voice.speed,
+                        script=body.script,
                     )
                     unspoken = [
                         i for i, (box, scene) in enumerate(zip(boxes, narration.scenes, strict=True))
@@ -195,11 +227,12 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                             boxes[i] = None
                     overlays = [
                         [
-                            (captions_module.caption_png(line.shown, box, brand), line.start, line.start + line.seconds + 0.1)
+                            (captions_module.caption_png(line.shown, box, brand, behind), line.start, line.start + line.seconds)
                             for line in scene.lines
+                            for behind in [captions_module.backdrop(layer[0], box, reel.WIDTH) if box is not None else None]
                             if line.caption and box is not None
                         ]
-                        for scene, box in zip(narration.scenes, boxes, strict=True)
+                        for scene, box, layer in zip(narration.scenes, boxes, scene_layers, strict=True)
                     ]  # fmt: skip
                     sound = motion.Soundtrack(narration, overlays, boxes)
                     narration_json = _narration_json(narration)
@@ -260,8 +293,9 @@ def list_reels(campaign_id: uuid.UUID, request: Request, access: Reader) -> list
             text(
                 "SELECT id, source_render_id, width, height, duration_ms, storyboard, sha256, status, "
                 "created_by, approved_by, created_at, engine_version, has_audio, voice_key, narration, "
-                "octet_length(mp4) AS bytes FROM creative_reels "
-                "WHERE campaign_id = :c ORDER BY created_at"
+                "octet_length(mp4) AS bytes, "
+                "(SELECT e.reason FROM reel_discards e WHERE e.reel_id = creative_reels.id) AS discarded_reason "
+                "FROM creative_reels WHERE campaign_id = :c ORDER BY created_at"
             ),
             {"c": campaign_id},
         )
@@ -287,6 +321,10 @@ def approve_reel(reel_id: uuid.UUID, request: Request, access: Approver) -> dict
             raise fail(403, "author_cannot_approve")
         if row.status != "borrador":
             raise fail(409, "invalid_status")
+        if conn.execute(
+            text("SELECT 1 FROM reel_discards WHERE reel_id = :i"), {"i": reel_id}
+        ).first():
+            raise fail(409, "reel_discarded")
         ref = conn.execute(
             text("SELECT piece_ref FROM creative_pieces WHERE render_id = :r LIMIT 1"),
             {"r": row.source_render_id},
@@ -300,6 +338,33 @@ def approve_reel(reel_id: uuid.UUID, request: Request, access: Approver) -> dict
         )
         audit(conn, access, request, "creative.reel_approved", "creative_reel", reel_id)
     return {"reel_id": reel_id, "status": "aprobado"}
+
+
+class DiscardIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Annotated[str, Field(min_length=3, max_length=300)]
+
+
+@router.post("/reels/{reel_id}/discard")
+def discard_reel(
+    reel_id: uuid.UUID, body: DiscardIn, request: Request, access: Writer
+) -> dict[str, Any]:
+    """Marks a reel as discarded for good. The file and its history stay; it can never be approved."""
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        if not conn.execute(
+            text("SELECT 1 FROM creative_reels WHERE id = :i FOR UPDATE"), {"i": reel_id}
+        ).first():
+            raise fail(404, "reel_not_found")
+        inserted = conn.execute(
+            text(
+                "INSERT INTO reel_discards (tenant_id, reel_id, reason, actor) VALUES (:t, :i, :r, :u) "
+                "ON CONFLICT DO NOTHING RETURNING reel_id"
+            ),
+            {"t": access.tenant_id, "i": reel_id, "r": body.reason, "u": access.principal.user_id},
+        ).first()
+        if inserted:
+            audit(conn, access, request, "creative.reel_discarded", "creative_reel", reel_id)
+    return {"reel_id": reel_id, "discarded": True}
 
 
 @router.get("/reels/{reel_id}/download")
@@ -317,7 +382,7 @@ def _narration_json(narration: voice.Narration) -> dict[str, Any]:
     chosen = voice.VOICES[narration.voice]
     return {
         "voice": chosen.id, "speed": narration.speed, "trimmed": narration.trimmed,
-        "licence": chosen.licence, "licence_url": chosen.licence_url, "engine": voice.ENGINE_LICENCE,
+        "licence": chosen.licence, "licence_url": chosen.licence_url, "engine": voice.ENGINES[chosen.engine],
         "scenes": [
             {"seconds": round(scene.seconds, 2),
              "lines": [{"text": ln.text, "caption": ln.caption, "start": round(ln.start, 2),
@@ -331,12 +396,13 @@ def _narration_json(narration: voice.Narration) -> dict[str, Any]:
 def list_voices(request: Request, access: Reader) -> dict[str, Any]:
     """Voices that can narrate a reel, with the licence read from their official model cards."""
     return {
-        "engine": voice.ENGINE_LICENCE,
+        "engine": " · ".join(voice.ENGINES.values()),
         "min_speed": voice.MIN_SPEED,
         "max_speed": voice.MAX_SPEED,
         "voices": [
             {
                 **asdict(v),
+                "engine_detail": voice.ENGINES[v.engine],
                 "installed": voice.installed(v.id),
                 "default": v.id == voice.DEFAULT_VOICE,
             }
@@ -358,7 +424,7 @@ def preview_voice(voice_id: str, request: Request, access: Writer, speed: float 
             (wav,) = voice.synthesize(
                 voice_id,
                 [
-                    "Antes de elegir herramienta, elija la tarea. Cinco pasos para identificar oportunidades."
+                    "Antes de elegir una herramienta, elija la tarea. Lo repetitivo se esconde en la rutina."
                 ],
                 speed,
             )

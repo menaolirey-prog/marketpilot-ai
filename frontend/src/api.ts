@@ -515,6 +515,29 @@ const MESSAGES: Record<string, string> = {
   voice_timeout: "La voz tardó demasiado; inténtalo de nuevo.",
   voice_failed: "No se pudo generar la voz.",
   voice_needs_motion_template: "La voz requiere una plantilla con movimiento (Dirección de arte).",
+  reel_discarded: "Ese reel está descartado: no se puede aprobar ni publicar.",
+  script_scene_count: "El guion debe tener un bloque por lámina.",
+  script_needs_voice: "El guion necesita una voz.",
+  script_not_verified: "El guion contiene algo que la información autorizada no respalda.",
+  feed_url_invalid: "La dirección debe ser https, pública y sin credenciales.",
+  feed_host_not_public: "Esa dirección no es pública: no se consulta.",
+  feed_host_not_found: "No se encontró ese sitio.",
+  feed_exists: "Esa fuente ya está registrada.",
+  feed_limit: "Se alcanzó el máximo de fuentes.",
+  opportunity_not_found: "Esa oportunidad ya no está disponible.",
+  contact_conflict: "Ya existe un contacto con ese teléfono o correo.",
+  contact_duplicate: "Otro contacto ya usa ese teléfono o correo.",
+  contact_not_found: "Ese contacto no existe.",
+  opportunity_closed: "La oportunidad ya está cerrada.",
+  lost_reason_required: "Indica el motivo de pérdida.",
+  followup_needs_date: "El seguimiento necesita fecha.",
+  followup_not_pending: "Ese seguimiento ya estaba hecho.",
+  conversation_without_messages: "La conversación todavía no tiene mensajes del cliente.",
+  value_needs_currency: "El valor necesita moneda.",
+  whatsapp_number_taken: "Ese número ya está conectado a otra empresa.",
+  whatsapp_account_missing: "Primero guarda el número de WhatsApp (Phone Number ID).",
+  whatsapp_not_configured: "Falta configurar WhatsApp en el servidor.",
+  conversation_not_open: "La conversación no está abierta.",
   voice_not_found: "Esa voz no existe.",
   template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
@@ -670,12 +693,12 @@ export type CreativePiece = {
 };
 export type Reel = {
   id: string; source_render_id: string; duration_ms: number; status: string; created_by: string; engine_version: number; current_engine: boolean;
-  has_audio?: boolean; voice_key?: string;
+  has_audio?: boolean; voice_key?: string; discarded_reason?: string | null;
   narration?: { voice?: string; speed?: number; trimmed?: boolean; licence?: string; scenes?: { seconds: number; lines: { text: string; caption: boolean; start: number; seconds: number }[] }[] };
 };
 export type VoiceCatalog = {
   engine: string; min_speed: number; max_speed: number;
-  voices: { id: string; label: string; locale: string; quality: string; licence: string; licence_url: string; installed: boolean; default: boolean }[];
+  voices: { id: string; label: string; locale: string; quality: string; licence: string; licence_url: string; engine: string; engine_detail: string; installed: boolean; default: boolean }[];
 };
 
 async function requestBlob(path: string, session: Session): Promise<Blob> {
@@ -756,10 +779,11 @@ export const creative = {
     requestPreview("/v1/creative/renders/preview", s, body),
   approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),
   reels: (s: Session, campaign: string) => request<Reel[]>("GET", `/v1/creative/campaigns/${campaign}/reels`, s),
-  createReel: (s: Session, source_render_id: string, audio: { voice_id: string; speed: number; captions: boolean } | null = null) =>
-    request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, audio ? { source_render_id, voice: { voice_id: audio.voice_id, speed: audio.speed }, captions: audio.captions } : { source_render_id }),
+  createReel: (s: Session, source_render_id: string, audio: { voice_id: string; speed: number; captions: boolean; script?: string[] | null } | null = null) =>
+    request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, audio ? { source_render_id, voice: { voice_id: audio.voice_id, speed: audio.speed }, captions: audio.captions, script: audio.script ?? null } : { source_render_id }),
   voices: (s: Session) => request<VoiceCatalog>("GET", "/v1/creative/reels/voices", s),
   voiceSample: (s: Session, id: string, speed: number) => requestPreview(`/v1/creative/reels/voices/${id}/preview?speed=${speed}`, s, {}),
+  discardReel: (s: Session, id: string, reason: string) => request<unknown>("POST", `/v1/creative/reels/${id}/discard`, s, { reason }),
   approveReel: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/reels/${id}/approve`, s),
   photos: (s: Session) => request<BrandPhoto[]>("GET", "/v1/creative/photos", s),
   uploadPhoto: (s: Session, body: PhotoBody) =>
@@ -769,4 +793,74 @@ export const creative = {
   pieceFile: (s: Session, id: string) => requestBlob(`/v1/creative/pieces/${id}/download`, s),
   renderZip: (s: Session, id: string) => requestBlob(`/v1/creative/renders/${id}/zip`, s),
   reelFile: (s: Session, id: string) => requestBlob(`/v1/creative/reels/${id}/download`, s),
+};
+
+export type TrendFeed = { id: string; title: string; url: string; active: boolean; every_hours: number; last_status: string | null; last_new: number | null; last_at: string | null; items: number };
+export type Opportunity = {
+  key: string; topic: string; signal: string; confidence: string; relevance: string; items: number; domains: string[]; services: string[];
+  justification: string; hook: string; formats: string[]; channels: string[];
+  evidence: { title: string; url: string; summary: string; published_at: string; fetched_at: string; source: string }[];
+};
+export type Critique = {
+  remarks: { reader: string; piece: string; detail: string }[];
+  pieces: { id: string; channel: string; hooks: { text: string; score: number; reason: string; source: string }[]; reel_script: string[] }[];
+};
+export const trends = {
+  feeds: (s: Session) => request<TrendFeed[]>("GET", "/v1/trends/feeds", s),
+  addFeed: (s: Session, title: string, url: string, every_hours: number) => request<{ id: string }>("POST", "/v1/trends/feeds", s, { title, url, every_hours }),
+  updateFeed: (s: Session, id: string, active: boolean, every_hours: number) => request<unknown>("POST", `/v1/trends/feeds/${id}`, s, { active, every_hours }),
+  refresh: (s: Session) => request<{ checked: number; results: { feed: string; status: string; new_items: number }[] }>("POST", "/v1/trends/refresh", s),
+  opportunities: (s: Session) => request<Opportunity[]>("GET", "/v1/trends/opportunities", s),
+  draft: (s: Session, key: string) => request<{ campaign_id: string; replayed: boolean }>("POST", "/v1/trends/drafts", s, { key }),
+  critique: (s: Session, campaign: string) => request<Critique>("GET", `/v1/trends/campaigns/${campaign}/critique`, s),
+};
+
+export type Assessment = { score: number; level: string; intents: string[]; points: { points: number; reason: string }[]; next_step: string };
+export type CrmOpportunity = {
+  id: string; contact_id: string; title: string; stage: string; offer: string; value_amount: string | null; value_currency: string | null;
+  lost_reason: string | null; synthetic: boolean; created_at: string; updated_at: string; contact_name?: string; assessment: Assessment;
+};
+export type CrmContact = {
+  id: string; name: string; email: string | null; phone: string | null; organization: string; source: string; consent: string; synthetic: boolean;
+  opportunities: CrmOpportunity[];
+  activities: { id: string; opportunity_id: string | null; kind: string; body: string; due_at: string | null; created_at: string }[];
+  pending_followups: { id: string; body: string; due_at: string; opportunity_id: string | null }[];
+  conversation: { role: string; body: string; created_at: string }[];
+};
+export type CrmPipeline = {
+  stages: string[]; opportunities: (CrmOpportunity & { contact_name: string })[];
+  totals: Record<string, { count: number; value: Record<string, string> }>;
+  followups: { id: string; contact_id: string; contact_name: string; body: string; due_at: string }[];
+};
+export const crm = {
+  pipeline: (s: Session) => request<CrmPipeline>("GET", "/v1/crm/pipeline", s),
+  contact: (s: Session, id: string) => request<CrmContact>("GET", `/v1/crm/contacts/${id}`, s),
+  createContact: (s: Session, body: { name: string; email: string | null; phone: string | null; organization: string; consent: "desconocido" | "otorgado" | "rechazado" }) =>
+    request<{ id: string; duplicate: boolean }>("POST", "/v1/crm/contacts", s, body),
+  createOpportunity: (s: Session, body: { contact_id: string; title: string }) => request<{ id: string; duplicate: boolean }>("POST", "/v1/crm/opportunities", s, body),
+  stage: (s: Session, id: string, stage: string, lost_reason: string | null) => request<unknown>("POST", `/v1/crm/opportunities/${id}/stage`, s, { stage, lost_reason }),
+  addActivity: (s: Session, body: { contact_id: string; opportunity_id: string | null; kind: string; body: string; due_at?: string | null; ref_id?: string }) =>
+    request<{ id: string }>("POST", "/v1/crm/activities", s, body),
+  fromConversation: (s: Session, id: string) => request<{ contact_id: string; opportunity_id: string; replayed: boolean }>("POST", `/v1/crm/from-conversation/${id}`, s),
+};
+
+export type WaStatus = {
+  server_configured: boolean; webhook_path: string; sending: string;
+  account: { phone_number_id: string; display_phone: string; mode: string; active: boolean; updated_at: string } | null;
+};
+export type WaInbox = {
+  id: string; contact_name: string; wa_id: string; status: string; handoff_reason: string | null; synthetic: boolean;
+  last_inbound_at: string | null; updated_at: string; last_message: string | null; contact_id: string | null; intents: string[]; window_open: boolean;
+};
+export const whatsapp = {
+  status: (s: Session) => request<WaStatus>("GET", "/v1/whatsapp/status", s),
+  saveAccount: (s: Session, phone_number_id: string, display_phone: string) => request<unknown>("POST", "/v1/whatsapp/account", s, { phone_number_id, display_phone }),
+  simulate: (s: Session, wa_id: string, name: string, body: string) => request<{ received: number; stored: number }>("POST", "/v1/whatsapp/simulate", s, { wa_id, name, body }),
+  inbox: (s: Session) => request<WaInbox[]>("GET", "/v1/whatsapp/inbox", s),
+  draft: (s: Session, id: string) => request<{ run_id: string; status: string; error_code: string | null }>("POST", `/v1/whatsapp/conversations/${id}/draft`, s),
+};
+
+export type Integration = { key: string; name: string; state: string; level: number; evidence: string; missing: string[]; cost: string; external: boolean };
+export const integrations = {
+  status: (s: Session) => request<Integration[]>("GET", "/v1/integrations", s),
 };

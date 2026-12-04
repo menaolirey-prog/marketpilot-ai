@@ -107,7 +107,7 @@ def test_invalid_json_reports_a_schema_diagnostic_without_text() -> None:
 def test_prompts_carry_the_length_rules_dropped_from_the_strict_schema() -> None:
     for module in (strategy, content):
         assert "160 caracteres" in module.SYSTEM and "600 caracteres" in module.SYSTEM
-    assert strategy.PROMPT_VERSION == "strategy@4" and content.PROMPT_VERSION == "content@4"
+    assert strategy.PROMPT_VERSION == "strategy@4" and content.PROMPT_VERSION == "content@5"
 
 
 def test_property_names_that_look_like_keywords_are_kept() -> None:
