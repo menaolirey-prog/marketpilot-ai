@@ -14,6 +14,7 @@ from marketpilot.api import (
     crm,
     health,
     images,
+    integrations,
     kb,
     llm,
     publications,
@@ -131,6 +132,7 @@ def create_app(
     app.include_router(crm.router)
     app.include_router(whatsapp.router)
     app.include_router(whatsapp.webhook)
+    app.include_router(integrations.router)
     return app
 
 

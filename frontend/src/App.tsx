@@ -13,6 +13,7 @@ import { SessionProvider, useSession } from "./session";
 import { StudioView } from "./Studio";
 import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
 import { CrmView } from "./Crm";
+import { IntegrationsView } from "./Integrations";
 import { TrendsView } from "./Trends";
 import { WhatsAppView } from "./WhatsApp";
 import type { View } from "./views";
@@ -30,6 +31,7 @@ const NAV: [View, string, string, string[] | null][] = [
   ["catalog", "Productos y servicios", "catalog", null],
   ["approvals", "Aprobaciones", "approvals", ["owner", "approver"]],
   ["members", "Equipo", "team", ["owner", "admin"]],
+  ["integrations", "Integraciones", "integrations", null],
   ["settings", "Configuración", "settings", null],
 ];
 const COLLAPSE_KEY = "mp.sidebar";
@@ -100,6 +102,8 @@ function Page({ view, onNavigate }: { view: View; onNavigate: (v: View) => void 
       return <ApprovalsView />;
     case "members":
       return <MembersView />;
+    case "integrations":
+      return <IntegrationsView />;
     case "settings":
       return <SettingsView onOpenMembers={() => onNavigate("members")} />;
   }

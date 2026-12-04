@@ -99,7 +99,7 @@ def test_webhook_fails_closed_then_routes_by_number_stores_once_and_feeds_the_cr
 
     def admin_call(who: str, tenant: Any) -> int:
         body = {"phone_number_id": PHONE_ID}
-        return call("POST", "/v1/whatsapp/account", who, tenant, json=body).status_code
+        return int(call("POST", "/v1/whatsapp/account", who, tenant, json=body).status_code)
 
     try:
         ok = {"hub.mode": "subscribe", "hub.verify_token": "verifica", "hub.challenge": "1234"}
@@ -144,5 +144,15 @@ def test_webhook_fails_closed_then_routes_by_number_stores_once_and_feeds_the_cr
     assert call("GET", "/v1/whatsapp/inbox", "other2", world.t2).json() == []
     missing = call("POST", "/v1/whatsapp/simulate", "other2", world.t2, json=sim)
     assert detail(missing) == "whatsapp_account_missing"
+    state = {i["key"]: i for i in call("GET", "/v1/integrations", "viewer1", world.t1).json()}
+    assert state["whatsapp"]["level"] == 4 and "deshabilitado" in " ".join(
+        state["whatsapp"]["missing"]
+    )
+    assert state["linkedin"]["level"] == 1 and state["google_calendar"]["level"] == 0
+    assert all(
+        "token" not in str(v).lower() or k == "missing"
+        for i in state.values()
+        for k, v in i.items()
+    )
     with admin.connect() as conn:
         assert audit_all(conn) == []

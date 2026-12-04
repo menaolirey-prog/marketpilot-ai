@@ -859,3 +859,8 @@ export const whatsapp = {
   inbox: (s: Session) => request<WaInbox[]>("GET", "/v1/whatsapp/inbox", s),
   draft: (s: Session, id: string) => request<{ run_id: string; status: string; error_code: string | null }>("POST", `/v1/whatsapp/conversations/${id}/draft`, s),
 };
+
+export type Integration = { key: string; name: string; state: string; level: number; evidence: string; missing: string[]; cost: string; external: boolean };
+export const integrations = {
+  status: (s: Session) => request<Integration[]>("GET", "/v1/integrations", s),
+};

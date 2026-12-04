@@ -314,3 +314,4 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .crm-opportunity { border-top: 1px solid var(--border); padding-top: var(--s3); margin-top: var(--s3); }
 .wa-inbox { list-style: none; padding: 0; display: grid; gap: var(--s3); }
 .wa-inbox li { border-bottom: 1px solid var(--border); padding-bottom: var(--s2); }
+.integrations { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--s4); margin-bottom: var(--s5); }
