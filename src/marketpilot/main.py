@@ -11,6 +11,7 @@ from marketpilot.api import (
     agents,
     campaigns,
     creative,
+    crm,
     health,
     images,
     kb,
@@ -125,6 +126,7 @@ def create_app(
     app.include_router(publications.router)
     app.include_router(images.router)
     app.include_router(trends.router)
+    app.include_router(crm.router)
     return app
 
 

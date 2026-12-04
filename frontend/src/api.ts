@@ -525,6 +525,15 @@ const MESSAGES: Record<string, string> = {
   feed_exists: "Esa fuente ya está registrada.",
   feed_limit: "Se alcanzó el máximo de fuentes.",
   opportunity_not_found: "Esa oportunidad ya no está disponible.",
+  contact_conflict: "Ya existe un contacto con ese teléfono o correo.",
+  contact_duplicate: "Otro contacto ya usa ese teléfono o correo.",
+  contact_not_found: "Ese contacto no existe.",
+  opportunity_closed: "La oportunidad ya está cerrada.",
+  lost_reason_required: "Indica el motivo de pérdida.",
+  followup_needs_date: "El seguimiento necesita fecha.",
+  followup_not_pending: "Ese seguimiento ya estaba hecho.",
+  conversation_without_messages: "La conversación todavía no tiene mensajes del cliente.",
+  value_needs_currency: "El valor necesita moneda.",
   voice_not_found: "Esa voz no existe.",
   template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
@@ -800,4 +809,33 @@ export const trends = {
   opportunities: (s: Session) => request<Opportunity[]>("GET", "/v1/trends/opportunities", s),
   draft: (s: Session, key: string) => request<{ campaign_id: string; replayed: boolean }>("POST", "/v1/trends/drafts", s, { key }),
   critique: (s: Session, campaign: string) => request<Critique>("GET", `/v1/trends/campaigns/${campaign}/critique`, s),
+};
+
+export type Assessment = { score: number; level: string; intents: string[]; points: { points: number; reason: string }[]; next_step: string };
+export type CrmOpportunity = {
+  id: string; contact_id: string; title: string; stage: string; offer: string; value_amount: string | null; value_currency: string | null;
+  lost_reason: string | null; synthetic: boolean; created_at: string; updated_at: string; contact_name?: string; assessment: Assessment;
+};
+export type CrmContact = {
+  id: string; name: string; email: string | null; phone: string | null; organization: string; source: string; consent: string; synthetic: boolean;
+  opportunities: CrmOpportunity[];
+  activities: { id: string; opportunity_id: string | null; kind: string; body: string; due_at: string | null; created_at: string }[];
+  pending_followups: { id: string; body: string; due_at: string; opportunity_id: string | null }[];
+  conversation: { role: string; body: string; created_at: string }[];
+};
+export type CrmPipeline = {
+  stages: string[]; opportunities: (CrmOpportunity & { contact_name: string })[];
+  totals: Record<string, { count: number; value: Record<string, string> }>;
+  followups: { id: string; contact_id: string; contact_name: string; body: string; due_at: string }[];
+};
+export const crm = {
+  pipeline: (s: Session) => request<CrmPipeline>("GET", "/v1/crm/pipeline", s),
+  contact: (s: Session, id: string) => request<CrmContact>("GET", `/v1/crm/contacts/${id}`, s),
+  createContact: (s: Session, body: { name: string; email: string | null; phone: string | null; organization: string; consent: "desconocido" | "otorgado" | "rechazado" }) =>
+    request<{ id: string; duplicate: boolean }>("POST", "/v1/crm/contacts", s, body),
+  createOpportunity: (s: Session, body: { contact_id: string; title: string }) => request<{ id: string; duplicate: boolean }>("POST", "/v1/crm/opportunities", s, body),
+  stage: (s: Session, id: string, stage: string, lost_reason: string | null) => request<unknown>("POST", `/v1/crm/opportunities/${id}/stage`, s, { stage, lost_reason }),
+  addActivity: (s: Session, body: { contact_id: string; opportunity_id: string | null; kind: string; body: string; due_at?: string | null; ref_id?: string }) =>
+    request<{ id: string }>("POST", "/v1/crm/activities", s, body),
+  fromConversation: (s: Session, id: string) => request<{ contact_id: string; opportunity_id: string; replayed: boolean }>("POST", `/v1/crm/from-conversation/${id}`, s),
 };

@@ -305,3 +305,10 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .proposal-grid figure { margin: 0; padding: 10px; border: 2px solid var(--border, #d0d5dd); border-radius: 12px; }
 .proposal-grid figure.chosen { border-color: var(--accent, #029fc0); }
 .proposal-grid img { width: 100%; height: auto; display: block; border-radius: 6px; }
+
+/* CRM */
+.crm-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--s3); margin-bottom: var(--s5); }
+.crm-column h3 { display: flex; justify-content: space-between; align-items: baseline; margin-top: 0; }
+.crm-cards { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s2); }
+.crm-cards li { border: 1px solid var(--border); border-radius: var(--r); padding: var(--s2) var(--s3); }
+.crm-opportunity { border-top: 1px solid var(--border); padding-top: var(--s3); margin-top: var(--s3); }
