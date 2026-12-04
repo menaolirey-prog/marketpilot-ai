@@ -10,7 +10,7 @@ Actualizado: 2026-12-04. Mantener breve: qué funciona, con qué evidencia, qué
 
 | Módulo | Estado | Evidencia |
 | --- | --- | --- |
-| Multiempresa, roles, RLS, auditoría | Operativo | `tests/test_rls*.py`, `rls_audit.audit_all` en cada prueba de integración |
+| Multiempresa, roles, RLS, auditoría | Operativo | `tests/test_iso_rls.py`, `rls_audit.audit_all` en cada prueba de integración |
 | Base de conocimiento | Operativo | `tests/test_kb_api.py` |
 | Strategy / Content Agent (Groq) | Nivel 4 (CIIA2) | `docs/real-llm-validation.md` |
 | Revisión crítica (5 lectores), ganchos, guion de reel | Operativo, determinista | `agents/critic.py`, `tests/test_trends.py` |
@@ -21,10 +21,10 @@ Actualizado: 2026-12-04. Mantener breve: qué funciona, con qué evidencia, qué
 | Música con licencia | Mezcla probada con audio sintético; falta biblioteca | `motion.mix_command` |
 | Tendencias RSS/Atom (anti-SSRF), oportunidades, borradores | Nivel 3 (fuentes públicas reales) | `tests/test_trends.py`; 8 fuentes en CIIA2 |
 | CRM: contactos sin duplicados, embudo, historial, seguimientos, puntuación explicable | Operativo | `tests/test_crm.py` |
-| Bandeja WhatsApp | Solo sandbox sintético; falta pasarela Cloud API | `api/agents.py` |
+| WhatsApp Cloud API: webhook firmado (falla cerrado), enrutado por número, dedup, simulador contractual, borradores con IA, enlace al CRM | Nivel 2 (simulador); envío deshabilitado | `tests/test_whatsapp.py` |
 | Calendario y publicación | DEMO (sin cuentas reales) | `tests/test_publications.py` |
 | Analítica comercial | Pendiente | — |
-| Integraciones y activación | Pendiente | — |
+| Integraciones y activación (estado real, niveles 0–5, lista única de requisitos) | Operativo | `api/integrations.py` |
 
 ## Bloqueos externos (no son defectos de código)
 
@@ -40,10 +40,11 @@ Actualizado: 2026-12-04. Mantener breve: qué funciona, con qué evidencia, qué
 
 ## Siguiente incremento
 
-1. Pasarela WhatsApp Cloud API: webhook con firma `X-Hub-Signature-256`, deduplicación, modo borrador, simulador contractual.
-2. Pantalla «Integraciones y activación» con estado real de cada conector.
-3. Analítica comercial (embudo, conversión, seguimientos, campañas) con datos observados vs simulados.
-4. Biblioteca de música con licencia; reels en segundo plano.
+1. Analítica comercial: embudo, conversión entre etapas, valor del pipeline, seguimientos, interacciones WhatsApp; observado vs simulado.
+2. Cotizaciones en PDF versionadas ligadas a oportunidades; agenda interna.
+3. Biblioteca de música con licencia; reels en segundo plano (hoy síncronos, 3–7 min).
+4. Fotografías IA distintas por escena en reels (requiere autorización de lote de Cloudflare).
+5. Adaptadores de publicación Meta/LinkedIn con OAuth (requieren app y permisos).
 
 ## Cómo reanudar
 
