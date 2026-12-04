@@ -39,12 +39,21 @@ jobs:
           version: "0.13.9"
       - name: Instalar FFmpeg (pruebas de reels)
         timeout-minutes: 8
+        # Primero el paquete de Debian; si la réplica de apt no responde, el binario estático de
+        # BtbN/FFmpeg-Builds fijado por versión y SHA-256 (solo para pruebas).
+        env:
+          FFMPEG_TAG: autobuild-2026-12-03-12-48
+          FFMPEG_FILE: ffmpeg-n8.1.4-linux64-gpl-8.1.tar.xz
+          FFMPEG_SHA256: e832b4561680cc0980dbeac8f02c6dcdb5a1a5f97ae8f9ea689df280603bc826 # pragma: allowlist secret
         run: |
-          for i in 1 2 3; do
-            sudo timeout 150 apt-get -o Acquire::Retries=3 update && sudo timeout 300 apt-get install -y --no-install-recommends ffmpeg && break
-            sleep 10
-          done
-          command -v ffmpeg
+          if ! (sudo timeout 120 apt-get -o Acquire::Retries=2 update && sudo timeout 180 apt-get install -y --no-install-recommends ffmpeg); then
+            curl -fsSL --retry 3 -o /tmp/ffmpeg.tar.xz "https://github.com/BtbN/FFmpeg-Builds/releases/download/$FFMPEG_TAG/$FFMPEG_FILE"
+            echo "$FFMPEG_SHA256  /tmp/ffmpeg.tar.xz" | sha256sum -c -
+            sudo tar -xJf /tmp/ffmpeg.tar.xz -C /opt
+            sudo ln -sf /opt/${FFMPEG_FILE%.tar.xz}/bin/ffmpeg /usr/local/bin/ffmpeg
+            sudo ln -sf /opt/${FFMPEG_FILE%.tar.xz}/bin/ffprobe /usr/local/bin/ffprobe
+          fi
+          ffmpeg -version | head -1
       - name: Instalar dependencias (lockfile estricto)
         run: uv sync --locked
       - name: Plantillas de piezas (paquete React y Chromium sin interfaz)
