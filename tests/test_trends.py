@@ -50,7 +50,7 @@ def test_addresses_that_are_not_plain_https_are_refused(url: str) -> None:
 @pytest.mark.parametrize(
     "ip",
     ["127.0.0.1", "10.0.0.5", "172.18.0.3", "192.168.1.1", "169.254.169.254", "::1", "fd00::1",
-     "::ffff:10.0.0.1", "0.0.0.0",  # noqa: S104 "100.64.0.1", "224.0.0.1"],
+     "::ffff:10.0.0.1", "0.0.0.0", "100.64.0.1", "224.0.0.1"],  # noqa: S104
 )  # fmt: skip
 def test_hosts_that_resolve_to_anything_internal_are_refused(ip: str) -> None:
     with pytest.raises(feeds.FeedError, match="feed_host_not_public"):
