@@ -17,6 +17,7 @@ from marketpilot.api import (
     llm,
     publications,
     reels,
+    trends,
     v1,
 )
 from marketpilot.api.ratelimit import AgentLimiter
@@ -123,6 +124,7 @@ def create_app(
     app.include_router(reels.router)
     app.include_router(publications.router)
     app.include_router(images.router)
+    app.include_router(trends.router)
     return app
 
 

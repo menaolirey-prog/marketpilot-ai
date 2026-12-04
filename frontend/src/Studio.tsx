@@ -512,7 +512,7 @@ export function StudioView() {
                     <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("approve", (s) => creative.approveRender(s, first.render_id), "Piezas aprobadas.")}>Aprobar piezas</button>
                   ) : null}
                   {first.status === "borrador" && mine(first.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
-                  {first.format === "carrusel" && first.status === "aprobado" && canWrite ? <ReelVoice value={audio} onChange={setAudio} /> : null}
+                  {first.format === "carrusel" && first.status === "aprobado" && canWrite ? <ReelVoice value={audio} onChange={setAudio} campaignId={campaignId} pieceRef={first.piece_ref} /> : null}
                   {first.format === "carrusel" && first.status === "aprobado" && (!upToDate || audio) && canWrite ? (
                     <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("reel", (s) => creative.createReel(s, first.render_id, audio), audio ? "Reel con voz listo." : "Reel listo.")}>
                       {busy === "reel" ? "Generando reel…" : own.length ? "Generar reel con el motor nuevo" : "Generar reel MP4"}

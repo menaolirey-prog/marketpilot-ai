@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import asdict
+from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -16,6 +17,7 @@ from marketpilot.api.creative import _file
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
+from marketpilot.campaigns.service import CampaignService
 from marketpilot.creative import art_direction, motion, reel, voice
 from marketpilot.creative import captions as captions_module
 from marketpilot.creative import html_render as H
@@ -44,13 +46,32 @@ class ReelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_render_id: uuid.UUID
     voice: VoiceIn | None = None  # narration of the approved text; without it the reel is silent
+    script: list[Annotated[str, Field(min_length=3, max_length=400)]] | None = Field(
+        default=None, min_length=2, max_length=10
+    )  # spoken text per scene; verified against the authorised information like any content
     captions: bool = True  # the body paragraph becomes a synchronised caption
 
 
 def _voice_key(body: ReelIn) -> str:
-    return (
-        f"{body.voice.voice_id}|{body.voice.speed:.2f}|{int(body.captions)}" if body.voice else ""
+    if body.voice is None:
+        return ""
+    key = f"{body.voice.voice_id}|{body.voice.speed:.2f}|{int(body.captions)}"
+    if body.script:
+        key += "|" + hashlib.sha256("\n".join(body.script).encode()).hexdigest()[:12]
+    return key
+
+
+def _script_verified(conn: Any, artifact: Any, piece_ref: str, script: list[str]) -> bool:
+    """The spoken text passes the same deterministic claim check as written content."""
+    pieces = [p for p in artifact.body["pieces"] if p["id"] == piece_ref]
+    body = {**artifact.body, "pieces": [{**p, "body": "\n".join(script)} for p in pieces]}
+    spoken = SimpleNamespace(
+        id=artifact.id,
+        body=body,
+        campaign_id=artifact.campaign_id,
+        kb_snapshot_no=artifact.kb_snapshot_no,
     )
+    return CampaignService._verify_artifact(conn, spoken).passed
 
 
 def _existing(
@@ -145,6 +166,13 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
             artifact_pieces = artifact.body["pieces"]
             if artifact.id != first.artifact_id:
                 raise fail(409, "content_changed")
+            if body.script is not None:
+                if body.voice is None:
+                    raise fail(422, "script_needs_voice")
+                if len(body.script) != len(slides):
+                    raise fail(422, "script_scene_count")
+                if not _script_verified(conn, artifact, first.piece_ref, body.script):
+                    raise fail(422, "script_not_verified")
         existing = _existing(request, access, body.source_render_id, _voice_key(body))
         if existing:
             return existing
@@ -184,6 +212,7 @@ def create_reel(body: ReelIn, request: Request, access: Writer) -> dict[str, Any
                         [box is not None for box in boxes],
                         body.voice.voice_id,
                         body.voice.speed,
+                        script=body.script,
                     )
                     unspoken = [
                         i for i, (box, scene) in enumerate(zip(boxes, narration.scenes, strict=True))

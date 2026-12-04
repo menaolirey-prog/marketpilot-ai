@@ -18,7 +18,7 @@ from marketpilot.agents.schemas import (
 )
 from marketpilot.llm.base import InvalidOutputError
 
-PROMPT_VERSION = "content@4"
+PROMPT_VERSION = "content@5"
 SCHEMA = provider_schema(ContentBundle)
 CHANNEL_FORMAT = {
     "email": "correo",
@@ -47,6 +47,7 @@ Narrativa de campaña:
 - Un carrusel es una pieza con 5 "slides" en este orden: gancho, problema, posibilidades, evaluacion, cta.
   Una idea por lámina, titular de hasta 70 caracteres y cuerpo de hasta 140. Las demás piezas: "slides": [].
 - "visual_concept" distinto por pieza: flujo_conectado, clasificacion, conversacion, evaluacion o red_modular.
+- Primera línea concreta: pregunta o tensión real, sin frases hechas. CTA con siguiente paso claro.
 - La narrativa no autoriza afirmaciones nuevas: si DATOS_KB no lo respalda, no lo escribas."""
 SYSTEM += "\n" + LENGTH_RULES
 

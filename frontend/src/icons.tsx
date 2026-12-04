@@ -3,6 +3,7 @@ const PATHS: Record<string, string> = {
   dashboard: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
   campaigns: "M4 10v4l11 5V5zM15 9a3 3 0 0 1 0 6M7 15v4h3l-1-3.5",
   studio: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9.5h.01",
+  trends: "M4 18l5-6 4 3 7-9M15 6h5v5M4 21h16",
   calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h3M13 17h3",
   agents: "M9 9h6v6H9zM7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
   company: "M5 20V5h9v15M14 10h5v10M3 20h18M8 9h3M8 13h3",

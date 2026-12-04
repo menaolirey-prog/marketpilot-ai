@@ -516,6 +516,15 @@ const MESSAGES: Record<string, string> = {
   voice_failed: "No se pudo generar la voz.",
   voice_needs_motion_template: "La voz requiere una plantilla con movimiento (Dirección de arte).",
   reel_discarded: "Ese reel está descartado: no se puede aprobar ni publicar.",
+  script_scene_count: "El guion debe tener un bloque por lámina.",
+  script_needs_voice: "El guion necesita una voz.",
+  script_not_verified: "El guion contiene algo que la información autorizada no respalda.",
+  feed_url_invalid: "La dirección debe ser https, pública y sin credenciales.",
+  feed_host_not_public: "Esa dirección no es pública: no se consulta.",
+  feed_host_not_found: "No se encontró ese sitio.",
+  feed_exists: "Esa fuente ya está registrada.",
+  feed_limit: "Se alcanzó el máximo de fuentes.",
+  opportunity_not_found: "Esa oportunidad ya no está disponible.",
   voice_not_found: "Esa voz no existe.",
   template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
@@ -757,8 +766,8 @@ export const creative = {
     requestPreview("/v1/creative/renders/preview", s, body),
   approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),
   reels: (s: Session, campaign: string) => request<Reel[]>("GET", `/v1/creative/campaigns/${campaign}/reels`, s),
-  createReel: (s: Session, source_render_id: string, audio: { voice_id: string; speed: number; captions: boolean } | null = null) =>
-    request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, audio ? { source_render_id, voice: { voice_id: audio.voice_id, speed: audio.speed }, captions: audio.captions } : { source_render_id }),
+  createReel: (s: Session, source_render_id: string, audio: { voice_id: string; speed: number; captions: boolean; script?: string[] | null } | null = null) =>
+    request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, audio ? { source_render_id, voice: { voice_id: audio.voice_id, speed: audio.speed }, captions: audio.captions, script: audio.script ?? null } : { source_render_id }),
   voices: (s: Session) => request<VoiceCatalog>("GET", "/v1/creative/reels/voices", s),
   voiceSample: (s: Session, id: string, speed: number) => requestPreview(`/v1/creative/reels/voices/${id}/preview?speed=${speed}`, s, {}),
   discardReel: (s: Session, id: string, reason: string) => request<unknown>("POST", `/v1/creative/reels/${id}/discard`, s, { reason }),
@@ -771,4 +780,24 @@ export const creative = {
   pieceFile: (s: Session, id: string) => requestBlob(`/v1/creative/pieces/${id}/download`, s),
   renderZip: (s: Session, id: string) => requestBlob(`/v1/creative/renders/${id}/zip`, s),
   reelFile: (s: Session, id: string) => requestBlob(`/v1/creative/reels/${id}/download`, s),
+};
+
+export type TrendFeed = { id: string; title: string; url: string; active: boolean; every_hours: number; last_status: string | null; last_new: number | null; last_at: string | null; items: number };
+export type Opportunity = {
+  key: string; topic: string; signal: string; confidence: string; relevance: string; items: number; domains: string[]; services: string[];
+  justification: string; hook: string; formats: string[]; channels: string[];
+  evidence: { title: string; url: string; summary: string; published_at: string; fetched_at: string; source: string }[];
+};
+export type Critique = {
+  remarks: { reader: string; piece: string; detail: string }[];
+  pieces: { id: string; channel: string; hooks: { text: string; score: number; reason: string; source: string }[]; reel_script: string[] }[];
+};
+export const trends = {
+  feeds: (s: Session) => request<TrendFeed[]>("GET", "/v1/trends/feeds", s),
+  addFeed: (s: Session, title: string, url: string, every_hours: number) => request<{ id: string }>("POST", "/v1/trends/feeds", s, { title, url, every_hours }),
+  updateFeed: (s: Session, id: string, active: boolean, every_hours: number) => request<unknown>("POST", `/v1/trends/feeds/${id}`, s, { active, every_hours }),
+  refresh: (s: Session) => request<{ checked: number; results: { feed: string; status: string; new_items: number }[] }>("POST", "/v1/trends/refresh", s),
+  opportunities: (s: Session) => request<Opportunity[]>("GET", "/v1/trends/opportunities", s),
+  draft: (s: Session, key: string) => request<{ campaign_id: string; replayed: boolean }>("POST", "/v1/trends/drafts", s, { key }),
+  critique: (s: Session, campaign: string) => request<Critique>("GET", `/v1/trends/campaigns/${campaign}/critique`, s),
 };

@@ -217,6 +217,7 @@ def plan(
     max_total: float = 44.0,
     overlap: float = 0.5,
     synth: Callable[[str, Sequence[str], float], list[bytes]] = synthesize,
+    script: Sequence[str] | None = None,
 ) -> Narration:
     """Speaks whole sentences at the chosen pace and times every scene from the real audio; the voice
     is never sped up to fit. If the reel is too long, the paragraphs that do not fit stay on screen
@@ -224,9 +225,18 @@ def plan(
 
     Sentence starts and ends are exact. Inside a sentence the caption changes are estimated from the
     length of each phrase."""
+
+    def parts(index: int, slide: Slide) -> list[tuple[str, bool, str]]:
+        cap = captionable[index]
+        if script is None:
+            return _scene_parts(slide, cap)
+        # A paragraph may only leave the screen if the script really says it.
+        says_it = bool(slide.body) and slide.body.rstrip(".") in script[index]
+        return [(script[index], cap and says_it, "script")]
+
     shape = [
-        [(said, cap, kind) for shown, cap, kind in _scene_parts(s, c) for said in sentences(speech_text(shown))]
-        for s, c in zip(slides, captionable, strict=True)
+        [(said, cap, kind) for shown, cap, kind in parts(i, s) for said in sentences(speech_text(shown))]
+        for i, s in enumerate(slides)
     ]  # fmt: skip
     wavs = iter(synth(voice_id, [said for scene in shape for said, _c, _k in scene], speed))
     spoken = [[(said, cap, kind, next(wavs)) for said, cap, kind in scene] for scene in shape]
