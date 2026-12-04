@@ -4,7 +4,7 @@ Actualizado: 2026-12-04. Mantener breve: qué funciona, con qué evidencia, qué
 
 ## Niveles de integración
 
-1 implementado localmente · 2 validado con simulador · 3 conectado a API real · 4 verificado con cuenta real · 5 habilitado para producción.
+0 no implementado · 1 implementado localmente · 2 validado con simulador · 3 conectado a API real · 4 verificado con cuenta real · 5 habilitado para producción.
 
 ## Módulos
 
@@ -13,41 +13,68 @@ Actualizado: 2026-12-04. Mantener breve: qué funciona, con qué evidencia, qué
 | Multiempresa, roles, RLS, auditoría | Operativo | `tests/test_iso_rls.py`, `rls_audit.audit_all` en cada prueba de integración |
 | Base de conocimiento | Operativo | `tests/test_kb_api.py` |
 | Strategy / Content Agent (Groq) | Nivel 4 (CIIA2) | `docs/real-llm-validation.md` |
-| Revisión crítica (5 lectores), ganchos, guion de reel | Operativo, determinista | `agents/critic.py`, `tests/test_trends.py` |
-| Creative Studio, dirección de arte, biblioteca visual | Operativo | `tests/test_art_direction.py`, `tests/test_visual_library.py` |
-| Imágenes IA (Cloudflare Workers AI) | Nivel 4, cada lote requiere autorización | `api/images.py` |
-| Voz: Piper (3 voces) y Kokoro-82M (3 voces) | Operativo | muestras en `Desktop/ciia2_piezas/voces` |
-| Reels: movimiento, voz por frases completas, subtítulos, guion verificado, descartar | Operativo (motor 5) | `tests/test_voice.py`, `tests/test_reels.py` |
-| Música con licencia | Mezcla probada con audio sintético; falta biblioteca | `motion.mix_command` |
-| Tendencias RSS/Atom (anti-SSRF), oportunidades, borradores | Nivel 3 (fuentes públicas reales) | `tests/test_trends.py`; 8 fuentes en CIIA2 |
-| CRM: contactos sin duplicados, embudo, historial, seguimientos, puntuación explicable | Operativo | `tests/test_crm.py` |
-| WhatsApp Cloud API: webhook firmado (falla cerrado), enrutado por número, dedup, simulador contractual, borradores con IA, enlace al CRM | Nivel 2 (simulador); envío deshabilitado | `tests/test_whatsapp.py` |
-| Calendario y publicación | DEMO (sin cuentas reales) | `tests/test_publications.py` |
-| Analítica comercial | Pendiente | — |
-| Integraciones y activación (estado real, niveles 0–5, lista única de requisitos) | Operativo | `api/integrations.py` |
+| Revisión crítica, ganchos, guion de reel, linter de textos por canal | Operativo, determinista | `agents/critic.py`, `agents/caption_lint.py`, `tests/test_closer.py` |
+| Tendencias: relevancia (desde la oferta autorizada) separada de la corroboración (sitios) | Nivel 3 | `trends/analysis.py`, `tests/test_trends.py` |
+| Creative Studio, dirección de arte, imágenes IA (Cloudflare, por lote autorizado) | Operativo / nivel 4 | `tests/test_art_direction.py`, `api/images.py` |
+| Voz Piper + Kokoro, reels con voz y subtítulos | Operativo (motor 5) | `tests/test_voice.py` |
+| Reels en segundo plano: cola, progreso, reintentos, recuperación, 1 render a la vez, espera memoria | Operativo | `creative/jobs.py`, `tests/test_reels.py` (CI con FFmpeg) |
+| CRM: contactos, embudo, historial, seguimientos, puntuación, objeciones tipificadas, importación CSV | Operativo | `tests/test_crm.py`, `tests/test_analytics.py`, `tests/test_closer.py` |
+| Cotizaciones PDF versionadas (cuatro ojos, precios del catálogo autorizado) y agenda interna (.ics, horarios libres) | Operativo | `api/sales.py`, `tests/test_sales.py` |
+| Analítica comercial: observado / simulado / no disponible, export CSV | Operativo | `api/analytics.py`, `tests/test_analytics.py` |
+| WhatsApp Cloud API: webhook firmado, enrutado por número, simulador, borradores | Nivel 2; envío deshabilitado | `tests/test_whatsapp.py` |
+| Publicación Meta (FB/IG) y LinkedIn: adaptadores oficiales, simulador de contrato, OAuth, tokens cifrados, envío en dos fases, modo REAL con confirmación de otra persona | Nivel 2 (simulador); REAL apagado | `publishing/{meta,linkedin,simulator,dispatch}.py`, `tests/test_social.py` |
+| Integraciones y activación (estado real, lista única) | Operativo | `api/integrations.py` |
 
-## Bloqueos externos (no son defectos de código)
+## Prueba integral (reproducible)
 
-- Publicación real IG/FB/LinkedIn, WhatsApp Cloud API: requieren cuentas, app de Meta y permisos.
-- Sales Agent de la empresa demo «Academia Aurora»: `BUDGET_NOT_CONFIGURED` (falta presupuesto de IA).
-- CIIA2 usa Groq real: no ejecutar conversaciones de prueba allí sin autorización.
+`python scripts/e2e/prueba_integral.py` con la app local: empresa demo «Academia Aurora», IA simulada (coste 0).
+Campaña → estrategia → contenido (el verificador bloquea una afirmación no autorizada; corrección humana) →
+aprobación por otra persona → pieza visual aprobada → calendario en modo SIMULADOR (adaptador oficial de
+Instagram contra el simulador) → consulta por WhatsApp (webhook firmado) → Agente de ventas en borrador →
+CRM (objeción detectada) → cotización con cuatro ojos y PDF → cita en horario libre → analítica.
+Resultado 2026-12-04: **34/34 pasos**, sin errores de consola. Evidencia en `docs/evidence/prueba-integral/` (no versionada).
 
-## Límites conocidos
+## Hallazgos del despliegue local (corregidos o pendientes)
 
-- Reel con voz: 3–7 min de cálculo en este equipo; la petición es síncrona (pendiente: tarea en segundo plano).
-- Los reels aún no usan fotografías distintas por escena si la campaña no tiene fotos aprobadas.
-- Tendencias: la confianza cuenta sitios distintos; no mide interés del cliente.
+- `mp_scheduler` no podía iniciar sesión: el despliegue con capas finas no ejecutaba `bootstrap`.
+  Sin ese rol no corren la cola de publicaciones, la de reels ni el enrutado de WhatsApp. Ejecutar
+  `docker compose run --rm --no-deps bootstrap` tras cada migración (idempotente, usa las contraseñas del `.env`).
+- Presupuesto de IA mensual: no se renueva solo. En diciembre no había presupuesto en ninguna empresa
+  (`BUDGET_NOT_CONFIGURED`). Aurora (simulada) ya lo tiene; **CIIA2 lo debe fijar su responsable** en Configuración → IA.
+- Un nombre de campaña con hora («17:10») hace que el verificador bloquee la estrategia si la repite. Caso límite, no corregido.
+
+## Lista única para activar redes y WhatsApp (sin esto, solo simulador)
+
+Ver la sección «Integraciones» de la app; resumen:
+
+1. **Meta (Facebook + Instagram)**: app en Meta for Developers (tipo Business), verificación del negocio,
+   revisión de la app con `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `instagram_basic`,
+   `instagram_content_publish`, `business_management`; Página de Facebook con Instagram profesional vinculado;
+   persona administradora que autorice por OAuth. Servidor: `MARKETPILOT_META_APP_ID`, `MARKETPILOT_META_APP_SECRET`.
+2. **LinkedIn**: app en LinkedIn Developers verificada por la página de empresa; producto «Share on LinkedIn»
+   (perfil) y, para la página, **Community Management API** (requiere aprobación de LinkedIn). Servidor:
+   `MARKETPILOT_LINKEDIN_CLIENT_ID`, `MARKETPILOT_LINKEDIN_CLIENT_SECRET`.
+3. **WhatsApp Business Cloud API**: cuenta de WhatsApp Business (WABA) en el mismo Business Manager, número
+   dedicado verificado, Phone Number ID y WABA ID, webhook suscrito; servidor:
+   `MARKETPILOT_WHATSAPP_APP_SECRET`, `MARKETPILOT_WHATSAPP_VERIFY_TOKEN`. Para responder fuera de 24 h: plantillas aprobadas.
+4. **Infraestructura**: dominio con HTTPS público (`MARKETPILOT_OAUTH_REDIRECT_BASE`, URL del webhook);
+   alojamiento HTTPS público de imágenes para Instagram (`MARKETPILOT_PUBLIC_MEDIA_BASE_URL`); clave de cifrado
+   de tokens de 32 bytes (`MARKETPILOT_SECRET_SOCIAL_TOKEN_KEY`); interruptor `MARKETPILOT_SOCIAL_REAL_PUBLISHING=true` solo cuando se decida.
+5. **Datos comerciales**: precios, condiciones y vigencias de cada servicio de CIIA2 en la base de conocimiento
+   (las cotizaciones solo usan precios autorizados); horario de atención; política de consentimiento; respuestas
+   autorizadas a objeciones frecuentes.
+6. **Costos**: APIs de Meta y LinkedIn sin costo por publicar; WhatsApp: conversaciones de servicio sin costo, plantillas
+   de marketing/utilidad con tarifa de Meta por país; dominio, HTTPS y alojamiento (posible costo); Groq y Cloudflare en planes gratuitos actuales.
 
 ## Siguiente incremento
 
-1. Analítica comercial: embudo, conversión entre etapas, valor del pipeline, seguimientos, interacciones WhatsApp; observado vs simulado.
-2. Cotizaciones en PDF versionadas ligadas a oportunidades; agenda interna.
-3. Biblioteca de música con licencia; reels en segundo plano (hoy síncronos, 3–7 min).
-4. Fotografías IA distintas por escena en reels (requiere autorización de lote de Cloudflare).
-5. Adaptadores de publicación Meta/LinkedIn con OAuth (requieren app y permisos).
+1. Integrar la pila de PR #58–#62 en `main` (en ese orden).
+2. Publicación de reels (video) en el adaptador de Meta desde el calendario (hoy el calendario programa piezas de imagen).
+3. Fotos IA distintas por escena: el motor ya reparte varias fotos aprobadas por escena (`extra_photo_ids`); falta un lote de Cloudflare autorizado.
+4. Biblioteca de música con licencia; carga de locución autorizada.
 
 ## Cómo reanudar
 
-- Código en `marketpilot-p0` (worktree de `main`); cada incremento es una rama + PR con CI.
-- Despliegue local sin reconstruir: capas finas sobre `marketpilot-api`/`marketpilot-migrate` (ver PRs recientes).
+- Código en `marketpilot-p0`; cada incremento es una rama + PR con CI.
+- Despliegue local sin reconstruir: capas finas sobre `marketpilot-api`/`marketpilot-migrate`, `migrate`, **`bootstrap`**, recrear api y dex, reiniciar web.
 - Respaldo de la base antes de cada migración en `../backups/`.
