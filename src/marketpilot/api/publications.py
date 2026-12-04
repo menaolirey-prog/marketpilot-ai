@@ -25,6 +25,11 @@ Writer = Annotated[AccessContext, Depends(require(Action.CAMPAIGN_WRITE))]
 Manager = Annotated[AccessContext, Depends(require(Action.MEMBERS_MANAGE))]
 Approver = Annotated[AccessContext, Depends(require(Action.CAMPAIGN_APPROVE))]
 MAX_AHEAD = timedelta(days=365)
+_KINDS = {
+    "instagram": ("instagram",),
+    "facebook": ("facebook_page",),
+    "linkedin": ("linkedin_member", "linkedin_organization"),
+}
 
 
 class _In(BaseModel):
@@ -137,6 +142,18 @@ def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, An
             if artifact.id != piece.artifact_id:
                 raise fail(409, "content_changed")
             require_usable_photos(conn, body.render_id)
+            if body.connection_id is not None:
+                account = conn.execute(
+                    text("SELECT kind, mode, status FROM social_connections WHERE id = :c"),
+                    {"c": body.connection_id},
+                ).one_or_none()
+                if (
+                    account is None
+                    or account.status != "activa"
+                    or account.mode != body.mode.lower()
+                    or account.kind not in _KINDS[body.channel]
+                ):
+                    raise fail(409, "connection_mismatch")
             existing = conn.execute(find, key).scalar_one_or_none()
             if existing is not None:
                 return {"id": existing, "replayed": True}
