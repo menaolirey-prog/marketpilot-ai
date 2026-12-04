@@ -6,18 +6,20 @@ and content type are limited. Feed text is data: it is never executed nor treate
 """
 
 import html
+import http.client
 import ipaddress
 import re
 import socket
+import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from typing import Protocol
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
-
-import httpx
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 3
@@ -82,14 +84,44 @@ def check_url(
     return parts.hostname, chosen, path
 
 
-def _read(response: httpx.Response, deadline: float) -> bytes:
-    if response.status_code != 200:
+class Answer(Protocol):
+    status: int
+
+    def getheader(self, name: str, default: str = "") -> str: ...
+
+    def read(self, amount: int) -> bytes: ...
+
+
+class _Pinned(http.client.HTTPSConnection):
+    """TLS to an address already checked; the certificate must be the host's."""
+
+    def __init__(self, host: str, ip: str) -> None:
+        super().__init__(host, 443, timeout=8.0)
+        self._ip = ip
+
+    def connect(self) -> None:
+        raw = socket.create_connection((self._ip, 443), 8.0)
+        self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
+
+
+@contextmanager
+def _open(host: str, ip: str, path: str) -> Iterator[Answer]:
+    connection = _Pinned(host, ip)
+    try:
+        connection.request("GET", path, headers={"User-Agent": USER_AGENT, "Accept": ACCEPT})
+        yield connection.getresponse()  # type: ignore[misc]
+    finally:
+        connection.close()
+
+
+def _read(response: Answer, deadline: float) -> bytes:
+    if response.status != 200:
         raise FeedError("feed_unreachable")
-    kind = response.headers.get("content-type", "").lower()
+    kind = (response.getheader("Content-Type") or "").lower()
     if not any(t in kind for t in _TYPES):
         raise FeedError("feed_content_type")
     data = bytearray()
-    for chunk in response.iter_bytes():
+    while chunk := response.read(65536):
         data += chunk
         if len(data) > MAX_BYTES:
             raise FeedError("feed_too_large")
@@ -101,30 +133,18 @@ def _read(response: httpx.Response, deadline: float) -> bytes:
 def fetch(
     url: str,
     resolve: Callable[[str], list[str]] = public_addresses,
-    transport: httpx.BaseTransport | None = None,
+    open_: Callable[[str, str, str], object] = _open,
 ) -> bytes:
     deadline = time.monotonic() + TOTAL_SECONDS
-    with httpx.Client(
-        timeout=8.0, follow_redirects=False, trust_env=False, transport=transport
-    ) as client:
-        for _ in range(MAX_REDIRECTS + 1):
-            host, ip, path = check_url(url, resolve)
-            request = client.build_request(
-                "GET",
-                f"https://[{ip}]{path}" if ":" in ip else f"https://{ip}{path}",
-                headers={"Host": host, "User-Agent": USER_AGENT, "Accept": ACCEPT},
-                extensions={"sni_hostname": host},
-            )
-            try:
-                response = client.send(request, stream=True)
-                try:
-                    if not response.is_redirect:
-                        return _read(response, deadline)
-                    url = urljoin(url, response.headers.get("location", ""))
-                finally:
-                    response.close()
-            except httpx.HTTPError:
-                raise FeedError("feed_unreachable") from None
+    for _ in range(MAX_REDIRECTS + 1):
+        host, ip, path = check_url(url, resolve)
+        try:
+            with open_(host, ip, path) as response:  # type: ignore[attr-defined]
+                if response.status not in (301, 302, 303, 307, 308):
+                    return _read(response, deadline)
+                url = urljoin(url, response.getheader("Location") or "")
+        except (OSError, http.client.HTTPException, UnicodeError):
+            raise FeedError("feed_unreachable") from None
     raise FeedError("feed_too_many_redirects")
 
 

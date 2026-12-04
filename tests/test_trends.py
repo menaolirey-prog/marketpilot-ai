@@ -1,10 +1,11 @@
 """Trend research: SSRF protection, parsing, counting of evidence, isolation and drafts (no network)."""
 # ruff: noqa: F811
 
+import io
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 import pytest
 from sqlalchemy import Engine
 
@@ -57,9 +58,20 @@ def test_hosts_that_resolve_to_anything_internal_are_refused(ip: str) -> None:
         feeds.check_url("https://a.example/f", lambda h: ["93.184.215.14", ip])
 
 
+class Reply:
+    def __init__(self, status: int, headers: dict[str, str], body: bytes = b"") -> None:
+        self.status, self._headers, self._body = status, headers, io.BytesIO(body)
+
+    def getheader(self, name: str, default: str = "") -> str:
+        return self._headers.get(name, default)
+
+    def read(self, amount: int) -> bytes:
+        return self._body.read(amount)
+
+
 def test_redirects_are_checked_again_and_limited() -> None:
-    def to(location: str) -> httpx.MockTransport:
-        return httpx.MockTransport(lambda r: httpx.Response(302, headers={"location": location}))
+    def to(location: str) -> Any:
+        return lambda *_: nullcontext(Reply(302, {"Location": location}))
 
     def resolve(host: str) -> list[str]:
         return ["10.0.0.1"] if "intranet" in host else public(host)
@@ -73,18 +85,17 @@ def test_redirects_are_checked_again_and_limited() -> None:
 
 
 def test_the_request_goes_to_the_checked_address_with_limits() -> None:
-    seen: list[httpx.Request] = []
+    seen: list[tuple[str, str, str]] = []
 
-    def answer(kind: str, body: bytes) -> httpx.MockTransport:
-        def reply(request: httpx.Request) -> httpx.Response:
-            seen.append(request)
-            return httpx.Response(200, headers={"content-type": kind}, content=body)
+    def answer(kind: str, body: bytes) -> Any:
+        def reply(*target: str) -> Any:
+            seen.append((target[0], target[1], target[2]))
+            return nullcontext(Reply(200, {"Content-Type": kind}, body))
 
-        return httpx.MockTransport(reply)
+        return reply
 
-    assert feeds.fetch("https://a.example/f", public, answer("application/rss+xml", _rss())) == _rss()  # fmt: skip
-    assert seen[0].url.host == "93.184.215.14" and seen[0].headers["host"] == "a.example"
-    assert seen[0].extensions["sni_hostname"] == "a.example"
+    ok = feeds.fetch("https://a.example/f?x=1", public, answer("application/rss+xml", _rss()))
+    assert ok == _rss() and seen == [("a.example", "93.184.215.14", "/f?x=1")]
     with pytest.raises(feeds.FeedError, match="feed_content_type"):
         feeds.fetch("https://a.example/f", public, answer("text/html", b"x"))
     with pytest.raises(feeds.FeedError, match="feed_too_large"):
