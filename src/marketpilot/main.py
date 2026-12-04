@@ -9,6 +9,7 @@ from sqlalchemy import Engine, create_engine
 from marketpilot import __version__
 from marketpilot.api import (
     agents,
+    analytics,
     campaigns,
     creative,
     crm,
@@ -133,6 +134,7 @@ def create_app(
     app.include_router(whatsapp.router)
     app.include_router(whatsapp.webhook)
     app.include_router(integrations.router)
+    app.include_router(analytics.router)
     return app
 
 

@@ -144,6 +144,34 @@ def test_signal_level_is_counted_from_independent_sites_and_needs_an_authorised_
     assert analysis.opportunities(same, KB, NOW)[0]["items"] == 1  # syndicated copies count once
 
 
+def test_relevance_is_scored_from_the_offer_not_from_how_many_sites_repeat_it() -> None:
+    offer = [
+        ("Capacitación en IA para docentes", "Talleres prácticos para escuelas"),
+        ("Automatización empresarial", "Revisión de procesos; también capacitación al equipo"),
+    ]
+    loud = [
+        _item(i, f"{h}.example", f"Agentes que automatizan tareas {i}")
+        for i, h in enumerate("abcdef")
+    ]
+    quiet = [_item(9, "z.example", "Docentes y escuelas: capacitación en IA para el aula")]
+    found = {o["key"]: o for o in analysis.opportunities([*loud, *quiet], offer, NOW)}
+    assert found["automatizacion"]["confidence"] == "alta"  # many sites
+    assert found["formacion"]["confidence"] == "baja"  # one site
+    assert (
+        found["formacion"]["relevance_detail"]["score"]
+        > found["automatizacion"]["relevance_detail"]["score"]
+    )
+    assert found["formacion"]["relevance"] == "alta"
+    assert analysis.opportunities([*loud, *quiet], offer, NOW)[0]["key"] == "formacion"
+    reasons = [p["reason"] for p in found["formacion"]["relevance_detail"]["points"]]
+    assert any("docentes" in r.lower() for r in reasons) and all(
+        p["points"] > 0 for p in found["formacion"]["relevance_detail"]["points"]
+    )
+    one_site = analysis.relevance(analysis.TOPICS[0], offer, ["Agentes"])
+    many_sites = analysis.relevance(analysis.TOPICS[0], offer, ["Agentes"] * 50)
+    assert one_site == many_sites
+
+
 def test_reel_script_uses_only_approved_sentences_and_paragraphs_never_vanish() -> None:
     slides = [
         CarouselSlide.model_validate({"role": s.role, "headline": s.headline, "body": s.body})

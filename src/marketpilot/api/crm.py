@@ -3,6 +3,8 @@
 Nothing here contacts anybody: next steps are suggestions for a person.
 """
 
+import csv
+import io
 import re
 import uuid
 from dataclasses import asdict
@@ -11,7 +13,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError
 
@@ -497,3 +499,102 @@ def from_conversation(
             )
         audit(conn, access, request, "crm.conversation_recorded", "crm_contact", contact_id)
     return {"contact_id": contact_id, "opportunity_id": opp, "replayed": replayed}
+
+
+IMPORT_COLUMNS = {
+    "nombre": "name", "name": "name", "telefono": "phone", "teléfono": "phone", "phone": "phone",
+    "correo": "email", "email": "email", "organizacion": "organization", "organización": "organization",
+    "empresa": "organization", "consentimiento": "consent",
+}  # fmt: skip
+MAX_IMPORT_ROWS = 1000
+
+
+class ImportIn(_In):
+    csv: Annotated[str, Field(min_length=1, max_length=300_000)]
+    dry_run: bool = True
+
+
+def _parse_import(raw: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Validates every row before anything is written. Returns (rows, unknown_columns)."""
+    sample = raw.lstrip("﻿")
+    dialect = (
+        ";" if sample.split("\n", 1)[0].count(";") > sample.split("\n", 1)[0].count(",") else ","
+    )
+    reader = csv.DictReader(io.StringIO(sample), delimiter=dialect)
+    headers = [h.strip().lower() for h in (reader.fieldnames or [])]
+    unknown = [h for h in headers if h not in IMPORT_COLUMNS]
+    out: list[dict[str, Any]] = []
+    for n, raw_row in enumerate(reader, start=2):
+        if n - 1 > MAX_IMPORT_ROWS:
+            raise fail(413, "import_too_many_rows")
+        row = {
+            IMPORT_COLUMNS[k.strip().lower()]: (v or "").strip()
+            for k, v in raw_row.items()
+            if k and k.strip().lower() in IMPORT_COLUMNS
+        }
+        if not any(row.values()):
+            continue
+        if row.get("consent", "") == "":
+            row.pop("consent", None)
+        try:
+            contact = ContactIn(**row)
+            out.append({"line": n, "contact": contact, "status": "nuevo", "error": None})
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            out.append({"line": n, "contact": None, "status": "error",
+                        "error": f"{'.'.join(str(x) for x in first['loc'])}: {first['msg']}"})  # fmt: skip
+    return out, unknown
+
+
+@router.post("/import")
+def import_contacts(body: ImportIn, request: Request, access: Writer) -> dict[str, Any]:
+    """CSV import of contacts: validated, deduplicated (file and CRM). Dry run by default."""
+    rows, unknown = _parse_import(body.csv)
+    if not rows:
+        raise fail(422, "import_empty")
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        seen: set[str] = set()
+        for r in rows:
+            c = r["contact"]
+            if c is None:
+                continue
+            keys = {k for k in (c.phone, c.email and c.email.lower()) if k}
+            if keys & seen:
+                r["status"] = "duplicado_en_archivo"
+            elif _duplicate(conn, c) is not None:
+                r["status"] = "ya_existe"
+            seen |= keys
+        created = 0
+        if not body.dry_run:
+            for r in rows:
+                if r["status"] != "nuevo":
+                    continue
+                c = r["contact"]
+                conn.execute(
+                    text(
+                        "INSERT INTO crm_contacts (tenant_id, name, email, phone, organization, source, consent, "
+                        "created_by) VALUES (:t, :n, :e, :p, :o, 'importacion', :c, :u)"
+                    ),
+                    {"t": access.tenant_id, "n": c.name.strip(), "e": c.email, "p": c.phone,
+                     "o": c.organization.strip(), "c": c.consent, "u": access.principal.user_id},
+                )  # fmt: skip
+                created += 1
+            audit(conn, access, request, "crm.contacts_imported", "tenant", access.tenant_id)
+    summary: dict[str, int] = {}
+    for r in rows:
+        summary[r["status"]] = summary.get(r["status"], 0) + 1
+    return {
+        "dry_run": body.dry_run,
+        "created": created,
+        "summary": summary,
+        "unknown_columns": unknown,
+        "rows": [
+            {
+                "line": r["line"],
+                "status": r["status"],
+                "error": r["error"],
+                "name": r["contact"].name if r["contact"] else None,
+            }
+            for r in rows[:200]
+        ],
+    }

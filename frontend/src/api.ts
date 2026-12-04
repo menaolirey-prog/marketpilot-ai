@@ -530,6 +530,8 @@ const MESSAGES: Record<string, string> = {
   contact_not_found: "Ese contacto no existe.",
   opportunity_closed: "La oportunidad ya está cerrada.",
   lost_reason_required: "Indica el motivo de pérdida.",
+  import_empty: "El archivo no tiene filas con datos.",
+  import_too_many_rows: "Máximo 1000 filas por importación.",
   followup_needs_date: "El seguimiento necesita fecha.",
   followup_not_pending: "Ese seguimiento ya estaba hecho.",
   conversation_without_messages: "La conversación todavía no tiene mensajes del cliente.",
@@ -797,7 +799,7 @@ export const creative = {
 
 export type TrendFeed = { id: string; title: string; url: string; active: boolean; every_hours: number; last_status: string | null; last_new: number | null; last_at: string | null; items: number };
 export type Opportunity = {
-  key: string; topic: string; signal: string; confidence: string; relevance: string; items: number; domains: string[]; services: string[];
+  key: string; topic: string; signal: string; confidence: string; relevance: string; relevance_detail: { level: string; score: number; points: { points: number; reason: string }[] }; items: number; domains: string[]; services: string[];
   justification: string; hook: string; formats: string[]; channels: string[];
   evidence: { title: string; url: string; summary: string; published_at: string; fetched_at: string; source: string }[];
 };
@@ -864,3 +866,26 @@ export type Integration = { key: string; name: string; state: string; level: num
 export const integrations = {
   status: (s: Session) => request<Integration[]>("GET", "/v1/integrations", s),
 };
+
+export type Ratio = { parte: number; total: number; porcentaje: number | null; muestra_insuficiente: boolean };
+export type FunnelSide = {
+  oportunidades: number; abiertas: number; alcanzaron: Record<string, number>;
+  conversion: ({ de: string; a: string } & Ratio)[]; tasa_cierre: Ratio; motivos_perdida: [string, number][];
+};
+export type MoneySide = { abierto: Record<string, string>; ganado: Record<string, string>; sin_valor: number; monedas: string[] };
+export type Origins<T> = { observado: T; simulado: T };
+export type CommercialBoard = {
+  ventana_dias: number; leyenda: Record<string, string>; muestra_minima: number;
+  embudo: Origins<FunnelSide>; valor_pipeline: Origins<MoneySide>;
+  leads: Origins<{ total: number; por_origen: Record<string, number>; por_semana: [string, number][] }>;
+  seguimientos: Origins<{ programados: number; pendientes: number; vencidos: number; cumplidos: number; cumplidos_a_tiempo: Ratio }>;
+  whatsapp: Origins<{ conversaciones: number; por_canal: Record<string, number>; mensajes_cliente: number; respuestas_agente: number; derivadas_a_persona: number; ventana_24h_abierta: number; registradas_en_crm: Ratio }>;
+  campanas: { id: string; nombre: string; estado: string; canales: string[]; produccion: { piezas_aprobadas: number; reels_aprobados: number }; publicaciones_simuladas: { publicadas_demo: number; programadas_demo: number }; contactos_observados: number; oportunidades: number; valor: MoneySide }[];
+  no_disponible: { metrica: string; motivo: string }[];
+};
+export const analytics = {
+  commercial: (s: Session, days: number) => request<CommercialBoard>("GET", `/v1/analytics/commercial?days=${days}`, s),
+  csv: (s: Session) => requestBlob("/v1/analytics/opportunities.csv", s),
+};
+export type ImportResult = { dry_run: boolean; created: number; summary: Record<string, number>; unknown_columns: string[]; rows: { line: number; status: string; error: string | null; name: string | null }[] };
+export const crmImport = (s: Session, csv: string, dry_run: boolean) => request<ImportResult>("POST", "/v1/crm/import", s, { csv, dry_run });
