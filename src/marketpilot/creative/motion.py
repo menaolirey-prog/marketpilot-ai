@@ -33,7 +33,7 @@ from marketpilot.creative.render import RenderError
 TRANSITION = 0.5  # must match reel.FADE: durations() already accounts for the overlaps
 # Raise it when the engine changes what a reel looks like: an approved carousel can then get a new draft.
 logger = logging.getLogger(__name__)
-ENGINE_VERSION = 4
+ENGINE_VERSION = 5
 
 
 @dataclass(frozen=True)
