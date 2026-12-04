@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     cloudflare_free_plan_confirmed: bool = Field(
         default=False, validation_alias="CLOUDFLARE_FREE_PLAN_CONFIRMED"
     )
+    # WhatsApp Business Cloud API: secreto de la app de Meta (firma X-Hub-Signature-256) y token de
+    # verificación del webhook. Sin ambos, el webhook responde 503 (falla cerrado).
+    whatsapp_app_secret: SecretStr | None = None
+    whatsapp_verify_token: SecretStr | None = None
     # Lista permitida de emisores/audiencias (JSON en MARKETPILOT_OIDC_ISSUERS). Vacía = sin auth.
     oidc_issuers: tuple[OidcIssuer, ...] = ()
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
@@ -115,7 +119,13 @@ class Settings(BaseSettings):
             raise ValueError("database_url contiene el marcador de posición; defina credenciales")
         return value
 
-    @field_validator("cloudflare_account_id", "cloudflare_api_token", mode="before")
+    @field_validator(
+        "cloudflare_account_id",
+        "cloudflare_api_token",
+        "whatsapp_app_secret",
+        "whatsapp_verify_token",
+        mode="before",
+    )
     @classmethod
     def _empty_is_absent(cls, value: object) -> object:
         return None if value == "" else value

@@ -312,3 +312,5 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .crm-cards { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s2); }
 .crm-cards li { border: 1px solid var(--border); border-radius: var(--r); padding: var(--s2) var(--s3); }
 .crm-opportunity { border-top: 1px solid var(--border); padding-top: var(--s3); margin-top: var(--s3); }
+.wa-inbox { list-style: none; padding: 0; display: grid; gap: var(--s3); }
+.wa-inbox li { border-bottom: 1px solid var(--border); padding-bottom: var(--s2); }

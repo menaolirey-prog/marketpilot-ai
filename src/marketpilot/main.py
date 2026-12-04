@@ -20,6 +20,7 @@ from marketpilot.api import (
     reels,
     trends,
     v1,
+    whatsapp,
 )
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
@@ -127,6 +128,8 @@ def create_app(
     app.include_router(images.router)
     app.include_router(trends.router)
     app.include_router(crm.router)
+    app.include_router(whatsapp.router)
+    app.include_router(whatsapp.webhook)
     return app
 
 

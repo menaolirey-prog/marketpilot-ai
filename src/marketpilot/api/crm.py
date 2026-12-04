@@ -423,7 +423,7 @@ def from_conversation(
     Idempotent per conversation. Synthetic conversations produce synthetic records."""
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
         convo = conn.execute(
-            text("SELECT id, contact_name, synthetic, status, handoff_reason FROM sandbox_conversations WHERE id = :i"),
+            text("SELECT id, contact_name, synthetic, status, handoff_reason, channel, wa_id FROM sandbox_conversations WHERE id = :i"),
             {"i": conversation_id},
         ).one_or_none()  # fmt: skip
         if convo is None:
@@ -440,14 +440,26 @@ def from_conversation(
             text("SELECT id FROM crm_contacts WHERE conversation_id = :c"), {"c": conversation_id}
         ).scalar_one_or_none()
         replayed = contact_id is not None
+        phone = f"+{convo.wa_id}" if convo.wa_id else None
+        if (
+            contact_id is None and phone is not None
+        ):  # same person already in the CRM: link, never duplicate
+            contact_id = conn.execute(
+                text(
+                    "UPDATE crm_contacts SET conversation_id = :c, updated_at = now() "
+                    "WHERE phone = :p AND conversation_id IS NULL RETURNING id"
+                ),
+                {"c": conversation_id, "p": phone},
+            ).scalar_one_or_none()
         if contact_id is None:
             contact_id = conn.execute(
                 text(
-                    "INSERT INTO crm_contacts (tenant_id, name, source, synthetic, conversation_id, created_by) "
-                    "VALUES (:t, :n, 'sandbox', :s, :c, :u) RETURNING id"
+                    "INSERT INTO crm_contacts (tenant_id, name, phone, source, synthetic, conversation_id, created_by) "
+                    "VALUES (:t, :n, :p, :src, :s, :c, :u) RETURNING id"
                 ),
-                {"t": access.tenant_id, "n": convo.contact_name, "s": convo.synthetic, "c": conversation_id,
-                 "u": access.principal.user_id},
+                {"t": access.tenant_id, "n": convo.contact_name, "p": phone,
+                 "src": "whatsapp" if convo.channel == "whatsapp" else "sandbox", "s": convo.synthetic,
+                 "c": conversation_id, "u": access.principal.user_id},
             ).scalar_one()  # fmt: skip
         found = [n for n, _v, _w in scoring.intents(words)]
         title = "Consulta por WhatsApp" + (f" ({', '.join(found)})" if found else "")

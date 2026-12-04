@@ -14,6 +14,7 @@ import { StudioView } from "./Studio";
 import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
 import { CrmView } from "./Crm";
 import { TrendsView } from "./Trends";
+import { WhatsAppView } from "./WhatsApp";
 import type { View } from "./views";
 
 const NAV: [View, string, string, string[] | null][] = [
@@ -21,6 +22,7 @@ const NAV: [View, string, string, string[] | null][] = [
   ["campaigns", "Campañas", "campaigns", null],
   ["studio", "Estudio creativo", "studio", null],
   ["trends", "Tendencias", "trends", null],
+  ["whatsapp", "WhatsApp", "whatsapp", null],
   ["crm", "CRM", "crm", null],
   ["calendar", "Calendario", "calendar", null],
   ["agents", "Agentes IA", "agents", null],
@@ -84,6 +86,8 @@ function Page({ view, onNavigate }: { view: View; onNavigate: (v: View) => void 
       return <CalendarView onNavigate={onNavigate} />;
     case "trends":
       return <TrendsView onNavigate={onNavigate} />;
+    case "whatsapp":
+      return <WhatsAppView onNavigate={onNavigate} />;
     case "crm":
       return <CrmView />;
     case "agents":

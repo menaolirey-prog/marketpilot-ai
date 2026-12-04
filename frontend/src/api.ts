@@ -534,6 +534,9 @@ const MESSAGES: Record<string, string> = {
   followup_not_pending: "Ese seguimiento ya estaba hecho.",
   conversation_without_messages: "La conversación todavía no tiene mensajes del cliente.",
   value_needs_currency: "El valor necesita moneda.",
+  whatsapp_account_missing: "Primero guarda el número de WhatsApp (Phone Number ID).",
+  whatsapp_not_configured: "Falta configurar WhatsApp en el servidor.",
+  conversation_not_open: "La conversación no está abierta.",
   voice_not_found: "Esa voz no existe.",
   template_without_motion: "La plantilla «Dirección de arte» todavía no tiene versión animada.",
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
@@ -838,4 +841,20 @@ export const crm = {
   addActivity: (s: Session, body: { contact_id: string; opportunity_id: string | null; kind: string; body: string; due_at?: string | null; ref_id?: string }) =>
     request<{ id: string }>("POST", "/v1/crm/activities", s, body),
   fromConversation: (s: Session, id: string) => request<{ contact_id: string; opportunity_id: string; replayed: boolean }>("POST", `/v1/crm/from-conversation/${id}`, s),
+};
+
+export type WaStatus = {
+  server_configured: boolean; webhook_path: string; sending: string;
+  account: { phone_number_id: string; display_phone: string; mode: string; active: boolean; updated_at: string } | null;
+};
+export type WaInbox = {
+  id: string; contact_name: string; wa_id: string; status: string; handoff_reason: string | null; synthetic: boolean;
+  last_inbound_at: string | null; updated_at: string; last_message: string | null; contact_id: string | null; intents: string[]; window_open: boolean;
+};
+export const whatsapp = {
+  status: (s: Session) => request<WaStatus>("GET", "/v1/whatsapp/status", s),
+  saveAccount: (s: Session, phone_number_id: string, display_phone: string) => request<unknown>("POST", "/v1/whatsapp/account", s, { phone_number_id, display_phone }),
+  simulate: (s: Session, wa_id: string, name: string, body: string) => request<{ received: number; stored: number }>("POST", "/v1/whatsapp/simulate", s, { wa_id, name, body }),
+  inbox: (s: Session) => request<WaInbox[]>("GET", "/v1/whatsapp/inbox", s),
+  draft: (s: Session, id: string) => request<{ run_id: string; status: string; error_code: string | null }>("POST", `/v1/whatsapp/conversations/${id}/draft`, s),
 };
