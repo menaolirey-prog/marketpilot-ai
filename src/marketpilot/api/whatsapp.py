@@ -13,7 +13,8 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import text
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import IntegrityError
 
 from marketpilot.agents import sales as sales_agent
 from marketpilot.api.common import audit, engine_of, fail
@@ -39,8 +40,8 @@ def _settings(request: Request) -> Settings:
     return settings
 
 
-@webhook.get("/{tenant_id}")
-def verify_subscription(tenant_id: uuid.UUID, request: Request) -> Response:
+@webhook.get("")
+def verify_subscription(request: Request) -> Response:
     """Meta's one-time verification of the callback URL (hub.challenge)."""
     token = _settings(request).whatsapp_verify_token
     if token is None:
@@ -57,10 +58,13 @@ def verify_subscription(tenant_id: uuid.UUID, request: Request) -> Response:
     return Response(challenge, media_type="text/plain")
 
 
-@webhook.post("/{tenant_id}")
-async def receive(tenant_id: uuid.UUID, request: Request) -> dict[str, Any]:
+@webhook.post("")
+async def receive(request: Request) -> dict[str, Any]:
+    """One callback URL for every company: the signed payload says which number received the message,
+    and only a company that connected that number stores it."""
     secret = _settings(request).whatsapp_app_secret
-    if secret is None:
+    scheduler: Engine | None = getattr(request.app.state, "scheduler_engine", None)
+    if secret is None or scheduler is None:
         raise fail(503, "whatsapp_not_configured")
     raw = await request.body()
     try:
@@ -70,7 +74,10 @@ async def receive(tenant_id: uuid.UUID, request: Request) -> dict[str, Any]:
         items = cloud.parse(raw)
     except cloud.WebhookError as exc:
         raise fail(401 if exc.code == "bad_signature" else 400, exc.code) from None
-    stored = cloud.store(engine_of(request), tenant_id, items, synthetic=False)
+    owners = cloud.owners(scheduler, {i.phone_number_id for i in items})
+    stored = 0
+    for tenant_id in set(owners.values()):
+        stored += cloud.store(engine_of(request), tenant_id, items, synthetic=False)
     return {"received": len(items), "stored": stored}
 
 
@@ -99,26 +106,30 @@ def status(request: Request, access: Reader) -> dict[str, Any]:
         ).one_or_none()
     return {
         "server_configured": settings.whatsapp_app_secret is not None
-        and settings.whatsapp_verify_token is not None,
+        and settings.whatsapp_verify_token is not None
+        and getattr(request.app.state, "scheduler_engine", None) is not None,
         "account": dict(account._mapping) if account else None,
-        "webhook_path": f"/webhooks/whatsapp/{access.tenant_id}",
+        "webhook_path": "/webhooks/whatsapp",
         "sending": "deshabilitado: las respuestas son borradores; enviar requiere autorización y plantillas aprobadas",
     }
 
 
 @router.post("/account")
 def save_account(body: AccountIn, request: Request, access: Manager) -> dict[str, Any]:
-    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
-        conn.execute(
-            text(
-                "INSERT INTO whatsapp_accounts (tenant_id, phone_number_id, display_phone, active, created_by) "
-                "VALUES (:t, :p, :d, :a, :u) ON CONFLICT (tenant_id) DO UPDATE SET phone_number_id = :p, "
-                "display_phone = :d, active = :a, updated_at = now()"
-            ),
-            {"t": access.tenant_id, "p": body.phone_number_id, "d": body.display_phone, "a": body.active,
-             "u": access.principal.user_id},
-        )  # fmt: skip
-        audit(conn, access, request, "whatsapp.account_saved", "tenant", access.tenant_id)
+    try:
+        with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO whatsapp_accounts (tenant_id, phone_number_id, display_phone, active, created_by) "
+                    "VALUES (:t, :p, :d, :a, :u) ON CONFLICT (tenant_id) DO UPDATE SET phone_number_id = :p, "
+                    "display_phone = :d, active = :a, updated_at = now()"
+                ),
+                {"t": access.tenant_id, "p": body.phone_number_id, "d": body.display_phone, "a": body.active,
+                 "u": access.principal.user_id},
+            )  # fmt: skip
+            audit(conn, access, request, "whatsapp.account_saved", "tenant", access.tenant_id)
+    except IntegrityError:
+        raise fail(409, "whatsapp_number_taken") from None
     return {"saved": True}
 
 

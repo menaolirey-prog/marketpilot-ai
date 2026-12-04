@@ -185,8 +185,8 @@ def list_contacts(request: Request, access: Reader, q: str = "") -> list[dict[st
 def _duplicate(conn: Connection, body: ContactIn, own: uuid.UUID | None = None) -> Any:
     return conn.execute(
         text(
-            "SELECT id FROM crm_contacts WHERE id IS DISTINCT FROM :own AND ((:p IS NOT NULL AND phone = :p) "
-            "OR (:e IS NOT NULL AND lower(email) = lower(:e))) LIMIT 1"
+            "SELECT id FROM crm_contacts WHERE id IS DISTINCT FROM CAST(:own AS uuid) AND ((CAST(:p AS text) IS NOT NULL "
+            "AND phone = CAST(:p AS text)) OR (CAST(:e AS text) IS NOT NULL AND lower(email) = lower(CAST(:e AS text)))) LIMIT 1"
         ),
         {"p": body.phone, "e": body.email, "own": own},
     ).scalar_one_or_none()

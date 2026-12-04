@@ -52,6 +52,11 @@ def upgrade() -> None:
         "CREATE POLICY whatsapp_accounts_update ON whatsapp_accounts FOR UPDATE TO mp_app "
         f"USING ({_CTX} AND {_ADMINS}) WITH CHECK ({_CTX} AND {_ADMINS})"
     )
+    # The webhook has no user: mp_scheduler may only learn which company owns an active number.
+    op.execute("GRANT SELECT ON TABLE whatsapp_accounts TO mp_scheduler")
+    op.execute(
+        "CREATE POLICY whatsapp_accounts_route ON whatsapp_accounts FOR SELECT TO mp_scheduler USING (active)"
+    )
     op.execute(
         "CREATE TRIGGER whatsapp_accounts_no_truncate BEFORE TRUNCATE ON whatsapp_accounts "
         "FOR EACH STATEMENT EXECUTE FUNCTION camp_reject_change()"
@@ -121,4 +126,5 @@ def downgrade() -> None:
         "ALTER TABLE sandbox_conversations ADD CONSTRAINT conversations_channel_valid "
         "CHECK (channel = 'whatsapp_sandbox')"
     )
+    op.execute("REVOKE ALL ON TABLE whatsapp_accounts FROM mp_scheduler")
     op.execute("DROP TABLE IF EXISTS whatsapp_accounts")

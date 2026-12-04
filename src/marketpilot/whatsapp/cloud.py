@@ -115,6 +115,20 @@ def parse(raw: bytes) -> list[Inbound]:
     return found
 
 
+def owners(scheduler: Engine, phone_ids: set[str]) -> dict[str, uuid.UUID]:
+    """Which company owns each connected number (read with the restricted routing role)."""
+    if not phone_ids:
+        return {}
+    with scheduler.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT phone_number_id, tenant_id FROM whatsapp_accounts WHERE phone_number_id = ANY(:p)"
+            ),
+            {"p": sorted(phone_ids)},
+        ).all()
+    return {r.phone_number_id: r.tenant_id for r in rows}
+
+
 def store(engine: Engine, tenant_id: uuid.UUID, items: list[Inbound], synthetic: bool) -> int:
     """Writes the messages of this tenant's connected number. Returns how many were new."""
     new = 0

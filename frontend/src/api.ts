@@ -534,6 +534,7 @@ const MESSAGES: Record<string, string> = {
   followup_not_pending: "Ese seguimiento ya estaba hecho.",
   conversation_without_messages: "La conversación todavía no tiene mensajes del cliente.",
   value_needs_currency: "El valor necesita moneda.",
+  whatsapp_number_taken: "Ese número ya está conectado a otra empresa.",
   whatsapp_account_missing: "Primero guarda el número de WhatsApp (Phone Number ID).",
   whatsapp_not_configured: "Falta configurar WhatsApp en el servidor.",
   conversation_not_open: "La conversación no está abierta.",

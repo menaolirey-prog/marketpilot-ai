@@ -85,6 +85,7 @@ def create_app(
             worker = Worker(scheduler_engine, engine)
             worker.start()
         app.state.publication_worker = worker
+        app.state.scheduler_engine = scheduler_engine
         try:
             yield
         finally:

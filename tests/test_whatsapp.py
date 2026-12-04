@@ -5,21 +5,27 @@ No network and nothing is ever sent: the webhook only receives, and replies stay
 # ruff: noqa: F811
 
 import json
+import secrets
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import Engine
+from sqlalchemy import Engine, create_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 
+from marketpilot.db.bootstrap import bootstrap_roles
 from marketpilot.db.rls_audit import audit_all
 from marketpilot.whatsapp import cloud
 
+from .pg import PgUrls
 from .test_auth_api import Caller, Cast, admin, call, cast, client, detail, fetcher, idp  # noqa: F401
 from .test_campaigns import world  # noqa: F401
 from .test_kb_api import team  # noqa: F401
 
 PHONE_ID = "106540352242922"
+APP_SECRET = "clave-de-prueba-ficticia"  # pragma: allowlist secret
 # Shape copied from Meta's documented "text message" webhook example (values replaced).
 OFFICIAL = {
     "object": "whatsapp_business_account",
@@ -72,68 +78,49 @@ def test_signature_is_checked_in_constant_time_and_size_limited() -> None:
 
 
 @pytest.mark.integration
-def test_webhook_fails_closed_then_stores_once_per_message_and_feeds_the_crm(
-    call: Caller, client: TestClient, world: Cast, admin: Engine
+def test_webhook_fails_closed_then_routes_by_number_stores_once_and_feeds_the_crm(
+    call: Caller, client: TestClient, world: Cast, admin: Engine, pg: PgUrls
 ) -> None:
-    hook = f"/webhooks/whatsapp/{world.t1}"
+    hook = "/webhooks/whatsapp"
+    app = client.app
     assert client.post(hook, content=raw()).status_code == 503  # not configured: nothing accepted
-    settings = client.app.state.settings  # type: ignore[attr-defined]
-    client.app.state.settings = settings.model_copy(  # type: ignore[attr-defined]
+    settings = app.state.settings  # type: ignore[attr-defined]
+    password = secrets.token_hex(24)
+    bootstrap_roles(*pg.bootstrap_args(), databases=[pg.database], scheduler_password=password)
+    router_role = make_url(pg.app).set(username="mp_scheduler", password=password)
+    scheduler = create_engine(router_role, poolclass=NullPool)
+    app.state.scheduler_engine = scheduler  # type: ignore[attr-defined]
+    app.state.settings = settings.model_copy(  # type: ignore[attr-defined]
         update={
-            "whatsapp_app_secret": SecretStr("s3creto-de-prueba"),
+            "whatsapp_app_secret": SecretStr(APP_SECRET),
             "whatsapp_verify_token": SecretStr("verifica"),
-        }  # pragma: allowlist secret
+        }
     )
+
+    def admin_call(who: str, tenant: Any) -> int:
+        body = {"phone_number_id": PHONE_ID}
+        return call("POST", "/v1/whatsapp/account", who, tenant, json=body).status_code
+
     try:
         ok = {"hub.mode": "subscribe", "hub.verify_token": "verifica", "hub.challenge": "1234"}
         assert client.get(hook, params=ok).text == "1234"
         assert client.get(hook, params={**ok, "hub.verify_token": "no"}).status_code == 403
-        assert (
-            client.post(
-                hook, content=raw(), headers={"X-Hub-Signature-256": "sha256=00"}
-            ).status_code
-            == 401
-        )
-        signed = {
-            "X-Hub-Signature-256": cloud.sign("s3creto-de-prueba", raw())
-        }  # pragma: allowlist secret
-        assert client.post(hook, content=raw(), headers=signed).json() == {
-            "received": 2,
-            "stored": 0,
-        }  # no number yet
-        assert (
-            call(
-                "POST",
-                "/v1/whatsapp/account",
-                "editor1",
-                world.t1,
-                json={"phone_number_id": PHONE_ID},
-            ).status_code
-            == 403
-        )
-        assert (
-            call(
-                "POST",
-                "/v1/whatsapp/account",
-                "admin1",
-                world.t1,
-                json={"phone_number_id": PHONE_ID},
-            ).status_code
-            == 200
-        )
-        assert client.post(hook, content=raw(), headers=signed).json() == {
-            "received": 2,
-            "stored": 2,
-        }
-        assert (
-            client.post(hook, content=raw(), headers=signed).json()["stored"] == 0
-        )  # Meta retries: deduplicated
-        other = f"/webhooks/whatsapp/{world.t2}"
-        assert (
-            client.post(other, content=raw(), headers=signed).json()["stored"] == 0
-        )  # not that company's number
+        forged = {"X-Hub-Signature-256": "sha256=00"}
+        assert client.post(hook, content=raw(), headers=forged).status_code == 401
+        signed = {"X-Hub-Signature-256": cloud.sign(APP_SECRET, raw())}
+        first = client.post(hook, content=raw(), headers=signed).json()
+        assert first == {"received": 2, "stored": 0}  # nobody connected that number yet
+        assert admin_call("editor1", world.t1) == 403
+        assert admin_call("admin1", world.t1) == 200
+        assert admin_call("other2", world.t2) == 409  # a number belongs to one company only
+        stored = client.post(hook, content=raw(), headers=signed).json()
+        assert stored == {"received": 2, "stored": 2}
+        retry = client.post(hook, content=raw(), headers=signed).json()
+        assert retry["stored"] == 0  # Meta retries: deduplicated
     finally:
-        client.app.state.settings = settings  # type: ignore[attr-defined]
+        app.state.settings = settings  # type: ignore[attr-defined]
+        app.state.scheduler_engine = None  # type: ignore[attr-defined]
+        scheduler.dispose()
     box = call("GET", "/v1/whatsapp/inbox", "viewer1", world.t1).json()
     assert len(box) == 1 and box[0]["synthetic"] is False and set(box[0]["intents"]) == {"precio"}
     sim = {
@@ -142,22 +129,20 @@ def test_webhook_fails_closed_then_stores_once_per_message_and_feeds_the_crm(
         "body": "Quiero agendar una llamada",
     }
     assert call("POST", "/v1/whatsapp/simulate", "viewer1", world.t1, json=sim).status_code == 403
-    assert (
-        call("POST", "/v1/whatsapp/simulate", "editor1", world.t1, json=sim).json()["stored"] == 1
-    )
+    made_sim = call("POST", "/v1/whatsapp/simulate", "editor1", world.t1, json=sim).json()
+    assert made_sim["stored"] == 1
     box = call("GET", "/v1/whatsapp/inbox", "viewer1", world.t1).json()
     simulated = next(c for c in box if c["synthetic"])
     real = next(c for c in box if not c["synthetic"])
-    person = call("POST", "/v1/crm/contacts", "editor1", world.t1, json={"name": "Ya registrada", "phone": "+5215512345678"}).json()  # fmt: skip
+    known = {"name": "Ya registrada", "phone": "+5215512345678"}
+    person = call("POST", "/v1/crm/contacts", "editor1", world.t1, json=known).json()
     linked = call("POST", f"/v1/crm/from-conversation/{real['id']}", "editor1", world.t1).json()
     assert linked["contact_id"] == person["id"]  # same phone: linked, not duplicated
     made = call("POST", f"/v1/crm/from-conversation/{simulated['id']}", "editor1", world.t1).json()
     card = call("GET", f"/v1/crm/contacts/{made['contact_id']}", "viewer1", world.t1).json()
     assert card["source"] == "whatsapp" and card["synthetic"] and card["phone"] == "+5215500000001"
     assert call("GET", "/v1/whatsapp/inbox", "other2", world.t2).json() == []
-    assert (
-        detail(call("POST", "/v1/whatsapp/simulate", "other2", world.t2, json=sim))
-        == "whatsapp_account_missing"
-    )
+    missing = call("POST", "/v1/whatsapp/simulate", "other2", world.t2, json=sim)
+    assert detail(missing) == "whatsapp_account_missing"
     with admin.connect() as conn:
         assert audit_all(conn) == []

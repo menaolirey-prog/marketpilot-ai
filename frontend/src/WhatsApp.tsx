@@ -70,7 +70,7 @@ export function WhatsAppView({ onNavigate }: { onNavigate: (v: View) => void }) 
       <section className="panel">
         <h3>Conexión</h3>
         <ul>
-          <li>Servidor: {state.server_configured ? "secreto de la app y token de verificación configurados" : "pendiente: falta el secreto de la app de Meta y el token de verificación (el webhook rechaza todo)"}</li>
+          <li>Servidor: {state.server_configured ? "secreto de la app, token de verificación y rol de enrutamiento configurados" : "pendiente: falta el secreto de la app de Meta, el token de verificación o el rol de enrutamiento (el webhook rechaza todo)"}</li>
           <li>Número: {state.account ? `${state.account.display_phone || "sin mostrar"} · ID ${state.account.phone_number_id} · modo ${state.account.mode}${state.account.active ? "" : " · inactivo"}` : "sin conectar"}</li>
           <li>URL del webhook para Meta: <code>https://SU-DOMINIO/api{state.webhook_path}</code> (requiere HTTPS público)</li>
           <li>Envío: {state.sending}</li>

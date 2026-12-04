@@ -72,6 +72,7 @@ EXPECTED_ROLE_POLICIES: Mapping[str, Mapping[str, frozenset[str]]] = {
     "memberships": {AUTH_ROLE: frozenset({"r"}), PROVISIONER_ROLE: frozenset({"a"})},
     "audit_log": {PROVISIONER_ROLE: frozenset({"a"})},
     "publications": {SCHEDULER_ROLE: frozenset({"r"})},
+    "whatsapp_accounts": {SCHEDULER_ROLE: frozenset({"r"})},
 }
 
 # Privilegios EXACTOS por rol y tabla (mínimo privilegio).
@@ -123,7 +124,8 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "automation_settings": frozenset({"SELECT", "INSERT", "UPDATE"}),
 }
 EXPECTED_SCHEDULER_PRIVILEGES: Mapping[str, frozenset[str]] = {
-    "publications": frozenset({"SELECT"})
+    "publications": frozenset({"SELECT"}),
+    "whatsapp_accounts": frozenset({"SELECT"}),
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),
