@@ -145,16 +145,16 @@ export function AnalyticsView() {
 
       <section className="panel">
         <h3>Campañas</h3>
-        <p className="muted small">Producción y oportunidades observadas por campaña. Las publicaciones son DEMO: alcance e interacciones no están disponibles hasta conectar las cuentas.</p>
+        <p className="muted small">Producción y oportunidades observadas por campaña. Las publicaciones en DEMO o en el simulador no salen a ninguna red; alcance e interacciones no están disponibles hasta conectar las cuentas.</p>
         <div className="table-wrap">
           <table className="table small">
-            <thead><tr><th>Campaña</th><th>Estado</th><th className="num">Piezas aprobadas</th><th className="num">Reels aprobados</th><th className="num">Publicadas (DEMO)</th><th className="num">Contactos</th><th className="num">Oportunidades</th><th>Valor ganado</th><th>Alcance</th></tr></thead>
+            <thead><tr><th>Campaña</th><th>Estado</th><th className="num">Piezas aprobadas</th><th className="num">Reels aprobados</th><th className="num">Publicadas (DEMO o simulador)</th><th className="num">Publicadas (reales)</th><th className="num">Contactos</th><th className="num">Oportunidades</th><th>Valor ganado</th><th>Alcance</th></tr></thead>
             <tbody>
               {data.campanas.map((c) => (
                 <tr key={c.id}>
                   <td>{c.nombre}</td><td>{c.estado.toLowerCase().replace(/_/g, " ")}</td>
                   <td className="num">{c.produccion.piezas_aprobadas}</td><td className="num">{c.produccion.reels_aprobados}</td>
-                  <td className="num">{c.publicaciones_simuladas.publicadas_demo}</td><td className="num">{c.contactos_observados}</td>
+                  <td className="num">{c.publicaciones_simuladas.publicadas_demo}</td><td className="num">{c.publicaciones_reales}</td><td className="num">{c.contactos_observados}</td>
                   <td className="num">{c.oportunidades}</td><td>{money(c.valor.ganado)}</td><td className="muted">No disponible</td>
                 </tr>
               ))}

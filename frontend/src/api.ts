@@ -917,7 +917,7 @@ export type CommercialBoard = {
   leads: Origins<{ total: number; por_origen: Record<string, number>; por_semana: [string, number][] }>;
   seguimientos: Origins<{ programados: number; pendientes: number; vencidos: number; cumplidos: number; cumplidos_a_tiempo: Ratio }>;
   whatsapp: Origins<{ conversaciones: number; por_canal: Record<string, number>; mensajes_cliente: number; respuestas_agente: number; derivadas_a_persona: number; ventana_24h_abierta: number; registradas_en_crm: Ratio }>;
-  campanas: { id: string; nombre: string; estado: string; canales: string[]; produccion: { piezas_aprobadas: number; reels_aprobados: number }; publicaciones_simuladas: { publicadas_demo: number; programadas_demo: number }; contactos_observados: number; oportunidades: number; valor: MoneySide }[];
+  campanas: { id: string; nombre: string; estado: string; canales: string[]; produccion: { piezas_aprobadas: number; reels_aprobados: number }; publicaciones_simuladas: { publicadas_demo: number; programadas_demo: number }; publicaciones_reales: number; contactos_observados: number; oportunidades: number; valor: MoneySide }[];
   no_disponible: { metrica: string; motivo: string }[];
 };
 export const analytics = {
