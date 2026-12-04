@@ -126,6 +126,13 @@ def process_job(
         if job is None:
             return None
         reason = _blocking_reason(conn, job)
+        outgoing = None
+        if reason is None and job.mode != "DEMO":
+            sender = social or SocialPublisher()
+            try:  # read the approved content as the person who scheduled it
+                outgoing = sender.prepare(conn, tenant_id, job)
+            except SocialError as exc:
+                reason = exc.code
         _actor(conn, Actor.system())
         if reason is not None:  # not retried: a person has to fix and schedule it again
             conn.execute(
@@ -140,15 +147,8 @@ def process_job(
                 return _retry_or_fail(conn, job, exc.code)
             _published(conn, job.id, reference)
             return "publicada"
-        sender = social or SocialPublisher()
-        try:
-            outgoing = sender.prepare(conn, tenant_id, job)
-        except SocialError as exc:
-            conn.execute(
-                text("UPDATE publications SET status = 'fallida', last_error = :e WHERE id = :i"),
-                {"e": exc.code, "i": job.id},
-            )
-            return "fallida"
+        if outgoing is None:  # pragma: no cover - prepared above for every non-DEMO job
+            raise RuntimeError("publication_not_prepared")
         conn.execute(
             text(
                 "UPDATE publications SET status = 'enviando', attempts = attempts + 1, next_attempt_at = now() WHERE id = :i"
