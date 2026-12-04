@@ -58,6 +58,8 @@ SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "crm_contacts": frozenset({"r", "a", "w"}),
     "crm_opportunities": frozenset({"r", "a", "w"}),
     "crm_activities": frozenset({"r", "a"}),
+    "crm_quotes": frozenset({"r", "a", "w"}),
+    "crm_appointments": frozenset({"r", "a", "w"}),
     "whatsapp_accounts": frozenset({"r", "a", "w"}),
     "automation_settings": frozenset({"r", "a", "w"}),
 }
@@ -120,6 +122,8 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "crm_contacts": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "crm_opportunities": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "crm_activities": frozenset({"SELECT", "INSERT"}),
+    "crm_quotes": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "crm_appointments": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "whatsapp_accounts": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "automation_settings": frozenset({"SELECT", "INSERT", "UPDATE"}),
 }

@@ -333,3 +333,19 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .trend-axes { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: var(--s2) var(--s4); margin: var(--s2) 0; }
 .trend-axes dt { font-size: 0.78rem; color: var(--muted); }
 .trend-axes dd { margin: 0; }
+
+/* cotizaciones y agenda */
+.quotes { margin-top: var(--s3); border-top: 1px solid var(--border); padding-top: var(--s3); }
+.quotes h5 { margin: 0 0 var(--s2); font-size: 0.86rem; }
+.quote-list { list-style: none; padding: 0; margin: 0 0 var(--s3); display: grid; gap: var(--s2); }
+.quote-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.quote-list .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+.quote-editor { display: grid; gap: var(--s2); margin-top: var(--s2); }
+.quote-line input:not([style]) { flex: 1 1 14rem; }
+.agenda-day h3 { text-transform: capitalize; }
+.agenda-list { list-style: none; padding: 0; margin: 0; }
+.agenda-item { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; gap: var(--s3); align-items: start; padding: var(--s2) 0; border-bottom: 1px solid var(--border); }
+.agenda-item:last-child { border-bottom: 0; }
+.agenda-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.88rem; }
+.agenda-cancelada strong { text-decoration: line-through; color: var(--muted); }
+@media (max-width: 40rem) { .agenda-item { grid-template-columns: 1fr; gap: var(--s1); } }

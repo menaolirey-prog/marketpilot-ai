@@ -530,6 +530,23 @@ const MESSAGES: Record<string, string> = {
   contact_not_found: "Ese contacto no existe.",
   opportunity_closed: "La oportunidad ya está cerrada.",
   lost_reason_required: "Indica el motivo de pérdida.",
+  quote_price_differs_from_catalogue: "El precio no coincide con el catálogo autorizado.",
+  quote_item_without_price: "Ese producto no tiene precio autorizado en esa moneda.",
+  quote_item_not_authorised: "Ese producto no está autorizado en la base de conocimiento.",
+  quote_outlives_price: "La cotización vencería después que el precio autorizado. Acorta la vigencia.",
+  quote_manual_item_incomplete: "Cada concepto manual necesita descripción y precio.",
+  quote_validity_out_of_range: "La vigencia debe estar entre hoy y un año.",
+  quote_needs_another_approver: "La aprueba otra persona con rol de aprobación (cuatro ojos).",
+  quote_invalid_transition: "La cotización ya no está en ese estado.",
+  quote_not_approved: "Primero debe aprobarse internamente.",
+  quote_not_sent: "Solo se registra la respuesta de cotizaciones enviadas.",
+  quote_not_replaceable: "Esa versión ya no se puede reemplazar.",
+  quote_expired: "La cotización está vencida: crea una nueva versión.",
+  appointment_overlap: "Ya tienes una cita en ese horario.",
+  appointment_in_past: "La cita no puede empezar en el pasado.",
+  appointment_range_invalid: "Revisa la hora de fin (máximo 8 horas).",
+  appointment_outcome_required: "Indica el resultado.",
+  appointment_closed: "Esa cita ya está cerrada.",
   import_empty: "El archivo no tiene filas con datos.",
   import_too_many_rows: "Máximo 1000 filas por importación.",
   followup_needs_date: "El seguimiento necesita fecha.",
@@ -889,3 +906,39 @@ export const analytics = {
 };
 export type ImportResult = { dry_run: boolean; created: number; summary: Record<string, number>; unknown_columns: string[]; rows: { line: number; status: string; error: string | null; name: string | null }[] };
 export const crmImport = (s: Session, csv: string, dry_run: boolean) => request<ImportResult>("POST", "/v1/crm/import", s, { csv, dry_run });
+
+export type CatalogItem = { version_id: string; kind: string; fields: { title?: string; price_amount?: string | null; price_currency?: string | null } };
+export type QuoteLineIn = { kb_version_id?: string; description?: string; quantity: string; unit_price?: string };
+export type Quote = {
+  id: string; code: string; opportunity_id: string; contact_name: string; opportunity_title: string; number: number; version: number;
+  status: "borrador" | "aprobada" | "enviada" | "aceptada" | "rechazada" | "reemplazada"; currency: string; total: string; subtotal: string; tax: string;
+  tax_rate: string | null; valid_until: string; manual_prices: boolean; synthetic: boolean; created_by: string; expired: boolean;
+  items: { description: string; quantity: string; unit_price: string; amount: string; kb_version_id: string | null }[];
+};
+export type Appointment = { id: string; contact_id: string; contact_name: string; opportunity_id: string | null; title: string; kind: string; starts_at: string; ends_at: string; location: string; notes: string; status: string; outcome: string | null; synthetic: boolean };
+export type AgendaData = { appointments: Appointment[]; followups: { id: string; contact_id: string; contact_name: string; opportunity_id: string | null; body: string; due_at: string; overdue: boolean }[]; days: number };
+export const sales = {
+  catalog: (s: Session) => request<CatalogItem[]>("GET", "/v1/kb/authorized", s),
+  quotes: (s: Session, opportunityId?: string) => request<Quote[]>("GET", `/v1/crm/quotes${opportunityId ? `?opportunity_id=${opportunityId}` : ""}`, s),
+  createQuote: (s: Session, body: { opportunity_id: string; currency: string; items: QuoteLineIn[]; tax_rate: string | null; valid_until: string | null; notes: string; replaces: string | null }) =>
+    request<{ id: string; code: string; version: number; total: string }>("POST", "/v1/crm/quotes", s, body),
+  approve: (s: Session, id: string) => request<unknown>("POST", `/v1/crm/quotes/${id}/approve`, s),
+  sent: (s: Session, id: string, channel: string, note: string) => request<unknown>("POST", `/v1/crm/quotes/${id}/sent`, s, { channel, note }),
+  decision: (s: Session, id: string, accepted: boolean, note: string) => request<unknown>("POST", `/v1/crm/quotes/${id}/decision`, s, { accepted, note }),
+  pdf: (s: Session, id: string) => requestBlob(`/v1/crm/quotes/${id}/pdf`, s),
+  agenda: (s: Session, days: number) => request<AgendaData>("GET", `/v1/crm/agenda?days=${days}`, s),
+  createAppointment: (s: Session, body: { contact_id: string; opportunity_id: string | null; title: string; kind: string; starts_at: string; ends_at: string; location: string; notes: string }) =>
+    request<{ id: string }>("POST", "/v1/crm/appointments", s, body),
+  appointmentStatus: (s: Session, id: string, status: string, outcome: string | null, follow_up_days: number | null) =>
+    request<unknown>("POST", `/v1/crm/appointments/${id}/status`, s, { status, outcome, follow_up_days }),
+  ics: (s: Session, id: string) => requestBlob(`/v1/crm/appointments/${id}/ics`, s),
+};
+
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}

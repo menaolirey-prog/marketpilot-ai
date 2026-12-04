@@ -13,6 +13,7 @@ import { SessionProvider, useSession } from "./session";
 import { StudioView } from "./Studio";
 import { applyTheme, initialTheme, persistTheme, type Theme } from "./theme";
 import { CrmView } from "./Crm";
+import { AgendaView } from "./Agenda";
 import { AnalyticsView } from "./Analytics";
 import { IntegrationsView } from "./Integrations";
 import { TrendsView } from "./Trends";
@@ -26,6 +27,7 @@ const NAV: [View, string, string, string[] | null][] = [
   ["trends", "Tendencias", "trends", null],
   ["whatsapp", "WhatsApp", "whatsapp", null],
   ["crm", "CRM", "crm", null],
+  ["agenda", "Agenda", "agenda", null],
   ["analytics", "Analítica", "analytics", null],
   ["calendar", "Calendario", "calendar", null],
   ["agents", "Agentes IA", "agents", null],
@@ -104,6 +106,8 @@ function Page({ view, onNavigate }: { view: View; onNavigate: (v: View) => void 
       return <ApprovalsView />;
     case "members":
       return <MembersView />;
+    case "agenda":
+      return <AgendaView />;
     case "analytics":
       return <AnalyticsView />;
     case "integrations":

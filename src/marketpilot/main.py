@@ -20,6 +20,7 @@ from marketpilot.api import (
     llm,
     publications,
     reels,
+    sales,
     trends,
     v1,
     whatsapp,
@@ -135,6 +136,7 @@ def create_app(
     app.include_router(whatsapp.webhook)
     app.include_router(integrations.router)
     app.include_router(analytics.router)
+    app.include_router(sales.router)
     return app
 
 
