@@ -7,6 +7,7 @@ the speech engines (GPL-3.0 parts) stay at arm's length from MarketPilot's own c
 """
 
 import json
+import os
 import sys
 import wave
 from pathlib import Path
@@ -24,7 +25,12 @@ def piper(job):
 
 def kokoro(job):
     import numpy
+    import phonemizer.backend.espeak.api as espeak
     from kokoro_onnx import Kokoro
+
+    # The phonemizer copies the installed library to /tmp, which is mounted noexec on purpose: link
+    # to the read-only installed file instead of loading code from a writable directory.
+    espeak.shutil.copy = lambda source, target, **_: os.symlink(source, target)
 
     engine = Kokoro(job["model"], job["voices"])
     for index, line in enumerate(job["lines"]):
