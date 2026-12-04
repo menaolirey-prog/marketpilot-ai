@@ -547,6 +547,8 @@ const MESSAGES: Record<string, string> = {
   appointment_range_invalid: "Revisa la hora de fin (máximo 8 horas).",
   appointment_outcome_required: "Indica el resultado.",
   appointment_closed: "Esa cita ya está cerrada.",
+  job_not_cancellable: "Ese trabajo ya empezó o terminó; no se puede cancelar.",
+  job_not_found: "No se encontró el trabajo.",
   import_empty: "El archivo no tiene filas con datos.",
   import_too_many_rows: "Máximo 1000 filas por importación.",
   followup_needs_date: "El seguimiento necesita fecha.",
@@ -799,7 +801,7 @@ export const creative = {
   approveRender: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/renders/${id}/approve`, s),
   reels: (s: Session, campaign: string) => request<Reel[]>("GET", `/v1/creative/campaigns/${campaign}/reels`, s),
   createReel: (s: Session, source_render_id: string, audio: { voice_id: string; speed: number; captions: boolean; script?: string[] | null } | null = null) =>
-    request<{ reel_id: string; replayed: boolean }>("POST", "/v1/creative/reels", s, audio ? { source_render_id, voice: { voice_id: audio.voice_id, speed: audio.speed }, captions: audio.captions, script: audio.script ?? null } : { source_render_id }),
+    request<{ reel_id?: string; job_id?: string; status?: string; replayed: boolean }>("POST", "/v1/creative/reels", s, audio ? { source_render_id, voice: { voice_id: audio.voice_id, speed: audio.speed }, captions: audio.captions, script: audio.script ?? null } : { source_render_id }),
   voices: (s: Session) => request<VoiceCatalog>("GET", "/v1/creative/reels/voices", s),
   voiceSample: (s: Session, id: string, speed: number) => requestPreview(`/v1/creative/reels/voices/${id}/preview?speed=${speed}`, s, {}),
   discardReel: (s: Session, id: string, reason: string) => request<unknown>("POST", `/v1/creative/reels/${id}/discard`, s, { reason }),
@@ -942,3 +944,9 @@ export function saveBlob(blob: Blob, name: string): void {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export type ReelJob = { id: string; status: "en_cola" | "procesando" | "completado" | "fallido" | "cancelado"; stage: string; progress: number; attempts: number; error_code: string | null; reel_id: string | null; created_at: string; next_attempt_at: string; voice_id: string | null };
+export const reelJobs = {
+  list: (s: Session, campaignId: string) => request<ReelJob[]>("GET", `/v1/creative/campaigns/${campaignId}/reel-jobs`, s),
+  cancel: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/reel-jobs/${id}/cancel`, s),
+};

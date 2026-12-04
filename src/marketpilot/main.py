@@ -30,6 +30,7 @@ from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
 from marketpilot.campaigns.service import CampaignService
 from marketpilot.core.config import Settings
+from marketpilot.creative.jobs import ReelWorker
 from marketpilot.db.session import create_db_engine
 from marketpilot.llm.registry import PROVIDER_FACTORIES, ProviderFactory
 from marketpilot.llm.secrets import SecretResolver
@@ -76,24 +77,29 @@ def create_app(
         app.state.campaign_service = CampaignService(engine, llm_service)
         auth_engine = _auth_engine(resolved)
         app.state.auth_engine = auth_engine
-        scheduler_engine, worker = None, None
+        scheduler_engine, worker, reel_worker = None, None, None
         if resolved.scheduler_database_url is not None:
             scheduler_engine = create_engine(
                 resolved.scheduler_database_url.get_secret_value(),
-                pool_size=1,
+                pool_size=2,
                 max_overflow=0,
                 pool_pre_ping=True,
                 connect_args={"connect_timeout": 5},
             )
             worker = Worker(scheduler_engine, engine)
             worker.start()
+            reel_worker = ReelWorker(scheduler_engine, engine, reels.produce)
+            reel_worker.start()
         app.state.publication_worker = worker
+        app.state.reel_worker = reel_worker
         app.state.scheduler_engine = scheduler_engine
         try:
             yield
         finally:
             if worker is not None:
                 worker.stop()
+            if reel_worker is not None:
+                reel_worker.stop()
             if scheduler_engine is not None:
                 scheduler_engine.dispose()
             engine.dispose()

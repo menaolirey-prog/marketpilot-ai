@@ -1,5 +1,6 @@
 import type { ArtDirection, PhotoSuggestion } from "./api";
 import { Compare } from "./Compare";
+import { ReelJobs } from "./ReelJobs";
 import { ReelVoice, type ReelAudio } from "./ReelVoice";
 import { shortId, VisualLibrary } from "./Library";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -129,6 +130,7 @@ export function StudioView() {
   const [kits, setKits] = useState<BrandKit[] | null>(null);
   const [approved, setApproved] = useState<Campaign[]>([]);
   const [campaignId, setCampaignId] = useState("");
+  const [jobsKey, setJobsKey] = useState(0);
   const [content, setContent] = useState<ContentPiece[]>([]);
   const [pieceRef, setPieceRef] = useState("");
   const [format, setFormat] = useState("post_cuadrado");
@@ -264,6 +266,7 @@ export function StudioView() {
   const download = (name: string, fetcher: (s: Session) => Promise<Blob>) =>
     attempt("download", async () => saveFile(await run(fetcher), name));
 
+  const reloadPieces = useCallback(async () => { if (campaignId) await loadPieces(campaignId); }, [campaignId, loadPieces]);
   const act = (label: string, work: (s: Session) => Promise<unknown>, done: string) =>
     attempt(label, async () => {
       await run(work);
@@ -514,11 +517,12 @@ export function StudioView() {
                   {first.status === "borrador" && mine(first.created_by) ? <span className="muted small">Pendiente de aprobación por otra persona.</span> : null}
                   {first.format === "carrusel" && first.status === "aprobado" && canWrite ? <ReelVoice value={audio} onChange={setAudio} campaignId={campaignId} pieceRef={first.piece_ref} /> : null}
                   {first.format === "carrusel" && first.status === "aprobado" && (!upToDate || audio) && canWrite ? (
-                    <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("reel", (s) => creative.createReel(s, first.render_id, audio), audio ? "Reel con voz listo." : "Reel listo.")}>
-                      {busy === "reel" ? "Generando reel…" : own.length ? "Generar reel con el motor nuevo" : "Generar reel MP4"}
+                    <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void act("reel", async (s) => { const r = await creative.createReel(s, first.render_id, audio); setJobsKey((k) => k + 1); return r; }, "Reel en cola: se genera en segundo plano (uno a la vez). Puedes seguir trabajando.")}>
+                      {busy === "reel" ? "Enviando a la cola…" : own.length ? "Generar reel con el motor nuevo" : "Generar reel MP4"}
                     </button>
                   ) : null}
                 </div>
+                {first.format === "carrusel" && campaignId ? <ReelJobs campaignId={campaignId} refreshKey={jobsKey} onFinished={reloadPieces} /> : null}
                 {own.map((reel) => (
                   <div key={reel.id}>
                     <h4>Reel · motor v{reel.engine_version}{reel.current_engine ? "" : " (anterior)"} · {(reel.duration_ms / 1000).toFixed(1)} s · {reel.has_audio ? `con voz ${reel.narration?.voice ?? ""} · ${reel.narration?.speed ?? 1}×${reel.narration?.trimmed ? " · algunos párrafos solo en pantalla" : ""}` : "sin audio"} {reel.discarded_reason ? <strong>DESCARTADO</strong> : <StatusBadge status={reel.status} />}</h4>
