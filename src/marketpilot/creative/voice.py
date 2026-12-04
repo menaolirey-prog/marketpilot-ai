@@ -232,7 +232,15 @@ def plan(
             return _scene_parts(slide, cap)
         # A paragraph may only leave the screen if the script really says it.
         says_it = bool(slide.body) and slide.body.rstrip(".") in script[index]
-        return [(script[index], cap and says_it, "script")]
+        # What is already large on screen, or an address, is spoken but not repeated as a caption.
+        return [
+            (
+                said,
+                cap and says_it and "http" not in said and said.rstrip(".") not in slide.headline,
+                "script",
+            )
+            for said in sentences(script[index])
+        ]
 
     shape = [
         [(said, cap, kind) for shown, cap, kind in parts(i, s) for said in sentences(speech_text(shown))]

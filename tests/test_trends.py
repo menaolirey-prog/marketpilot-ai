@@ -158,6 +158,9 @@ def test_reel_script_uses_only_approved_sentences_and_paragraphs_never_vanish() 
         )
 
     assert any(ln.caption for ln in plan(script).scenes[2].lines)
+    closing = [*script[:4], script[4] + " Conozca más en https://www.ciia-2.com/"]
+    shown = " ".join(ln.text for sc in plan(closing).scenes for ln in sc.lines if ln.caption)
+    assert "punto com" not in shown and "Lo repetitivo" not in shown and "El alcance" in shown
     other = [*script[:2], "Posibilidades según el caso.", *script[3:]]
     assert not any(ln.caption for ln in plan(other).scenes[2].lines)  # paragraph stays on screen
 
