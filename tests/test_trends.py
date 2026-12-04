@@ -128,6 +128,18 @@ def test_signal_level_is_counted_from_independent_sites_and_needs_an_authorised_
     assert analysis.opportunities(many, KB, NOW)[0]["confidence"] == "alta"
     assert analysis.opportunities(many, [("Panadería", "Pan artesanal")], NOW) == []
     assert analysis.opportunities([_item(1, "a.example", days=90)], KB, NOW) == []
+    noise = [
+        _item(1, "a.example", "Robots que automatizan la colada"),
+        _item(2, "b.example", "Agentic benchmark"),
+    ]
+    assert analysis.opportunities(noise, KB, NOW) == []
+    people = [("Capacitación", "Capacitación en IA")]
+    assert (
+        analysis.opportunities(
+            [_item(3, "a.example", "Why your fine-tuning job is slow")], people, NOW
+        )
+        == []
+    )
     same = [_item(i, f"{h}.example", "El mismo titular de agentes") for i, h in enumerate("abcd")]
     assert analysis.opportunities(same, KB, NOW)[0]["items"] == 1  # syndicated copies count once
 

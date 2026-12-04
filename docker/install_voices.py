@@ -34,13 +34,13 @@ for source, target, digest in (
     (
         "kokoro-v1.0.int8.onnx",
         "kokoro-v1.0.int8.onnx",
-        "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
-    ),  # pragma: allowlist secret
+        "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",  # pragma: allowlist secret
+    ),
     (
         "voices-v1.0.bin",
         "kokoro-voices-v1.0.bin",
-        "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
-    ),  # pragma: allowlist secret
+        "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",  # pragma: allowlist secret
+    ),
 ):
     data = urllib.request.urlopen(KOKORO + source, timeout=600).read()  # noqa: S310
     if hashlib.sha256(data).hexdigest() != digest:

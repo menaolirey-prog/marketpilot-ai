@@ -15,6 +15,11 @@ from urllib.parse import urlsplit
 from marketpilot.claims.textnorm import normalize
 
 WINDOW = timedelta(days=45)
+# Headlines about other matters that merely share a word with a topic.
+UNRELATED = re.compile(
+    r"robot|humanoid|pregnan|embarazo|pedofil|biotech|medic|clinic|health|salud|benchmark|llama\.cpp|fine.?tuning|"
+    r"\bgpus?\b|kernel|quantiz|militar|\bwar\b|guerra|elecciones|futbol|videojuego|\bgames?\b|planet|galax|protein"
+)
 
 
 @dataclass(frozen=True)
@@ -47,14 +52,14 @@ TOPICS: tuple[Topic, ...] = (
     ),
     Topic(
         "datos", "Analítica y uso de datos",
-        r"\bdatos\b|\bdata\b|analytics|analitica|forecast|predic|dashboard", r"analitica|datos|predic",
+        r"analytics|analitica|forecast|business intelligence|inteligencia de negocios|data (strategy|quality|governance|platform|analyst|driven|agent)|(calidad|gobierno|analisis|estrategia) de datos", r"analitica|datos|predic",
         "Antes de predecir, conviene saber qué datos existen",
         "Enseñar qué información reunir antes de un análisis",
         ("carrusel", "artículo LinkedIn"), ("linkedin", "instagram"),
     ),
     Topic(
         "formacion", "Capacitación en IA",
-        r"capacit|formacion|\bskills?\b|\bcursos?\b|upskill|alfabetiz|literacy|\beducaci|\beducation|trabajadores|workers?|\bjobs?\b|\bempleos?\b",
+        r"capacitacion|formacion (de|en|para|profesional)|\bcursos?\b|upskill|reskill|alfabetizacion|ai literacy|workforce|educacion|\beducation|educators?|teachers?|profesores|docentes|estudiantes|\bstudents?\b|aprender (a usar|ia)|futuro del trabajo|future of work",
         r"capacit|formacion|curso|taller|docente|educa",
         "La herramienta cambia. ¿Y la forma de trabajar del equipo?",
         "Plantear qué necesita aprender un equipo antes de adoptar IA",
@@ -118,7 +123,7 @@ def opportunities(
         hits: dict[str, dict[str, Any]] = {}  # the same headline in several sites counts once
         for item in recent:
             head = normalize(item["title"])
-            if re.search(topic.terms, head):
+            if re.search(topic.terms, head) and not UNRELATED.search(head):
                 hits.setdefault(head, item)
         if not services or not hits:
             continue

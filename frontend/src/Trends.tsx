@@ -59,7 +59,7 @@ export function TrendsView({ onNavigate }: { onNavigate: (v: View) => void }) {
       <div className="page-head">
         <div>
           <h2>Tendencias</h2>
-          <p className="muted">Lectura real de fuentes públicas. Los hechos son las noticias; la lectura comercial es una hipótesis que decides tú.</p>
+          <p className="muted">Lectura real de fuentes públicas. Los hechos son las noticias; la lectura comercial es una hipótesis que decides tú. El nivel cuenta cuántos sitios distintos hablan del tema; no mide si a tu cliente le interesa: revisa las evidencias.</p>
         </div>
         {canWrite ? (
           <button type="button" className="btn btn-primary" disabled={!!busy || feeds.length === 0} onClick={() => void act("refresh", refresh)}>
