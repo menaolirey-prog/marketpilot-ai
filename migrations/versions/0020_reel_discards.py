@@ -60,8 +60,8 @@ def upgrade() -> None:
     )
     _secure(
         "reel_discards",
-        f"{_WRITERS} AND actor = app_actor_user() AND EXISTS "
-        "(SELECT 1 FROM creative_reels r WHERE r.id = reel_id AND r.tenant_id = reel_discards.tenant_id)",  # noqa: S608
+        f"{_WRITERS} AND actor = app_actor_user() AND EXISTS "  # noqa: S608
+        "(SELECT 1 FROM creative_reels r WHERE r.id = reel_id AND r.tenant_id = reel_discards.tenant_id)",
     )
     op.execute(
         """
