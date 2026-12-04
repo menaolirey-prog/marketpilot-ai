@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from marketpilot.agents import critic
+from marketpilot.agents import caption_lint, critic
 from marketpilot.agents.context import load_tenant_facts
 from marketpilot.agents.schemas import ContentBundle
 from marketpilot.api.campaigns import _service as campaign_service
@@ -217,6 +217,11 @@ def critique(campaign_id: uuid.UUID, request: Request, access: Reader) -> dict[s
                 "channel": p.channel,
                 "hooks": [asdict(h) for h in critic.hooks(p)],
                 "reel_script": critic.reel_script(p.slides, p.cta) if p.slides else [],
+                "caption_lint": caption_lint.lint(
+                    "\n\n".join(x for x in (p.body, p.cta, " ".join(p.hashtags)) if x), p.channel
+                )
+                if p.channel in caption_lint.VISIBLE
+                else None,
             }
             for p in bundle.pieces
         ],

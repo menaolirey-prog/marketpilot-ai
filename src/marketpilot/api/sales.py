@@ -20,6 +20,7 @@ from marketpilot.agents.context import load_tenant_facts
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action
+from marketpilot.crm import agenda as free_time
 from marketpilot.crm import quotes as q
 from marketpilot.db.tenancy import tenant_transaction
 
@@ -518,3 +519,35 @@ def appointment_ics(appointment_id: uuid.UUID, request: Request, access: Reader)
     ]  # fmt: skip
     return Response("\r\n".join(lines) + "\r\n", media_type="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="cita.ics"'})  # fmt: skip
+
+
+@router.get("/agenda/slots")
+def agenda_slots(
+    request: Request,
+    access: Reader,
+    days: int = 7,
+    minutes: Literal[15, 30, 45, 60, 90] = 30,
+    start_hour: int = 9,
+    end_hour: int = 18,
+    utc_offset_minutes: int = 0,
+) -> dict[str, Any]:
+    """Free times in the CURRENT user's internal agenda, to propose in a conversation (by a person)."""
+    if not (
+        0 <= start_hour < end_hour <= 23 and -720 <= utc_offset_minutes <= 840 and 1 <= days <= 30
+    ):
+        raise fail(422, "slots_range_invalid")
+    now = datetime.now(UTC)
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        busy = [
+            (r.starts_at, r.ends_at)
+            for r in conn.execute(
+                text(
+                    "SELECT starts_at, ends_at FROM crm_appointments WHERE assigned_to = :u "
+                    "AND status = 'programada' AND ends_at > now() AND starts_at < now() + make_interval(days => :d)"
+                ),
+                {"u": access.principal.user_id, "d": days + 1},
+            )
+        ]
+    slots = free_time.free_slots(busy, now, days=days, minutes=minutes, start_hour=start_hour,
+                              end_hour=end_hour, utc_offset_minutes=utc_offset_minutes)  # fmt: skip
+    return {"slots": [s.isoformat() for s in slots], "minutes": minutes, "busy": len(busy)}
