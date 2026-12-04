@@ -271,7 +271,7 @@ def test_social_publishing_simulator_oauth_confirmation_and_safety(
     assert all(
         items[p]["status"] == "publicada" and items[p]["external_ref"].startswith("SIM-")
         for p in (ig, fb, li)
-    )
+    ), {p: (items[p]["status"], items[p]["last_error"]) for p in (ig, fb, li)}
     assert sorted(p["network"] for p in sim.posts) == ["facebook", "instagram", "linkedin"]
     approved_text = sim.posts[0]["text"]
     assert approved_text and all(p["text"] for p in sim.posts)
