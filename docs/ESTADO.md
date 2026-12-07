@@ -82,7 +82,7 @@ Ver la sección «Integraciones» de la app; resumen:
 
 ## Siguiente incremento
 
-1. Integrar la pila de PR #58–#65 en `main`, en orden (#63 aislamiento de pruebas; #64 reels en el calendario).
+1. Integrar la pila de PR #58–#64 en `main`, en orden (#63 aislamiento de pruebas; #64 reels en el calendario).
    Al desplegar 0027: respaldo, capas finas, `migrate`, `bootstrap`, recrear api y dex, reiniciar web.
 2. Fotos IA distintas por escena: el motor ya reparte varias fotos aprobadas por escena (`extra_photo_ids`); falta un lote de Cloudflare autorizado.
 3. Biblioteca de música con licencia; carga de locución autorizada.
