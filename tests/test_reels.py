@@ -6,6 +6,7 @@ import os
 import secrets
 import shutil
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,9 @@ from marketpilot.creative import jobs, motion, reel
 from marketpilot.creative import render as R
 from marketpilot.db.bootstrap import bootstrap_roles
 from marketpilot.db.rls_audit import audit_all
+from marketpilot.publishing import worker as pub_worker
+from marketpilot.publishing.dispatch import SocialPublisher
+from marketpilot.publishing.simulator import Simulator
 
 from .pg import PgUrls
 from .test_auth_api import Caller, Cast, admin, call, cast, client, detail, fetcher, idp  # noqa: F401
@@ -148,6 +152,39 @@ def test_reel_flow_approval_download_and_isolation(
     assert detail(post("approver1", f"/reels/{draft}/approve")) == "reel_discarded"
     again = call("GET", f"/v1/creative/campaigns/{cid}/reels", "viewer1", world.t1).json()
     assert {x["id"]: x["discarded_reason"] for x in again}[draft] == "Subtítulo ilegible"
+
+    # The approved reel goes to the calendar and, in SIMULADOR mode, through the official adapters.
+    created = call(
+        "POST", "/v1/social/connections/simulated", "admin1", world.t1, json={"provider": "meta"}
+    )
+    assert created.status_code == 201, created.text
+    accounts = call("GET", "/v1/social/connections", "viewer1", world.t1).json()["connections"]
+    kind = {a["kind"]: a["id"] for a in accounts}
+    when = datetime.now(UTC).isoformat()
+
+    def schedule(channel: str, reel: str, conn: str | None) -> Any:
+        body = {"render_id": source["source_render_id"], "channel": channel, "scheduled_at": when,
+                "mode": "SIMULADOR", "connection_id": conn, "reel_id": reel}  # fmt: skip
+        return call("POST", "/v1/publications", "editor1", world.t1, json=body)
+
+    assert (
+        detail(schedule("instagram", draft, kind["instagram"])) == "reel_not_approved"
+    )  # discarded draft
+    assert detail(schedule("linkedin", rid, kind["instagram"])) == "reel_channel_not_supported"
+    ig = schedule("instagram", rid, kind["instagram"]).json()["id"]
+    fb = schedule("facebook", rid, kind["facebook_page"]).json()["id"]
+    sim = Simulator(container_polls=0)
+    assert (
+        pub_worker.run_once(
+            scheduler, engine, pub_worker.DemoPublisher(), SocialPublisher(simulator=sim)
+        )
+        == 2
+    )
+    items = {
+        i["id"]: i for i in call("GET", "/v1/publications", "viewer1", world.t1).json()["items"]
+    }
+    assert {items[ig]["status"], items[fb]["status"]} == {"publicada"}, items
+    assert items[ig]["reel_id"] == rid and sorted(x["kind"] for x in sim.posts) == ["REELS", "reel"]
 
     url = f"/v1/creative/reels/{rid}/download"
     video = call("GET", url, "viewer1", world.t1)

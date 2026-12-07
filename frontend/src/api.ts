@@ -550,6 +550,8 @@ const MESSAGES: Record<string, string> = {
   job_not_cancellable: "Ese trabajo ya empezó o terminó; no se puede cancelar.",
   job_not_found: "No se encontró el trabajo.",
   connection_required: "Elige la cuenta conectada para ese canal.",
+  reel_not_approved: "El reel debe estar aprobado, no descartado y ser de esta pieza.",
+  reel_channel_not_supported: "Los reels solo se publican en Instagram y Facebook.",
   connection_mismatch: "Esa cuenta no corresponde al canal o al modo elegido.",
   real_publishing_disabled: "La publicación real está desactivada en el servidor.",
   confirmation_needs_another_person: "La confirma otra persona con rol de aprobación.",
@@ -763,15 +765,15 @@ export type Publication = {
   id: string; campaign_id: string; campaign_name: string; render_id: string; piece_ref: string; channel: "instagram" | "facebook" | "linkedin";
   mode: "DEMO" | "SIMULADOR" | "REAL"; status: "programada" | "enviando" | "publicada" | "cancelada" | "fallida" | "revisar"; scheduled_at: string; attempts: number;
   last_error: string | null; external_ref: string | null; published_at: string | null; scheduled_by: string;
-  connection_id: string | null; confirmed_by: string | null; account_name: string | null;
+  connection_id: string | null; confirmed_by: string | null; account_name: string | null; reel_id?: string | null;
 };
 export type Schedulable = { render_id: string; campaign_id: string; campaign_name: string; piece_ref: string; format: string; template: string; slides: number };
-export type CalendarData = { items: Publication[]; schedulable: Schedulable[]; paused: boolean; worker_running: boolean; modes: ("DEMO" | "SIMULADOR" | "REAL")[] };
+export type CalendarData = { items: Publication[]; schedulable: Schedulable[]; paused: boolean; worker_running: boolean; modes: ("DEMO" | "SIMULADOR" | "REAL")[]; reels?: { id: string; source_render_id: string; campaign_name: string; duration_ms: number; has_audio: boolean }[] };
 export type PublicationEvent = { id: number; event: string; detail: string | null; actor_user_id: string | null; at: string };
 export const publications = {
   calendar: (s: Session) => request<CalendarData>("GET", "/v1/publications", s),
   events: (s: Session, id: string) => request<PublicationEvent[]>("GET", `/v1/publications/${id}/events`, s),
-  schedule: (s: Session, body: { render_id: string; channel: string; scheduled_at: string; mode?: string; connection_id?: string | null }) =>
+  schedule: (s: Session, body: { render_id: string; channel: string; scheduled_at: string; mode?: string; connection_id?: string | null; reel_id?: string | null }) =>
     request<{ id: string; replayed: boolean }>("POST", "/v1/publications", s, body),
   cancel: (s: Session, id: string) => request<unknown>("POST", `/v1/publications/${id}/cancel`, s),
   reschedule: (s: Session, id: string, scheduled_at: string) => request<unknown>("POST", `/v1/publications/${id}/reschedule`, s, { scheduled_at }),

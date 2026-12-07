@@ -108,11 +108,20 @@ def downgrade() -> None:
     for table in ("sandbox_messages", "sandbox_conversations"):
         op.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE sandbox_messages DISABLE TRIGGER sandbox_messages_append_only")
+    op.execute("ALTER TABLE sandbox_conversations DISABLE TRIGGER sandbox_conversations_guard_trg")
+    op.execute(  # CRM contacts keep their data but lose the link to a removed WhatsApp conversation
+        "DO $$ BEGIN IF to_regclass('crm_contacts') IS NOT NULL THEN "
+        "ALTER TABLE crm_contacts NO FORCE ROW LEVEL SECURITY; "
+        "UPDATE crm_contacts SET conversation_id = NULL WHERE conversation_id IN "
+        "(SELECT id FROM sandbox_conversations WHERE channel = 'whatsapp'); "
+        "ALTER TABLE crm_contacts FORCE ROW LEVEL SECURITY; END IF; END $$"
+    )
     op.execute(
         "DELETE FROM sandbox_messages WHERE conversation_id IN "
         "(SELECT id FROM sandbox_conversations WHERE channel = 'whatsapp')"
     )
     op.execute("DELETE FROM sandbox_conversations WHERE channel = 'whatsapp'")
+    op.execute("ALTER TABLE sandbox_conversations ENABLE TRIGGER sandbox_conversations_guard_trg")
     op.execute("ALTER TABLE sandbox_messages ENABLE TRIGGER sandbox_messages_append_only")
     for table in ("sandbox_messages", "sandbox_conversations"):
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")

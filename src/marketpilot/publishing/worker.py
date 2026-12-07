@@ -96,7 +96,21 @@ def _blocking_reason(conn: Connection, job: object) -> str | None:
             {"r": job.render_id},  # type: ignore[attr-defined]
         ).scalars()
     )
-    return None if statuses == {"aprobado"} else "render_not_approved"
+    if statuses != {"aprobado"}:
+        return "render_not_approved"
+    reel_id = getattr(job, "reel_id", None)
+    if (
+        reel_id is not None
+        and not conn.execute(
+            text(
+                "SELECT 1 FROM creative_reels r WHERE r.id = :i AND r.status = 'aprobado' "
+                "AND NOT EXISTS (SELECT 1 FROM reel_discards d WHERE d.reel_id = r.id)"
+            ),
+            {"i": reel_id},
+        ).first()
+    ):
+        return "reel_not_approved"
+    return None
 
 
 def process_job(
@@ -117,7 +131,7 @@ def process_job(
         job = conn.execute(
             text(
                 "SELECT id, campaign_id, artifact_id, render_id, piece_ref, channel, attempts, scheduled_by, "
-                "mode, connection_id, confirmed_by "
+                "mode, connection_id, confirmed_by, reel_id "
                 "FROM publications WHERE id = :i AND status = 'programada' AND next_attempt_at <= now() "
                 "FOR UPDATE SKIP LOCKED"
             ),

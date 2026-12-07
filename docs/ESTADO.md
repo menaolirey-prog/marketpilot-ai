@@ -1,6 +1,6 @@
 # Estado de MarketPilot AI (para reanudar el desarrollo)
 
-Actualizado: 2026-12-04. Mantener breve: qué funciona, con qué evidencia, qué falta y el siguiente paso.
+Actualizado: 2026-12-07. Mantener breve: qué funciona, con qué evidencia, qué falta y el siguiente paso.
 
 ## Niveles de integración
 
@@ -23,6 +23,7 @@ Actualizado: 2026-12-04. Mantener breve: qué funciona, con qué evidencia, qué
 | Analítica comercial: observado / simulado / no disponible, export CSV | Operativo | `api/analytics.py`, `tests/test_analytics.py` |
 | WhatsApp Cloud API: webhook firmado, enrutado por número, simulador, borradores | Nivel 2; envío deshabilitado | `tests/test_whatsapp.py` |
 | Publicación Meta (FB/IG) y LinkedIn: adaptadores oficiales, simulador de contrato, OAuth, tokens cifrados, envío en dos fases, modo REAL con confirmación de otra persona | Nivel 2 (simulador); REAL apagado | `publishing/{meta,linkedin,simulator,dispatch}.py`, `tests/test_social.py` |
+| Reels en el calendario (video a Instagram Reels y Facebook Reels por el adaptador oficial; solo reels aprobados y no descartados) | Nivel 2 (simulador) | migración `0027_reel_publications`, `tests/test_reels.py` |
 | Integraciones y activación (estado real, lista única) | Operativo | `api/integrations.py` |
 
 ## Prueba integral (reproducible)
@@ -44,6 +45,8 @@ quitaban el LOGIN a `mp_scheduler`. Ahora:
 - Instancia propia: `sh scripts/test-db.sh up` (proyecto `marketpilot-tests`, puerto 54330, datos en tmpfs) y
   `sh scripts/itest.sh <pruebas> -m integration` con credenciales efímeras de prueba (las de CI), nunca las del `.env`.
 - Ya no hace falta re-ejecutar `bootstrap` tras las pruebas.
+
+- Corregida la bajada de `0023_whatsapp` cuando existen conversaciones de WhatsApp (guardia y vínculo del CRM).
 
 ## Hallazgos del despliegue local (corregidos o pendientes)
 
@@ -79,10 +82,10 @@ Ver la sección «Integraciones» de la app; resumen:
 
 ## Siguiente incremento
 
-1. Integrar la pila de PR #58–#62 en `main` (en ese orden).
-2. Publicación de reels (video) en el adaptador de Meta desde el calendario (hoy el calendario programa piezas de imagen).
-3. Fotos IA distintas por escena: el motor ya reparte varias fotos aprobadas por escena (`extra_photo_ids`); falta un lote de Cloudflare autorizado.
-4. Biblioteca de música con licencia; carga de locución autorizada.
+1. Integrar la pila de PR #58–#65 en `main`, en orden (#63 aislamiento de pruebas; #64 reels en el calendario).
+   Al desplegar 0027: respaldo, capas finas, `migrate`, `bootstrap`, recrear api y dex, reiniciar web.
+2. Fotos IA distintas por escena: el motor ya reparte varias fotos aprobadas por escena (`extra_photo_ids`); falta un lote de Cloudflare autorizado.
+3. Biblioteca de música con licencia; carga de locución autorizada.
 
 ## Cómo reanudar
 
