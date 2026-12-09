@@ -1,6 +1,6 @@
 # Estado de MarketPilot AI (para reanudar el desarrollo)
 
-Actualizado: 2026-12-08. Mantener breve: qué funciona, con qué evidencia, qué falta y el siguiente paso.
+Actualizado: 2026-12-09. Mantener breve: qué funciona, con qué evidencia, qué falta y el siguiente paso.
 
 ## Niveles de integración
 
@@ -43,6 +43,23 @@ Resultado 2026-12-04: **34/34 pasos**, sin errores de consola. Evidencia en `doc
 - Despliegue local: base en `0027_reel_publications`; `mp_scheduler` con LOGIN; colas activas; sin errores de arranque. Datos conservados (19 campañas, CRM intacto).
 - Verificación en navegador real (`http://127.0.0.1:5173`), 15/15: inicio de sesión, empresas (Aurora y CIIA2), las 16 pantallas de ambas empresas sin errores de consola, y recorrido campaña con contenido aprobado → reel aprobado → calendario → publicación SIMULADOR por la cola → WhatsApp simulado → oportunidad en CRM → analítica (todo contado como simulado).
 - Pendiente de la usuaria: presupuesto de IA de diciembre en CIIA2 (Configuración → IA, como propietaria).
+
+## Límites del proveedor de IA (2026-12-09)
+
+Causa comprobada del `PROVIDER_QUOTA` de «Capacitación ejecutiva en IA para directivos» (CIIA2): no fue Groq.
+La reserva de la etapa de contenido era 4 102 tokens de entrada estimados (458 sistema + 2 993 prompt + 652
+esquema) + 3 991 de salida configurada = 8 093 > 8 000 tokens/min del plan gratuito, y MarketPilot rechazaba
+antes de llamar (0 tokens, 0 intentos) con un código que parecía temporal; esperar o reintentar nunca podía
+funcionar. La estrategia (6 020 tokens reales: 3 440 entrada + 2 580 salida) sí cabía.
+- La salida se ajusta por solicitud para caber en el límite real por minuto (nunca por debajo de 3 000 tokens);
+  si aun así no cabe: `PROVIDER_REQUEST_TOO_LARGE` (sin reintento).
+- Códigos distintos: `PROVIDER_RATE_LIMITED` (ventana por minuto, temporal), `PROVIDER_QUOTA` (cuota diaria),
+  `RATE_LIMITED` (429 real con Retry-After), `BUDGET`/`BUDGET_NOT_CONFIGURED` (presupuesto interno).
+- Nunca se vuelve a llamar antes del `Retry-After` del proveedor.
+- Límite temporal: la campaña queda FALLIDA con su causa y se programa una reanudación (`generation_resumes`,
+  migración `0028`); un trabajador en segundo plano la ejecuta al reabrirse la ventana con el comando de sistema
+  `AUTO_RESUME`, que vuelve solo al paso interrumpido y no gasta los 3 reintentos manuales (máx. 3 automáticas).
+- Pruebas con Groq simulado: `tests/test_llm_providers.py`, `tests/test_generation_resume.py`.
 
 ## Pruebas aisladas del entorno operativo (2026-12-07)
 

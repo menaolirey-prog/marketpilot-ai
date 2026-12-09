@@ -152,6 +152,8 @@ class CampaignDetail(CampaignOut):
         True  # True si lo último generado vino del proveedor simulado (o nada aún)
     )
     generation_provider: str | None = None
+    # Reanudación automática programada tras un límite TEMPORAL del proveedor (si la hay).
+    pending_resume: dict[str, Any] | None = None
 
 
 class CommandResult(BaseModel):
@@ -273,7 +275,10 @@ def create_campaign(
 @router.get("/{campaign_id}", response_model=CampaignDetail)
 def get_campaign(campaign_id: uuid.UUID, request: Request, access: Reader) -> CampaignDetail:
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
-        return _detail(conn, campaign_id, access)
+        detail = _detail(conn, campaign_id, access)
+        return detail.model_copy(
+            update={"pending_resume": _service(request).pending_resume(conn, campaign_id)}
+        )
 
 
 @router.patch("/{campaign_id}", response_model=CampaignDetail)

@@ -149,6 +149,7 @@ export type Campaign = {
   created_by: string;
   submitted_by: string | null;
   last_error_code: string | null;
+  pending_resume?: { reason: string; resume_at: string } | null;
   created_at: string;
   updated_at: string;
   state_changed_at: string;

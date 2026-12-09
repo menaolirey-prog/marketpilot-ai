@@ -29,6 +29,7 @@ from marketpilot.api import (
 from marketpilot.api.ratelimit import AgentLimiter
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
+from marketpilot.campaigns.resume import ResumeWorker
 from marketpilot.campaigns.service import CampaignService
 from marketpilot.core.config import Settings
 from marketpilot.creative.jobs import ReelWorker
@@ -79,7 +80,7 @@ def create_app(
         app.state.campaign_service = CampaignService(engine, llm_service)
         auth_engine = _auth_engine(resolved)
         app.state.auth_engine = auth_engine
-        scheduler_engine, worker, reel_worker = None, None, None
+        scheduler_engine, worker, reel_worker, resume_worker = None, None, None, None
         if resolved.scheduler_database_url is not None:
             scheduler_engine = create_engine(
                 resolved.scheduler_database_url.get_secret_value(),
@@ -101,6 +102,8 @@ def create_app(
             worker.start()
             reel_worker = ReelWorker(scheduler_engine, engine, reels.produce)
             reel_worker.start()
+            resume_worker = ResumeWorker(scheduler_engine, app.state.campaign_service)
+            resume_worker.start()
         app.state.publication_worker = worker
         app.state.reel_worker = reel_worker
         app.state.scheduler_engine = scheduler_engine
@@ -111,6 +114,8 @@ def create_app(
                 worker.stop()
             if reel_worker is not None:
                 reel_worker.stop()
+            if resume_worker is not None:
+                resume_worker.stop()
             if scheduler_engine is not None:
                 scheduler_engine.dispose()
             engine.dispose()

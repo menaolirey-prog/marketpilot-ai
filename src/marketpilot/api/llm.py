@@ -126,6 +126,8 @@ _LLM_ERRORS = {
     "TIMEOUT": (504, "llm_timeout"),
     "RATE_LIMITED": (429, "provider_rate_limited"),
     "PROVIDER_QUOTA": (429, "provider_quota_exhausted"),
+    "PROVIDER_RATE_LIMITED": (429, "provider_minute_window_full"),
+    "PROVIDER_REQUEST_TOO_LARGE": (422, "provider_request_too_large"),
     "CIRCUIT_OPEN": (503, "provider_temporarily_disabled"),
     "PROVIDER_NOT_ENABLED": (409, "provider_not_enabled"),
     "MISSING_API_KEY": (409, "provider_not_enabled"),

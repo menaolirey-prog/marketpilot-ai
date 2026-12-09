@@ -22,6 +22,8 @@ from marketpilot.llm.base import (
     LlmError,
     ProviderCallError,
     ProviderQuotaError,
+    ProviderRateLimitedError,
+    ProviderRequestTooLargeError,
     RateLimitError,
 )
 from marketpilot.llm.mock import MockProvider
@@ -162,10 +164,11 @@ def test_provider_quota_is_enforced_before_calling_and_is_separate_from_the_tena
     transport = Transport()
     s = svc(app, transport, policy(requests_per_minute=1))
     assert run(s, t1).status == "ok"
-    with pytest.raises(ProviderQuotaError):
+    with pytest.raises(ProviderRateLimitedError) as limited:
         run(s, t2)  # la cuota del proveedor es de la clave del operador: compartida entre empresas
+    assert 0 < (limited.value.retry_after or 0) <= 61
     assert transport.calls == 1
-    assert runs(admin, t2)[-1].error_code == "PROVIDER_QUOTA"
+    assert runs(admin, t2)[-1].error_code == "PROVIDER_RATE_LIMITED"  # ventana por minuto: temporal
     with admin.connect() as conn:
         budget = conn.execute(
             text("SELECT reserved_tokens FROM usage_budgets WHERE tenant_id = :t"), {"t": t2.id}
@@ -176,10 +179,10 @@ def test_provider_quota_is_enforced_before_calling_and_is_separate_from_the_tena
 def test_tokens_per_window_limit(seeder: Seeder, admin: Engine, app: Engine) -> None:
     t = groq_tenant(seeder, admin)
     transport = Transport()
-    with pytest.raises(ProviderQuotaError):
+    with pytest.raises(ProviderRequestTooLargeError):
         run(
             svc(app, transport, policy(tokens_per_minute=10)), t
-        )  # la reserva (prompt + max_tokens) no cabe
+        )  # la reserva (prompt + max_tokens) no cabe ni reduciendo la salida: no es una cuota temporal
     assert transport.calls == 0
 
 
@@ -188,11 +191,19 @@ def test_rate_limit_retries_honour_retry_after_with_a_cap(
 ) -> None:
     t = groq_tenant(seeder, admin, retries=2)
     sleeps: list[float] = []
-    transport = Transport(RateLimitError(retry_after=1.5), RateLimitError(retry_after=30.0), OK)
+    transport = Transport(RateLimitError(retry_after=1.5), OK)
     result = run(svc(app, transport, policy(max_backoff_seconds=2.0), sleeps=sleeps), t)
-    assert result.status == "ok" and transport.calls == 3
-    assert sleeps == [1.5, 2.0]  # Retry-After respetado y acotado por la política
-    assert runs(admin, t)[-1].attempts == 3
+    assert (
+        result.status == "ok" and transport.calls == 2 and sleeps == [1.5]
+    )  # Retry-After respetado
+    assert runs(admin, t)[-1].attempts == 2
+    # Retry-After mayor que la espera permitida: NUNCA se vuelve a llamar antes; se devuelve el error
+    # con su retry_after para que la campaña programe la reanudación (sin bloquear la solicitud).
+    sleeps.clear()
+    transport = Transport(RateLimitError(retry_after=1.5), RateLimitError(retry_after=30.0), OK)
+    with pytest.raises(RateLimitError) as exc:
+        run(svc(app, transport, policy(max_backoff_seconds=2.0), sleeps=sleeps), t)
+    assert transport.calls == 2 and sleeps == [1.5] and exc.value.retry_after == 30.0
 
 
 def test_server_errors_use_exponential_backoff_and_non_retryable_errors_stop(
@@ -261,3 +272,60 @@ def test_key_never_appears_in_rows_errors_or_logs(
             conn.execute(text("SELECT * FROM llm_runs WHERE tenant_id = :t"), {"t": t.id}).all()
         )
     assert KEY not in dump
+
+
+class Recording(Transport):
+    def __init__(self, *outcomes: Any) -> None:
+        super().__init__(*outcomes)
+        self.bodies: list[Mapping[str, Any]] = []
+
+    def __call__(
+        self, url: str, headers: Mapping[str, str], body: Mapping[str, Any], timeout: float
+    ) -> Mapping[str, Any]:
+        self.bodies.append(body)
+        return super().__call__(url, headers, body, timeout)
+
+
+def _max_output(admin: Engine, t: Tenant, value: int) -> None:
+    with admin.begin() as conn:
+        conn.execute(
+            text("UPDATE tenant_llm_settings SET max_tokens = :m WHERE tenant_id = :t"),
+            {"m": value, "t": t.id},
+        )
+
+
+def test_a_request_that_does_not_fit_the_minute_window_gets_a_smaller_output_cap(
+    seeder: Seeder, admin: Engine, app: Engine
+) -> None:
+    """Caso real de CIIA2: 4 102 tokens de entrada + 3 991 de salida = 8 093 > 8 000 por minuto.
+    Antes se rechazaba siempre como «cuota»; ahora la salida se ajusta a 3 898 y la llamada cabe."""
+    t = groq_tenant(seeder, admin)
+    _max_output(admin, t, 3991)
+    transport = Recording()
+    prompt = "x" * (4102 * 4 - 3)  # estimate_tokens -> 4102
+    result = run(svc(app, transport, policy(tokens_per_minute=8000)), t, prompt=prompt)
+    assert result.status == "ok" and transport.bodies[0]["max_completion_tokens"] == 8000 - 4102
+    assert runs(admin, t)[-1].reserved_tokens in (0, 8000)  # reserva dentro del límite
+
+
+def test_a_request_too_large_even_with_the_minimum_output_is_refused_without_calling(
+    seeder: Seeder, admin: Engine, app: Engine
+) -> None:
+    t = groq_tenant(seeder, admin)
+    _max_output(admin, t, 3991)
+    transport = Recording()
+    with pytest.raises(ProviderRequestTooLargeError):
+        run(svc(app, transport, policy(tokens_per_minute=8000)), t, prompt="x" * (6000 * 4))
+    assert transport.calls == 0  # nunca se llama: esperar no lo arreglaría
+
+
+def test_the_daily_window_is_reported_as_exhausted_until_midnight(
+    seeder: Seeder, admin: Engine, app: Engine
+) -> None:
+    t = groq_tenant(seeder, admin)
+    s = svc(app, Transport(), policy(requests_per_day=1))
+    assert run(s, t).status == "ok"
+    with pytest.raises(ProviderQuotaError) as exc:
+        run(s, t)
+    assert exc.value.code == "PROVIDER_QUOTA" and exc.value.window == "day"
+    assert 60 < (exc.value.retry_after or 0) <= 86_460

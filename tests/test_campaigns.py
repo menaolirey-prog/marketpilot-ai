@@ -245,7 +245,7 @@ def test_state_machine_table_matches_the_database_rules() -> None:
     assert {c.value for c in USER_COMMANDS} | {c.value for c in SYSTEM_COMMANDS} == {
         c.value for c in Command
     }
-    assert len(RULES) == 30 and all(r.roles for r in RULES)
+    assert len(RULES) == 32 and all(r.roles for r in RULES)
 
 
 def test_database_rule_table_equals_the_code_table(admin: Engine) -> None:

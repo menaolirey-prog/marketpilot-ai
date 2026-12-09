@@ -281,7 +281,7 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
           Alguna fuente usada cambió ({c.stale_reasons.map((r) => REASON_LABEL[r] ?? r).join(", ")}). No se puede aprobar hasta regenerar con información vigente.
         </p>
       ) : null}
-      {lastFailure ? <p className="notice notice-error">Última falla: {lastFailure}. {c.retry_count}/3 reintentos usados.</p> : null}
+      {lastFailure ? <FailureNotice code={lastFailure} retries={c.retry_count} resume={c.pending_resume ?? null} /> : null}
       {lastFailure ? <FailureDetail events={c.events} /> : null}
 
       <ol className="stepper" aria-label="Progreso">
@@ -558,5 +558,25 @@ export function CampaignsView() {
         </>
       )}
     </section>
+  );
+}
+
+const LIMITS: Record<string, [string, string]> = {
+  PROVIDER_RATE_LIMITED: ["Límite por minuto del proveedor (temporal)", "Se llenó la ventana de un minuto del plan gratuito. Se reanuda sola cuando se reabre; no gasta tus reintentos."],
+  RATE_LIMITED: ["El proveedor pidió esperar (temporal)", "El proveedor respondió 429. Se reanuda sola después del tiempo que indicó; no gasta tus reintentos."],
+  PROVIDER_QUOTA: ["Cuota diaria del proveedor agotada", "Se agotó el límite diario del plan gratuito. Se reanuda sola al reabrirse la ventana (medianoche UTC)."],
+  PROVIDER_REQUEST_TOO_LARGE: ["Solicitud demasiado grande para el límite del proveedor", "Ni reduciendo la respuesta cabe en el límite por minuto. Esperar no sirve: hay que reducir la información enviada o usar otro plan."],
+  BUDGET: ["Presupuesto interno de IA agotado", "Se alcanzó el límite mensual fijado en Configuración → IA. Lo amplía una persona administradora."],
+  BUDGET_NOT_CONFIGURED: ["Sin presupuesto interno de IA para este mes", "Fíjalo en Configuración → IA (persona propietaria o administradora)."],
+};
+
+function FailureNotice({ code, retries, resume }: { code: string; retries: number; resume: { reason: string; resume_at: string } | null }) {
+  const [title, text] = LIMITS[code] ?? [`Última falla: ${code}`, ""];
+  return (
+    <div className="notice notice-error" role="status">
+      <strong>{title}.</strong> {text}
+      {resume ? <div>Reanudación automática programada: {new Date(resume.resume_at).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" })}. Se retoma en el paso interrumpido, sin repetir lo aprobado.</div> : null}
+      <div className="small">{retries}/3 reintentos manuales usados.</div>
+    </div>
   );
 }
