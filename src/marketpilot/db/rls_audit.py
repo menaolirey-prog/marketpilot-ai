@@ -60,6 +60,7 @@ SCOPED_POLICY_TABLES: Mapping[str, frozenset[str]] = {
     "crm_activities": frozenset({"r", "a"}),
     "crm_quotes": frozenset({"r", "a", "w"}),
     "crm_appointments": frozenset({"r", "a", "w"}),
+    "reel_jobs": frozenset({"r", "a", "w"}),
     "whatsapp_accounts": frozenset({"r", "a", "w"}),
     "automation_settings": frozenset({"r", "a", "w"}),
 }
@@ -75,6 +76,7 @@ EXPECTED_ROLE_POLICIES: Mapping[str, Mapping[str, frozenset[str]]] = {
     "audit_log": {PROVISIONER_ROLE: frozenset({"a"})},
     "publications": {SCHEDULER_ROLE: frozenset({"r"})},
     "whatsapp_accounts": {SCHEDULER_ROLE: frozenset({"r"})},
+    "reel_jobs": {SCHEDULER_ROLE: frozenset({"r"})},
 }
 
 # Privilegios EXACTOS por rol y tabla (mínimo privilegio).
@@ -124,12 +126,14 @@ EXPECTED_APP_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "crm_activities": frozenset({"SELECT", "INSERT"}),
     "crm_quotes": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "crm_appointments": frozenset({"SELECT", "INSERT", "UPDATE"}),
+    "reel_jobs": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "whatsapp_accounts": frozenset({"SELECT", "INSERT", "UPDATE"}),
     "automation_settings": frozenset({"SELECT", "INSERT", "UPDATE"}),
 }
 EXPECTED_SCHEDULER_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "publications": frozenset({"SELECT"}),
     "whatsapp_accounts": frozenset({"SELECT"}),
+    "reel_jobs": frozenset({"SELECT"}),
 }
 EXPECTED_AUTH_PRIVILEGES: Mapping[str, frozenset[str]] = {
     "tenants": frozenset({"SELECT"}),

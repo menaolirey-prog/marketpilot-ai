@@ -349,3 +349,6 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .agenda-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.88rem; }
 .agenda-cancelada strong { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 40rem) { .agenda-item { grid-template-columns: 1fr; gap: var(--s1); } }
+.reel-jobs { display: grid; gap: var(--s2); margin: var(--s3) 0; }
+.reel-job { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
+.reel-job progress { width: min(14rem, 100%); accent-color: var(--accent); }
