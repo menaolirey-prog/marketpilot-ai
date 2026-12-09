@@ -44,6 +44,8 @@ from marketpilot.llm.base import (
     LlmTimeoutError,
     ProviderCallError,
     ProviderQuotaError,
+    ProviderRateLimitedError,
+    ProviderRequestTooLargeError,
     ToolCallRequest,
     estimate_tokens,
 )
@@ -58,6 +60,8 @@ from marketpilot.llm.secrets import EnvSecretResolver, SecretResolver
 
 logger = logging.getLogger("marketpilot.llm")
 _COST_QUANT = Decimal("0.000001")
+# Minimum output kept when fitting a request into the per-minute limit (largest observed outputs: ~2 600).
+MIN_FIT_OUTPUT = 3000
 
 
 @dataclass(frozen=True)
@@ -186,6 +190,23 @@ class LlmService:
                 self._open_until[provider] = time.monotonic() + policy.circuit_cooldown_seconds
                 self._failures[provider] = 0
 
+    def _fit_output(self, provider: str, input_tokens: int, max_output: int) -> int:
+        """A request must fit the provider's REAL per-minute token limit by itself. If input plus the
+        configured output does not fit, the output cap is lowered for THIS request (never raised and
+        never below MIN_FIT_OUTPUT, above the largest outputs observed); if it still does not fit, the
+        request is refused as too large instead of being reported as a temporary quota."""
+        policy = self._policies.get(provider)
+        limit = (
+            policy.tokens_per_minute if policy is not None and provider in REAL_PROVIDERS else None
+        )
+        if limit is None or input_tokens + max_output <= limit:
+            return max_output
+        room = limit - input_tokens
+        if room < min(MIN_FIT_OUTPUT, max_output):
+            raise ProviderRequestTooLargeError()
+        logger.info("salida ajustada a %s tokens para caber en %s tokens/min", room, limit)
+        return room
+
     def _reserve_provider_quota(self, provider: str, tokens: int, moment: datetime) -> None:
         """Cuota REAL del proveedor (límites del operador): contadores globales por ventana, atómicos."""
         policy = self._policies.get(provider)
@@ -210,7 +231,7 @@ class LlmService:
                 if max_requests is None and max_tokens is None:
                     continue
                 if max_tokens is not None and tokens > max_tokens:
-                    raise ProviderQuotaError()
+                    raise ProviderRequestTooLargeError()  # esperar no sirve: nunca cabe en la ventana
                 granted = conn.execute(
                     text(
                         "INSERT INTO llm_provider_usage (provider, window_kind, window_start, requests, tokens) "
@@ -228,8 +249,12 @@ class LlmService:
                         "mt": max_tokens,
                     },
                 ).one_or_none()
-                if granted is None:
-                    raise ProviderQuotaError()  # la transacción revierte cualquier incremento parcial
+                if granted is None:  # la transacción revierte cualquier incremento parcial
+                    if kind == "minute":
+                        reopen = start + timedelta(minutes=1)
+                        raise ProviderRateLimitedError((reopen - moment).total_seconds() + 1)
+                    reopen = start + timedelta(days=1)
+                    raise ProviderQuotaError((reopen - moment).total_seconds() + 60)
 
     # ------------------------------------------------------------------ API principal
     def run(
@@ -407,6 +432,9 @@ class LlmService:
             if max_tokens_cap is not None and max_tokens_cap > 0:
                 # The agent may only LOWER the tenant's limit (smaller quota reservations).
                 cfg["max_tokens"] = min(int(cfg["max_tokens"]), int(max_tokens_cap))
+            cfg["max_tokens"] = self._fit_output(
+                cfg["provider"], estimate_tokens(prompt), int(cfg["max_tokens"])
+            )
             price = conn.execute(
                 text(
                     "SELECT version, currency, unit_price_in, unit_price_out FROM price_book "
@@ -504,6 +532,8 @@ class LlmService:
                 break
             # Backoff exponencial acotado; respeta Retry-After del proveedor si viene (también acotado).
             wait = getattr(last, "retry_after", None)
+            if wait is not None and wait > max_backoff:
+                break  # never call again before the provider's Retry-After: the caller reschedules
             delay = min(max_backoff, wait if wait is not None else 0.5 * (2 ** (attempts - 1)))
             if delay > 0 and attempts < int(cfg["max_retries"]) + 1:
                 self._sleep(delay)

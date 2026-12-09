@@ -67,6 +67,15 @@ _ERRORS: Mapping[str, tuple[int, str]] = MappingProxyType(
 )
 
 
+# Provider limits that reopen by themselves: the generation is resumed automatically, not failed for good.
+TEMPORARY_LIMITS = frozenset(
+    {"PROVIDER_RATE_LIMITED", "RATE_LIMITED", "PROVIDER_QUOTA", "CIRCUIT_OPEN"}
+)
+MAX_AUTO_RESUMES = 3
+MIN_RESUME_WAIT = 30.0
+RESUME_MARGIN = 5.0
+
+
 class CampaignError(Exception):
     def __init__(self, status: int, code: str) -> None:
         super().__init__(code)
@@ -753,6 +762,8 @@ class CampaignService:
                 trace.step("llm", f"{agent}-{attempt}", exc.code, latency_ms=_ms_since(started),
                            detail={"provider_code": exc.provider_code})  # fmt: skip
                 failure = {"code": exc.code}
+                if getattr(exc, "retry_after", None) is not None:
+                    failure["retry_after"] = round(float(exc.retry_after), 1)  # type: ignore[attr-defined]
                 if exc.provider_code:
                     failure["provider_code"] = (
                         exc.provider_code
@@ -796,6 +807,9 @@ class CampaignService:
                 failure,
                 error_code=code,
             )
+            if code in TEMPORARY_LIMITS:
+                self._schedule_resume(tenant_id, campaign_id, row.row_version + 1, code,
+                                      failure.get("retry_after"))  # fmt: skip
             return False
         produced, produced_run = output, run_id
 
@@ -843,6 +857,79 @@ class CampaignService:
                                  {"artifact_id": str(artifact.id), "findings": len(result.findings)})  # fmt: skip
         except DBAPIError as exc:
             raise translate_db_error(exc) from exc
+
+    def _schedule_resume(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, failed_version: int,
+                         reason: str, retry_after: float | None) -> None:  # fmt: skip
+        """A temporary provider limit: resume automatically when the window reopens (never sooner),
+        at most MAX_AUTO_RESUMES times per campaign. Nothing waits inside an HTTP request."""
+        wait = max(MIN_RESUME_WAIT, float(retry_after or MIN_RESUME_WAIT)) + RESUME_MARGIN
+        with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
+            done = conn.execute(
+                text("SELECT count(*) FROM generation_resumes WHERE campaign_id = :c"),
+                {"c": campaign_id},
+            ).scalar_one()
+            if done >= MAX_AUTO_RESUMES:
+                return
+            conn.execute(
+                text(
+                    "INSERT INTO generation_resumes (tenant_id, campaign_id, failed_version, reason, resume_at) "
+                    "VALUES (:t, :c, :v, :r, now() + make_interval(secs => :w)) "
+                    "ON CONFLICT (tenant_id, campaign_id, failed_version) DO NOTHING"
+                ),
+                {"t": tenant_id, "c": campaign_id, "v": failed_version, "r": reason, "w": wait},
+            )
+
+    def resume(self, tenant_id: uuid.UUID, resume_id: uuid.UUID) -> str:
+        """Resumes a campaign stopped by a temporary limit: back to the interrupted generative step
+        (previous_state) with the system command AUTO_RESUME, without touching approved steps or the
+        person's retries. If anything changed since the failure (cancelled, retried by hand, edited),
+        the resumption is discarded."""
+        with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
+            job = conn.execute(
+                text(
+                    "SELECT id, campaign_id, failed_version FROM generation_resumes WHERE id = :i "
+                    "AND status = 'pendiente' AND resume_at <= now() FOR UPDATE SKIP LOCKED"
+                ),
+                {"i": resume_id},
+            ).one_or_none()
+            if job is None:
+                return "sin_trabajo"
+            c = self._lock(conn, job.campaign_id)
+            outcome = "reanudada"
+            if (
+                c.state != State.FALLIDA.value
+                or c.row_version != job.failed_version
+                or c.last_error_code not in TEMPORARY_LIMITS
+                or c.previous_state is None
+            ):
+                outcome = "sin_cambios_necesarios"
+            else:
+                self._transition(conn, c, State(c.previous_state), Command.AUTO_RESUME, SYSTEM_ACTOR, None,
+                                 {"motivo": c.last_error_code})  # fmt: skip
+            conn.execute(
+                text(
+                    "UPDATE generation_resumes SET status = :s, outcome = :o, done_at = now() WHERE id = :i"
+                ),
+                {
+                    "s": "hecha" if outcome == "reanudada" else "descartada",
+                    "o": outcome,
+                    "i": job.id,
+                },
+            )
+            campaign = job.campaign_id
+        if outcome == "reanudada":
+            self.advance(tenant_id, campaign)
+        return outcome
+
+    def pending_resume(self, conn: Connection, campaign_id: uuid.UUID) -> dict[str, Any] | None:
+        row = conn.execute(
+            text(
+                "SELECT reason, resume_at FROM generation_resumes WHERE campaign_id = :c AND status = 'pendiente' "
+                "ORDER BY resume_at LIMIT 1"
+            ),
+            {"c": campaign_id},
+        ).one_or_none()
+        return None if row is None else {"reason": row.reason, "resume_at": row.resume_at}
 
     def _emit(
         self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, expected_version: int, command: Command,

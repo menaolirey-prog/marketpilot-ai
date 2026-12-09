@@ -55,9 +55,31 @@ class RateLimitError(LlmError):
 
 
 class ProviderQuotaError(LlmError):
-    """Cuota del proveedor configurada por el operador agotada (RPM/RPD/TPM/TPD): no se llama."""
+    """Cuota DIARIA del proveedor (RPD/TPD, límites del operador) agotada: no se llama.
+    `retry_after`: segundos hasta que se reabre la ventana (medianoche UTC)."""
 
     code = "PROVIDER_QUOTA"
+
+    def __init__(self, retry_after: float | None = None, window: str = "day") -> None:
+        super().__init__()
+        self.retry_after = retry_after
+        self.window = window
+
+
+class ProviderRateLimitedError(ProviderQuotaError):
+    """Ventana POR MINUTO del proveedor (RPM/TPM) llena: es TEMPORAL, se reabre en `retry_after` s."""
+
+    code = "PROVIDER_RATE_LIMITED"
+
+    def __init__(self, retry_after: float | None = None) -> None:
+        super().__init__(retry_after, "minute")
+
+
+class ProviderRequestTooLargeError(LlmError):
+    """La solicitud por sí sola supera el límite de tokens por minuto del proveedor, incluso con la
+    salida reducida al mínimo útil: esperar no sirve (no se programa reintento)."""
+
+    code = "PROVIDER_REQUEST_TOO_LARGE"
 
 
 class CircuitOpenError(LlmError):
