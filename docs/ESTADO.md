@@ -1,6 +1,6 @@
 # Estado de MarketPilot AI (para reanudar el desarrollo)
 
-Actualizado: 2026-12-07. Mantener breve: qué funciona, con qué evidencia, qué falta y el siguiente paso.
+Actualizado: 2026-12-08. Mantener breve: qué funciona, con qué evidencia, qué falta y el siguiente paso.
 
 ## Niveles de integración
 
@@ -34,6 +34,15 @@ aprobación por otra persona → pieza visual aprobada → calendario en modo SI
 Instagram contra el simulador) → consulta por WhatsApp (webhook firmado) → Agente de ventas en borrador →
 CRM (objeción detectada) → cotización con cuatro ojos y PDF → cita en horario libre → analítica.
 Resultado 2026-12-04: **34/34 pasos**, sin errores de consola. Evidencia en `docs/evidence/prueba-integral/` (no versionada).
+
+## Versión estable desplegada (2026-12-08)
+
+- PR #58–#64 integrados en `main` con merge commits, en orden y sin conflictos (`8de5c0d`); CI de `main` en verde (suite completa con navegador, FFmpeg y PostgreSQL).
+- Pruebas locales en la instancia aislada: 374 de integración correctas; las únicas fallas locales (33 unitarias y 2 de integración) son de renderizado porque este equipo no tiene el navegador de Playwright (en CI y en el contenedor sí).
+- Respaldo `backups/antes-0027-20261208-2111.dump` (+ `.sha256`), verificado restaurándolo en la instancia aislada: 19 campañas, 3 contactos, 3 oportunidades, `0026_social`.
+- Despliegue local: base en `0027_reel_publications`; `mp_scheduler` con LOGIN; colas activas; sin errores de arranque. Datos conservados (19 campañas, CRM intacto).
+- Verificación en navegador real (`http://127.0.0.1:5173`), 15/15: inicio de sesión, empresas (Aurora y CIIA2), las 16 pantallas de ambas empresas sin errores de consola, y recorrido campaña con contenido aprobado → reel aprobado → calendario → publicación SIMULADOR por la cola → WhatsApp simulado → oportunidad en CRM → analítica (todo contado como simulado).
+- Pendiente de la usuaria: presupuesto de IA de diciembre en CIIA2 (Configuración → IA, como propietaria).
 
 ## Pruebas aisladas del entorno operativo (2026-12-07)
 
@@ -82,10 +91,8 @@ Ver la sección «Integraciones» de la app; resumen:
 
 ## Siguiente incremento
 
-1. Integrar la pila de PR #58–#64 en `main`, en orden (#63 aislamiento de pruebas; #64 reels en el calendario).
-   Al desplegar 0027: respaldo, capas finas, `migrate`, `bootstrap`, recrear api y dex, reiniciar web.
-2. Fotos IA distintas por escena: el motor ya reparte varias fotos aprobadas por escena (`extra_photo_ids`); falta un lote de Cloudflare autorizado.
-3. Biblioteca de música con licencia; carga de locución autorizada.
+1. Fotos IA distintas por escena: el motor ya reparte varias fotos aprobadas por escena (`extra_photo_ids`); falta un lote de Cloudflare autorizado.
+2. Biblioteca de música con licencia; carga de locución autorizada.
 
 ## Cómo reanudar
 
