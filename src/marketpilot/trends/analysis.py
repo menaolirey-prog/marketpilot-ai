@@ -1,7 +1,10 @@
 """Deterministic opportunities: which dated public items touch what the company is authorised to say.
 
-FACTS are the items (title, source, dates, link). The signal level is COUNTED from independent
-domains. The commercial reading and the formats are HYPOTHESES, labelled as such, for a person to judge.
+FACTS are the items (title, source, dates, link). Two separate axes, never mixed:
+- corroboration: COUNTED from independent domains (how many sites talk about it);
+- relevance for the company: scored ONLY from its authorised information (what it actually offers),
+  so a topic every site mentions can still be irrelevant, and a niche one can be central.
+The commercial reading and the formats are HYPOTHESES, labelled as such, for a person to judge.
 No model is called and nothing is claimed about results.
 """
 
@@ -100,6 +103,111 @@ def signal(items: int, domains: int) -> tuple[str, str]:
     return "noticia aislada", "baja"
 
 
+_STOP = frozenset(
+    [
+        "para",
+        "como",
+        "sobre",
+        "entre",
+        "desde",
+        "hasta",
+        "donde",
+        "cuando",
+        "porque",
+        "pero",
+        "esta",
+        "este",
+        "estos",
+        "estas",
+        "tiene",
+        "tienen",
+        "puede",
+        "pueden",
+        "hacer",
+        "nuevo",
+        "nueva",
+        "nuevos",
+        "nuevas",
+        "sobre",
+        "with",
+        "from",
+        "that",
+        "this",
+        "have",
+        "will",
+        "your",
+        "their",
+        "about",
+        "into",
+        "more",
+        "what",
+        "when",
+        "which",
+        "there",
+        "these",
+        "those",
+        "than",
+        "then",
+        "they",
+        "them",
+        "been",
+        "being",
+        "would",
+        "could",
+        "should",
+        "after",
+        "before",
+        "over",
+        "under",
+        "while",
+        "where",
+        "inteligencia",
+        "artificial",
+        "empresa",
+        "empresas",
+    ]
+)
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]{5,}", normalize(text)) if w not in _STOP}
+
+
+def relevance(
+    topic: Topic, authorised: Sequence[tuple[str, str]], headlines: Sequence[str]
+) -> dict[str, Any]:
+    """Commercial relevance, independent of how many sources mention the topic.
+
+    Points come only from the company's authorised information: a service whose NAME matches the
+    topic is central (3), one that only mentions it in its description is secondary (1), and words
+    the headlines share with what the company offers add context (1 each, max 3)."""
+    points: list[dict[str, Any]] = []
+    central = [t for t, _ in authorised if re.search(topic.service, normalize(t))]
+    secondary = [
+        t
+        for t, body in authorised
+        if t not in central and re.search(topic.service, normalize(body))
+    ]
+    for t in central[:2]:
+        points.append({"points": 3, "reason": f"Servicio autorizado centrado en el tema: {t}"})
+    for t in secondary[:2]:
+        points.append({"points": 1, "reason": f"Servicio que lo menciona de forma secundaria: {t}"})
+    offer = set().union(*(_words(f"{t} {b}") for t, b in authorised)) if authorised else set()
+    news = set().union(*(_words(h) for h in headlines)) if headlines else set()
+    topic_words = _words(topic.label)
+    shared = sorted((offer & news) - topic_words)[:3]
+    if shared:
+        points.append(
+            {
+                "points": len(shared),
+                "reason": f"Palabras en común con la oferta: {', '.join(shared)}",
+            }
+        )
+    score = sum(p["points"] for p in points)
+    level = "alta" if score >= 6 else "media" if score >= 3 else "baja"
+    return {"level": level, "score": score, "points": points}
+
+
 def _domain(item: dict[str, Any]) -> str:
     return urlsplit(item["url"]).hostname or ""
 
@@ -130,6 +238,7 @@ def opportunities(
         found = list(hits.values())
         domains = sorted({_domain(i) for i in found})
         level, confidence = signal(len(found), len(domains))
+        fit = relevance(topic, authorised, [i["title"] for i in found])
         first = {d: next(i for i in found if _domain(i) == d) for d in domains}
         varied = sorted(first.values(), key=lambda i: i["published_at"], reverse=True)
         evidence = [*varied, *(i for i in found if i not in varied)][:4]
@@ -137,10 +246,18 @@ def opportunities(
             {
                 "key": topic.key, "topic": topic.label, "signal": level, "confidence": confidence,
                 "items": len(found), "domains": domains, "evidence": evidence, "services": services[:4],
-                "relevance": "alta" if len(services) > 1 and len(domains) > 1 else "media",
+                "relevance": fit["level"], "relevance_detail": fit,
                 "justification": f"Hipótesis: {topic.angle}. Se relaciona con información autorizada: {', '.join(services[:3])}.",
                 "hook": topic.hook, "formats": list(topic.formats), "channels": list(topic.channels),
             }
         )  # fmt: skip
     rank = {"alta": 0, "media": 1, "baja": 2}
-    return sorted(out, key=lambda o: (rank[o["confidence"]], rank[o["relevance"]], -o["items"]))
+    # Relevance for the company first; corroboration only breaks ties.
+    return sorted(
+        out,
+        key=lambda o: (
+            rank[o["relevance"]],
+            -o["relevance_detail"]["score"],
+            rank[o["confidence"]],
+        ),
+    )

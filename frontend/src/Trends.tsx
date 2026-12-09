@@ -59,7 +59,7 @@ export function TrendsView({ onNavigate }: { onNavigate: (v: View) => void }) {
       <div className="page-head">
         <div>
           <h2>Tendencias</h2>
-          <p className="muted">Lectura real de fuentes públicas. Los hechos son las noticias; la lectura comercial es una hipótesis que decides tú. El nivel cuenta cuántos sitios distintos hablan del tema; no mide si a tu cliente le interesa: revisa las evidencias.</p>
+          <p className="muted">Lectura real de fuentes públicas. Los hechos son las noticias; la lectura comercial es una hipótesis que decides tú. Se miden dos cosas por separado: la relevancia sale solo de la información autorizada de la empresa (qué ofrece), y la corroboración cuenta cuántos sitios distintos hablan del tema. Que muchos sitios lo mencionen no lo vuelve relevante. El orden sigue la relevancia.</p>
         </div>
         {canWrite ? (
           <button type="button" className="btn btn-primary" disabled={!!busy || feeds.length === 0} onClick={() => void act("refresh", refresh)}>
@@ -73,7 +73,11 @@ export function TrendsView({ onNavigate }: { onNavigate: (v: View) => void }) {
       {found.map((o) => (
         <article key={o.key} className="panel">
           <h3>{o.topic}</h3>
-          <p><strong>{o.signal}</strong> · confianza {o.confidence} · relevancia {o.relevance} · {o.items} noticias de {o.domains.length} sitios en 45 días</p>
+          <dl className="trend-axes">
+            <div><dt>Relevancia para la empresa</dt><dd><strong>{o.relevance}</strong> ({o.relevance_detail.score} pts)</dd></div>
+            <div><dt>Corroboración pública</dt><dd><strong>{o.confidence}</strong> · {o.items} noticias de {o.domains.length} sitios en 45 días</dd></div>
+          </dl>
+          <ul className="small muted">{o.relevance_detail.points.map((p) => <li key={p.reason}>+{p.points} · {p.reason}</li>)}</ul>
           <p>{o.justification}</p>
           <p><strong>Gancho propuesto:</strong> {o.hook}</p>
           <p className="muted">Formatos: {o.formats.join(", ")} · Canales: {o.channels.join(", ")}</p>

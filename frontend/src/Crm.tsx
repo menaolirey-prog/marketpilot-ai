@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { crm, describeError, type CrmContact, type CrmPipeline } from "./api";
 import { Loading } from "./components";
+import { CrmImport } from "./CrmImport";
 import { useSession } from "./session";
 
 const STAGE: Record<string, string> = {
@@ -109,6 +110,7 @@ export function CrmView() {
           </form>
         </section>
       ) : null}
+      {canWrite ? <CrmImport onDone={load} /> : null}
     </>
   );
 }
