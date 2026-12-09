@@ -692,8 +692,12 @@ class CampaignService:
         return row
 
     # ------------------------------------------------------------------ orquestador
-    def advance(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID) -> None:
-        """Avanza los estados generativos: agentes (E6/E7) y verificador determinista de afirmaciones."""
+    def advance(
+        self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, max_calls: int | None = None
+    ) -> None:
+        """Avanza los estados generativos: agentes (E6/E7) y verificador determinista de afirmaciones.
+        Con `max_calls=1` se ejecuta como mucho UNA generación (una sola solicitud al proveedor)."""
+        generated = False
         for _ in range(8):
             with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
                 row = conn.execute(
@@ -709,7 +713,10 @@ class CampaignService:
                 if state == State.VALIDANDO_AFIRMACIONES:
                     self._validate(tenant_id, campaign_id, row.row_version)
                     continue
-                if not self._generate(tenant_id, campaign_id, state, row):
+                if generated and max_calls == 1:
+                    return  # el tope de una sola generación ya se usó
+                generated = True
+                if not self._generate(tenant_id, campaign_id, state, row, max_calls):
                     return
             except CampaignError:
                 return  # otra operación (p. ej. CANCEL) ganó la carrera
@@ -724,8 +731,9 @@ class CampaignService:
         return now is not None and (State(now.state), now.row_version) == (state, version)
 
     def _generate(
-        self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, state: State, row: Any
-    ) -> bool:
+        self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, state: State, row: Any,
+        max_calls: int | None = None,
+    ) -> bool:  # fmt: skip
         agent, ready = _AGENTS[state]
         with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
             c = self._lock(conn, campaign_id)
@@ -745,7 +753,7 @@ class CampaignService:
         # Como máximo DOS solicitudes por generación: el segundo intento solo ocurre si la salida no cumple
         # el esquema o las reglas, o si el proveedor la rechazó con `json_validate_failed`. Cada intento es
         # una ejecución E3 distinta (clave de idempotencia propia, cuota reservada por separado).
-        for attempt in (1, 2):
+        for attempt in (1,) if max_calls == 1 else (1, 2):
             if attempt == 2:
                 trace.step(
                     "retry", f"{agent}-2", "reintento", detail={"motivo": failure.get("code")}
@@ -757,6 +765,7 @@ class CampaignService:
                     prompt=prompt, system=system, json_schema=module.SCHEMA, schema_name=agent,
                     idempotency_key=f"campaign:{campaign_id}:{row.row_version}:{agent}:{attempt}",
                     campaign_id=campaign_id, context={"agent": agent, "agent_context": ctx},
+                    max_calls=max_calls,
                 )  # fmt: skip
             except LlmError as exc:
                 trace.step("llm", f"{agent}-{attempt}", exc.code, latency_ms=_ms_since(started),
@@ -807,7 +816,7 @@ class CampaignService:
                 failure,
                 error_code=code,
             )
-            if code in TEMPORARY_LIMITS:
+            if code in TEMPORARY_LIMITS and max_calls != 1:  # a single-call run never reschedules
                 self._schedule_resume(tenant_id, campaign_id, row.row_version + 1, code,
                                       failure.get("retry_after"))  # fmt: skip
             return False
@@ -887,7 +896,7 @@ class CampaignService:
         with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
             job = conn.execute(
                 text(
-                    "SELECT id, campaign_id, failed_version FROM generation_resumes WHERE id = :i "
+                    "SELECT id, campaign_id, failed_version, max_calls FROM generation_resumes WHERE id = :i "
                     "AND status = 'pendiente' AND resume_at <= now() FOR UPDATE SKIP LOCKED"
                 ),
                 {"i": resume_id},
@@ -916,9 +925,9 @@ class CampaignService:
                     "i": job.id,
                 },
             )
-            campaign = job.campaign_id
+            campaign, max_calls = job.campaign_id, int(job.max_calls)
         if outcome == "reanudada":
-            self.advance(tenant_id, campaign)
+            self.advance(tenant_id, campaign, max_calls)
         return outcome
 
     def pending_resume(self, conn: Connection, campaign_id: uuid.UUID) -> dict[str, Any] | None:

@@ -110,3 +110,88 @@ def test_temporary_limit_schedules_a_resumption_that_continues_from_the_interrup
     with pytest.raises(Exception, match="permission denied"), scheduler.begin() as conn:
         conn.execute(text("UPDATE generation_resumes SET status = 'hecha'"))
     scheduler.dispose()
+
+
+class Scripted:
+    """Simulated provider shared by every client: each REQUEST (complete) consumes the next step,
+    so `calls` counts real requests, including in-request retries."""
+
+    def __init__(self, *steps: str) -> None:
+        self.steps = list(steps)
+        self.calls = 0
+
+    def __call__(self) -> Any:
+        outer = self
+
+        class Counting(MockProvider):
+            def complete(self, request: Any, *, api_key: str | None, timeout_seconds: float) -> Any:
+                outer.calls += 1
+                step = outer.steps.pop(0) if outer.steps else "ok"
+                return MockProvider([MockStep(step)]).complete(  # type: ignore[arg-type]
+                    request, api_key=api_key, timeout_seconds=timeout_seconds
+                )
+
+        return Counting()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("second", ["invalid_json", "rate_limited"])
+def test_a_single_call_resumption_makes_exactly_one_request_and_never_reschedules(
+    call: Caller,
+    world: Cast,
+    admin: Engine,
+    pg: PgUrls,
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    second: str,
+) -> None:
+    """Authorised single call: an invalid answer or a temporary limit stops everything for review:
+    no second attempt, no in-request retry, no new automatic resumption."""
+    service = client.app.state.campaign_service
+    provider = Scripted("rate_limited", "rate_limited", "rate_limited", second, second, second)
+    monkeypatch.setattr(service._llm, "_factories", {**service._llm._factories, "mock": provider})
+    with admin.begin() as conn:  # several in-request retries configured: the cap must override them
+        conn.execute(
+            text("UPDATE tenant_llm_settings SET max_retries = 2 WHERE tenant_id = :t"),
+            {"t": world.t1},
+        )
+    c = new_campaign(call, "editor1", world.t1)
+    failed = cmd(call, "editor1", world.t1, c["id"], "SUBMIT_BRIEF", c["row_version"]).json()[
+        "campaign"
+    ]
+    assert failed["state"] == "FALLIDA"
+    before = provider.calls  # with max_retries = 2 the first (uncapped) run may retry in-request
+    with admin.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE generation_resumes SET resume_at = now(), max_calls = 1 WHERE campaign_id = :c"
+            ),
+            {"c": c["id"]},
+        )
+    password = secrets.token_hex(24)
+    bootstrap_roles(*pg.bootstrap_args(), databases=[pg.database], scheduler_password=password)
+    scheduler = create_engine(
+        make_url(pg.app).set(username="mp_scheduler", password=password), poolclass=NullPool
+    )
+    assert resume.run_once(scheduler, service) == 1
+    assert provider.calls == before + 1  # exactly ONE more request, despite max_retries = 2
+    after = current(call, "viewer1", world.t1, c["id"])
+    assert (
+        after["state"] == "FALLIDA"
+        and after["retry_count"] == 0
+        and after["pending_resume"] is None
+    )
+    with admin.connect() as conn:
+        rows = (
+            conn.execute(
+                text(
+                    "SELECT status FROM generation_resumes WHERE campaign_id = :c ORDER BY created_at"
+                ),
+                {"c": c["id"]},
+            )
+            .scalars()
+            .all()
+        )
+    assert rows == ["hecha"]  # nothing new was scheduled
+    assert resume.run_once(scheduler, service) == 0 and provider.calls == before + 1
+    scheduler.dispose()

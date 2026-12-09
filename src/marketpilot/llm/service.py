@@ -276,8 +276,10 @@ class LlmService:
         tools: Sequence[Mapping[str, Any]] | None = None,
         tool_choice: str = "auto",
         max_tokens: int | None = None,
+        max_calls: int | None = None,
     ) -> RunResult:
-        """`max_tokens`: per-agent output cap; the effective cap is min(tenant setting, this value)."""
+        """`max_tokens`: per-agent output cap; the effective cap is min(tenant setting, this value).
+        `max_calls`: hard cap on requests to the provider for this run (1 = no retries at all)."""
         moment = now or datetime.now(UTC)
         # Salida única hacia los proveedores: ningún correo ni teléfono viaja en lo enviado.
         prompt = redact_contacts(prompt)
@@ -308,6 +310,8 @@ class LlmService:
         if isinstance(start, RunResult):
             return start
         run_id, cfg, price, reserved, reserved_amount = start
+        if max_calls is not None and max_calls >= 1:
+            cfg["max_retries"] = min(int(cfg["max_retries"]), max_calls - 1)
         extra = {
             "system": system,
             "json_schema": json_schema,
