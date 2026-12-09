@@ -28,6 +28,7 @@ const REASON: Record<string, string> = {
   content_changed: "el contenido cambió",
   render_not_approved: "la pieza ya no está aprobada",
   scheduler_without_access: "quien la programó ya no tiene acceso",
+  reel_not_approved: "el reel ya no está aprobado o se descartó",
   unknown_outcome: "no se sabe si llegó a publicarse: revisa la red antes de volver a programarla",
   interrupted_while_sending: "el servidor se detuvo mientras enviaba: revisa la red antes de volver a programarla",
   public_media_url_required: "Instagram necesita las imágenes en una dirección pública HTTPS",
@@ -67,7 +68,7 @@ function Row({ item, canWrite, canConfirm, busy, onCancel, onReschedule, onConfi
       <div className="publication-head">
         <div>
           <strong>{item.campaign_name}</strong>
-          <p className="muted small">{CHANNEL[item.channel]}{item.account_name ? ` · ${item.account_name}` : ""} · {when(item.scheduled_at)}</p>
+          <p className="muted small">{item.reel_id ? "Reel · " : ""}{CHANNEL[item.channel]}{item.account_name ? ` · ${item.account_name}` : ""} · {when(item.scheduled_at)}</p>
         </div>
         <span className="row wrap"><span className={`badge ${MODE[item.mode][1]}`}>{MODE[item.mode][0]}</span><span className={`badge ${tone}`}>{label}</span></span>
       </div>
@@ -127,6 +128,7 @@ export function CalendarView({ onNavigate }: { onNavigate: (view: "studio" | "ca
   const [channel, setChannel] = useState<"instagram" | "facebook" | "linkedin">("instagram");
   const [mode, setMode] = useState<"DEMO" | "SIMULADOR" | "REAL">("DEMO");
   const [connection, setConnection] = useState("");
+  const [reel, setReel] = useState("");
   const [accounts, setAccounts] = useState<SocialConnection[]>([]);
   const canConfirm = role === "owner" || role === "approver";
   const [date, setDate] = useState(() => localValue(new Date(Date.now() + 2 * 60_000)));
@@ -174,11 +176,12 @@ export function CalendarView({ onNavigate }: { onNavigate: (view: "studio" | "ca
   const ordered = [...shown].sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
   const days = [...new Set(ordered.map((i) => new Date(i.scheduled_at).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long", year: "numeric" })))];
 
+  const reelsHere = (data.reels ?? []).filter((r) => r.source_render_id === chosen && channel !== "linkedin");
   const usable = accounts.filter((a) => KIND_FOR[channel]?.includes(a.kind) && a.mode === (mode === "REAL" ? "real" : "simulador"));
   function submit(event: FormEvent) {
     event.preventDefault();
     void act(
-      () => run((s) => publications.schedule(s, { render_id: chosen, channel, scheduled_at: new Date(date).toISOString(), mode, connection_id: mode === "DEMO" ? null : usable[0] && (connection || usable[0].id) })),
+      () => run((s) => publications.schedule(s, { render_id: chosen, channel, scheduled_at: new Date(date).toISOString(), mode, connection_id: mode === "DEMO" ? null : usable[0] && (connection || usable[0].id), reel_id: reelsHere.some((r) => r.id === reel) ? reel : null })),
       mode === "REAL" ? "Programada. Otra persona debe confirmarla antes de que se envíe." : "Publicación programada. Si ya existía para esa pieza y canal, no se duplica.",
     );
   }
@@ -234,6 +237,14 @@ export function CalendarView({ onNavigate }: { onNavigate: (view: "studio" | "ca
                   {(data.modes ?? ["DEMO"]).map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </label>
+              {reelsHere.length ? (
+                <label>Contenido
+                  <select value={reel} onChange={(e) => setReel(e.target.value)}>
+                    <option value="">Imágenes de la pieza</option>
+                    {reelsHere.map((r) => <option key={r.id} value={r.id}>Reel aprobado · {(r.duration_ms / 1000).toFixed(1)} s{r.has_audio ? " · con voz" : ""}</option>)}
+                  </select>
+                </label>
+              ) : null}
               {mode !== "DEMO" ? (
                 <label>Cuenta
                   <select value={connection || usable[0]?.id || ""} onChange={(e) => setConnection(e.target.value)}>

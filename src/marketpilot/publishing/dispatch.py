@@ -68,6 +68,22 @@ class SocialPublisher:
             token = SIM_TOKEN
         _, piece = approved_piece(conn, job.campaign_id, job.piece_ref)
         text_ = social.caption(piece, job.channel)
+        reel_id = getattr(job, "reel_id", None)
+        if reel_id is not None:
+            mp4 = conn.execute(
+                text("SELECT mp4 FROM creative_reels WHERE id = :i"), {"i": reel_id}
+            ).scalar_one()
+            url = self._public_url(row.mode, job.render_id, 0)
+            video = Media("video", bytes(mp4), "video/mp4", url[:-4] + ".mp4" if url else None)
+            return Outgoing(
+                row.mode,
+                job.channel,
+                row.kind,
+                row.external_id,
+                row.page_id,
+                token,
+                Post(text_, (video,)),
+            )
         images = conn.execute(
             text(
                 "SELECT slide_no, png FROM creative_pieces WHERE render_id = :r ORDER BY slide_no"

@@ -42,6 +42,7 @@ class ScheduleIn(_In):
     scheduled_at: AwareDatetime
     mode: Literal["DEMO", "SIMULADOR", "REAL"] = "DEMO"
     connection_id: uuid.UUID | None = None
+    reel_id: uuid.UUID | None = None  # an approved reel made from this carousel
 
 
 class RescheduleIn(_In):
@@ -66,7 +67,7 @@ def calendar(request: Request, access: Reader) -> dict[str, Any]:
                 "SELECT p.id, p.campaign_id, c.name AS campaign_name, p.render_id, p.piece_ref, p.channel, "
                 "p.mode, p.status, p.scheduled_at, p.next_attempt_at, p.attempts, p.last_error, "
                 "p.external_ref, p.published_at, p.scheduled_by, p.connection_id, p.confirmed_by, p.confirmed_at, "
-                "s.display_name AS account_name "
+                "s.display_name AS account_name, p.reel_id "
                 "FROM publications p JOIN campaigns c ON c.id = p.campaign_id "
                 "LEFT JOIN social_connections s ON s.id = p.connection_id "
                 "ORDER BY p.scheduled_at DESC LIMIT 200"
@@ -82,8 +83,18 @@ def calendar(request: Request, access: Reader) -> dict[str, Any]:
                 "ORDER BY c.name, p.format"
             )
         ).all()
+        reels = conn.execute(
+            text(
+                "SELECT r.id, r.source_render_id, r.campaign_id, c.name AS campaign_name, r.duration_ms, "
+                "r.has_audio, r.created_at FROM creative_reels r JOIN campaigns c ON c.id = r.campaign_id "
+                "WHERE r.status = 'aprobado' AND c.state = 'CONTENIDO_APROBADO' "
+                "AND NOT EXISTS (SELECT 1 FROM reel_discards d WHERE d.reel_id = r.id) "
+                "ORDER BY r.created_at DESC LIMIT 50"
+            )
+        ).all()
         paused = conn.execute(text("SELECT paused FROM automation_settings")).scalar_one_or_none()
     return {
+        "reels": [dict(r._mapping) for r in reels],
         "items": [dict(r._mapping) for r in items],
         "schedulable": [dict(r._mapping) for r in ready],
         "paused": bool(paused),
@@ -122,9 +133,11 @@ def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, An
     engine = engine_of(request)
     find = text(
         "SELECT id FROM publications WHERE render_id = :r AND channel = :c "
-        "AND status IN ('programada', 'publicada')"
+        "AND (reel_id IS NOT NULL) = :reel AND status IN ('programada', 'publicada')"
     )
-    key = {"r": body.render_id, "c": body.channel}
+    key = {"r": body.render_id, "c": body.channel, "reel": body.reel_id is not None}
+    if body.reel_id is not None and body.channel == "linkedin":
+        raise fail(422, "reel_channel_not_supported")
     try:
         with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
             piece = conn.execute(
@@ -142,6 +155,21 @@ def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, An
             if artifact.id != piece.artifact_id:
                 raise fail(409, "content_changed")
             require_usable_photos(conn, body.render_id)
+            if body.reel_id is not None:
+                reel = conn.execute(
+                    text(
+                        "SELECT status, source_render_id, EXISTS (SELECT 1 FROM reel_discards d "
+                        "WHERE d.reel_id = creative_reels.id) AS discarded FROM creative_reels WHERE id = :i"
+                    ),
+                    {"i": body.reel_id},
+                ).one_or_none()
+                if (
+                    reel is None
+                    or reel.status != "aprobado"
+                    or reel.discarded
+                    or reel.source_render_id != body.render_id
+                ):
+                    raise fail(409, "reel_not_approved")
             if body.connection_id is not None:
                 account = conn.execute(
                     text("SELECT kind, mode, status FROM social_connections WHERE id = :c"),
@@ -160,17 +188,19 @@ def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, An
             new_id = conn.execute(
                 text(
                     "INSERT INTO publications (tenant_id, campaign_id, artifact_id, render_id, piece_ref, "
-                    "channel, scheduled_at, next_attempt_at, scheduled_by, mode, connection_id) "
-                    "VALUES (:t, :ca, :a, :r, :p, :c, :w, :w, :u, :m, :k) RETURNING id"
+                    "channel, scheduled_at, next_attempt_at, scheduled_by, mode, connection_id, reel_id) "
+                    "VALUES (:t, :ca, :a, :r, :p, :c, :w, :w, :u, :m, :k, :reel_id) RETURNING id"
                 ),
                 {**key, "t": access.tenant_id, "ca": piece.campaign_id, "a": piece.artifact_id,
                  "p": piece.piece_ref, "w": body.scheduled_at, "u": access.principal.user_id,
-                 "m": body.mode, "k": body.connection_id},
+                 "m": body.mode, "k": body.connection_id, "reel_id": body.reel_id},
             ).scalar_one()  # fmt: skip
             audit(conn, access, request, "publication.scheduled", "publication", new_id)
     except DBAPIError as exc:
         if "connection_mismatch" in str(exc.orig):
             raise fail(409, "connection_mismatch") from None
+        if "reel_not_approved" in str(exc.orig):
+            raise fail(409, "reel_not_approved") from None
         if not isinstance(exc, IntegrityError):
             raise
         with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
