@@ -146,6 +146,9 @@ function ContactPanel({ contact, canWrite, busy, act }: { contact: CrmContact; c
         <article key={o.id} className="crm-opportunity">
           <h4>{o.title} · {STAGE[o.stage]}{o.lost_reason ? ` (${o.lost_reason})` : ""}</h4>
           <p><strong>{o.assessment.score}/100 · {LEVEL[o.assessment.level]}</strong> · Siguiente paso sugerido: {o.assessment.next_step}</p>
+          {o.assessment.objections?.length ? (
+            <ul className="small">{o.assessment.objections.map(([kind, words, guide]) => <li key={kind}><strong>Objeción ({kind}):</strong> «{words}». {guide}</li>)}</ul>
+          ) : null}
           <ul className="small">{o.assessment.points.map((p: { points: number; reason: string }, i: number) => <li key={i}>{p.points > 0 ? "+" : ""}{p.points} · {p.reason}</li>)}</ul>
           {canWrite && !["ganado", "perdido"].includes(o.stage) ? (
             <div className="row wrap">

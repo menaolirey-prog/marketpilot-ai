@@ -30,6 +30,33 @@ INTENTS: tuple[tuple[str, str, int], ...] = (
 )
 
 
+# Objection types and what a person can do with AUTHORISED information. Nothing here invents a
+# discount, a testimonial or a result: when the answer is not in the knowledge base, a person decides.
+OBJECTIONS: tuple[tuple[str, str, str], ...] = (
+    ("precio", r"\bcaro\b|muy alto|fuera de (mi )?presupuesto|no me alcanza|descuento|mas barato",
+     "Responder con el precio y las condiciones autorizadas; no ofrecer descuentos que no estén autorizados."),
+    ("tiempo", r"no tengo tiempo|muy ocupad|no puedo en ese horario|otro horario",
+     "Proponer horarios realmente libres de la agenda interna o la modalidad autorizada."),
+    ("aplazar", r"lo pienso|lo voy a pensar|despues|mas adelante|luego te (digo|aviso)|no por ahora",
+     "Acordar una fecha de seguimiento y registrarla; no insistir antes."),
+    ("confianza", r"no estoy segur|no conozco|es confiable|referencias|garantia|funciona de verdad",
+     "Compartir solo información verificable de la base de conocimiento; no usar testimonios ni cifras no autorizadas."),
+    ("competencia", r"competencia|otra (empresa|opcion|propuesta)|ya tengo (proveedor|otro)|me ofrecieron",
+     "Derivar a una persona: comparar con terceros requiere criterio humano."),
+)  # fmt: skip
+
+
+def objections(messages: Sequence[str]) -> list[tuple[str, str, str]]:
+    """(type, the customer's words, what a person can do)."""
+    found: list[tuple[str, str, str]] = []
+    for name, pattern, guidance in OBJECTIONS:
+        for message in messages:
+            if re.search(pattern, normalize(message)):
+                found.append((name, message[:120], guidance))
+                break
+    return found
+
+
 @dataclass(frozen=True)
 class Point:
     points: int
@@ -43,6 +70,7 @@ class Assessment:
     intents: tuple[str, ...]
     points: tuple[Point, ...]
     next_step: str
+    objections: tuple[tuple[str, str, str], ...] = ()
 
 
 def intents(messages: Sequence[str]) -> list[tuple[str, int, str]]:
@@ -86,6 +114,7 @@ def assess(
     elif last_activity and now - last_activity > timedelta(days=30):
         points.append(Point(-15, "Sin actividad hace más de 30 días"))
     names = tuple(n for n, _v, _w in seen)
+    found_objections = objections(customer_messages)
     score = max(0, min(100, sum(p.points for p in points)))
     level = "caliente" if score >= 55 else "tibio" if score >= 25 else "frio"
     if stage in ("ganado", "perdido"):
@@ -100,12 +129,16 @@ def assess(
         step = (
             "Enviar la información de precio o condiciones autorizada en la base de conocimiento."
         )
-    elif "objecion" in names:
-        step = "Responder la objeción con información autorizada y proponer un siguiente paso concreto."
+    elif "objecion" in names or found_objections:
+        step = (
+            found_objections[0][2]
+            if found_objections
+            else "Responder la objeción con información autorizada y proponer un siguiente paso concreto."
+        )
     elif pending_followups:
         step = "Completar el seguimiento pendiente."
     else:
         step = "Programar un seguimiento y registrar qué necesita la persona."
     if consent != "otorgado" and stage not in ("ganado", "perdido") and consent != "rechazado":
         step += " Antes de escribir por iniciativa propia, confirmar el consentimiento."
-    return Assessment(score, level, names, tuple(points), step)
+    return Assessment(score, level, names, tuple(points), step, tuple(found_objections))

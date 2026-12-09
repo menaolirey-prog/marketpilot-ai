@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { agents, crm, describeError, whatsapp, type ConversationDetail, type WaInbox, type WaStatus } from "./api";
 import { Loading } from "./components";
 import { useSession } from "./session";
+import { FreeSlots } from "./FreeSlots";
 import type { View } from "./views";
 
 const INTENT: Record<string, string> = { precio: "Precio", compra: "Quiere comprar", reunion: "Pide reunión", informacion: "Información", objecion: "Objeción", queja: "Queja" };
@@ -133,6 +134,9 @@ export function WhatsAppView({ onNavigate }: { onNavigate: (v: View) => void }) 
               })}>Registrar en CRM</button>
               <button type="button" className="btn btn-quiet" onClick={() => onNavigate("crm")}>Abrir CRM</button>
             </div>
+          ) : null}
+          {canWrite ? (
+            <FreeSlots />
           ) : null}
           <p className="muted small">«Proponer respuesta» usa el modelo de IA configurado para la empresa y la información autorizada; puede consumir cuota.</p>
         </section>

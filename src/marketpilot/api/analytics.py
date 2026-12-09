@@ -136,8 +136,9 @@ def _campaigns(conn: Connection, opps: list[dict[str, Any]]) -> list[dict[str, A
         "(SELECT count(DISTINCT p.piece_ref) FROM creative_pieces p WHERE p.campaign_id = k.id "
         "AND p.status = 'aprobado') AS approved_pieces, "
         "(SELECT count(*) FROM creative_reels r WHERE r.campaign_id = k.id AND r.status = 'aprobado') AS approved_reels, "
-        "(SELECT count(*) FROM publications u WHERE u.campaign_id = k.id AND u.status = 'publicada') AS demo_published, "
-        "(SELECT count(*) FROM publications u WHERE u.campaign_id = k.id AND u.status = 'programada') AS demo_scheduled, "
+        "(SELECT count(*) FROM publications u WHERE u.campaign_id = k.id AND u.status = 'publicada' AND u.mode <> 'REAL') AS demo_published, "
+        "(SELECT count(*) FROM publications u WHERE u.campaign_id = k.id AND u.status = 'publicada' AND u.mode = 'REAL') AS real_published, "
+        "(SELECT count(*) FROM publications u WHERE u.campaign_id = k.id AND u.status = 'programada' AND u.mode <> 'REAL') AS demo_scheduled, "
         "(SELECT count(*) FROM crm_contacts c WHERE c.campaign_id = k.id AND NOT c.synthetic) AS leads_observed "
         "FROM campaigns k ORDER BY k.created_at DESC LIMIT 50",
     )
@@ -158,10 +159,11 @@ def _campaigns(conn: Connection, opps: list[dict[str, Any]]) -> list[dict[str, A
                     "publicadas_demo": r["demo_published"],
                     "programadas_demo": r["demo_scheduled"],
                 },
+                "publicaciones_reales": r["real_published"],
                 "contactos_observados": r["leads_observed"],
                 "oportunidades": calc.funnel(_opp(o) for o in mine)["observado"]["oportunidades"],
                 "valor": calc.money(_opp(o) for o in mine)["observado"],
-                "alcance_e_interacciones": "no_disponible",
+                "alcance_e_interacciones": "no_disponible",  # sin métricas de las plataformas
             }
         )
     return out

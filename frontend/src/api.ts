@@ -842,7 +842,7 @@ export type Opportunity = {
 };
 export type Critique = {
   remarks: { reader: string; piece: string; detail: string }[];
-  pieces: { id: string; channel: string; hooks: { text: string; score: number; reason: string; source: string }[]; reel_script: string[] }[];
+  pieces: { id: string; channel: string; hooks: { text: string; score: number; reason: string; source: string }[]; reel_script: string[]; caption_lint: { channel: string; status: string; visible: string; visible_chars: number; length: number; findings: { level: string; rule: string; detail: string }[] } | null }[];
 };
 export const trends = {
   feeds: (s: Session) => request<TrendFeed[]>("GET", "/v1/trends/feeds", s),
@@ -854,7 +854,7 @@ export const trends = {
   critique: (s: Session, campaign: string) => request<Critique>("GET", `/v1/trends/campaigns/${campaign}/critique`, s),
 };
 
-export type Assessment = { score: number; level: string; intents: string[]; points: { points: number; reason: string }[]; next_step: string };
+export type Assessment = { score: number; level: string; intents: string[]; points: { points: number; reason: string }[]; next_step: string; objections?: [string, string, string][] };
 export type CrmOpportunity = {
   id: string; contact_id: string; title: string; stage: string; offer: string; value_amount: string | null; value_currency: string | null;
   lost_reason: string | null; synthetic: boolean; created_at: string; updated_at: string; contact_name?: string; assessment: Assessment;
@@ -917,7 +917,7 @@ export type CommercialBoard = {
   leads: Origins<{ total: number; por_origen: Record<string, number>; por_semana: [string, number][] }>;
   seguimientos: Origins<{ programados: number; pendientes: number; vencidos: number; cumplidos: number; cumplidos_a_tiempo: Ratio }>;
   whatsapp: Origins<{ conversaciones: number; por_canal: Record<string, number>; mensajes_cliente: number; respuestas_agente: number; derivadas_a_persona: number; ventana_24h_abierta: number; registradas_en_crm: Ratio }>;
-  campanas: { id: string; nombre: string; estado: string; canales: string[]; produccion: { piezas_aprobadas: number; reels_aprobados: number }; publicaciones_simuladas: { publicadas_demo: number; programadas_demo: number }; contactos_observados: number; oportunidades: number; valor: MoneySide }[];
+  campanas: { id: string; nombre: string; estado: string; canales: string[]; produccion: { piezas_aprobadas: number; reels_aprobados: number }; publicaciones_simuladas: { publicadas_demo: number; programadas_demo: number }; publicaciones_reales: number; contactos_observados: number; oportunidades: number; valor: MoneySide }[];
   no_disponible: { metrica: string; motivo: string }[];
 };
 export const analytics = {
@@ -968,3 +968,5 @@ export const reelJobs = {
   list: (s: Session, campaignId: string) => request<ReelJob[]>("GET", `/v1/creative/campaigns/${campaignId}/reel-jobs`, s),
   cancel: (s: Session, id: string) => request<unknown>("POST", `/v1/creative/reel-jobs/${id}/cancel`, s),
 };
+
+export const slotsApi = (s: Session, offset: number) => request<{ slots: string[]; minutes: number; busy: number }>("GET", `/v1/crm/agenda/slots?utc_offset_minutes=${offset}`, s);
