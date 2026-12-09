@@ -103,6 +103,18 @@ class Settings(BaseSettings):
     # verificación del webhook. Sin ambos, el webhook responde 503 (falla cerrado).
     whatsapp_app_secret: SecretStr | None = None
     whatsapp_verify_token: SecretStr | None = None
+    # Publicación en redes con las API oficiales (OAuth). Sin estos datos solo funciona el simulador.
+    # La publicación REAL además exige social_real_publishing=true, la clave de cifrado de tokens
+    # (MARKETPILOT_SECRET_SOCIAL_TOKEN_KEY) y la confirmación de una segunda persona.
+    meta_app_id: str | None = None
+    meta_app_secret: SecretStr | None = None
+    meta_graph_version: str = Field(default="v23.0", pattern=r"^v\d{2}\.\d$")
+    linkedin_client_id: str | None = None
+    linkedin_client_secret: SecretStr | None = None
+    linkedin_version: str = Field(default="202510", pattern=r"^\d{6}$")
+    oauth_redirect_base: str | None = Field(default=None, pattern=r"^https://[^\s/]+(/[^\s]*)?$")
+    public_media_base_url: str | None = Field(default=None, pattern=r"^https://[^\s/]+(/[^\s]*)?$")
+    social_real_publishing: bool = False
     # Lista permitida de emisores/audiencias (JSON en MARKETPILOT_OIDC_ISSUERS). Vacía = sin auth.
     oidc_issuers: tuple[OidcIssuer, ...] = ()
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
@@ -124,13 +136,19 @@ class Settings(BaseSettings):
         "cloudflare_api_token",
         "whatsapp_app_secret",
         "whatsapp_verify_token",
+        "meta_app_id",
+        "meta_app_secret",
+        "linkedin_client_id",
+        "linkedin_client_secret",
+        "oauth_redirect_base",
+        "public_media_base_url",
         mode="before",
     )
     @classmethod
     def _empty_is_absent(cls, value: object) -> object:
         return None if value == "" else value
 
-    @field_validator("cloudflare_free_plan_confirmed", mode="before")
+    @field_validator("cloudflare_free_plan_confirmed", "social_real_publishing", mode="before")
     @classmethod
     def _empty_is_false(cls, value: object) -> object:
         return False if value == "" else value

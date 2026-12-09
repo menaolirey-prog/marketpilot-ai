@@ -549,6 +549,13 @@ const MESSAGES: Record<string, string> = {
   appointment_closed: "Esa cita ya está cerrada.",
   job_not_cancellable: "Ese trabajo ya empezó o terminó; no se puede cancelar.",
   job_not_found: "No se encontró el trabajo.",
+  connection_required: "Elige la cuenta conectada para ese canal.",
+  connection_mismatch: "Esa cuenta no corresponde al canal o al modo elegido.",
+  real_publishing_disabled: "La publicación real está desactivada en el servidor.",
+  confirmation_needs_another_person: "La confirma otra persona con rol de aprobación.",
+  confirmation_only_for_real: "Solo las publicaciones reales necesitan confirmación.",
+  oauth_not_configured: "Falta configurar la app de la plataforma en el servidor (ver la lista de requisitos).",
+  connection_not_found: "No se encontró la conexión.",
   import_empty: "El archivo no tiene filas con datos.",
   import_too_many_rows: "Máximo 1000 filas por importación.",
   followup_needs_date: "El seguimiento necesita fecha.",
@@ -753,21 +760,32 @@ async function requestPreview(path: string, session: Session, body: unknown): Pr
 }
 
 export type Publication = {
-  id: string; campaign_id: string; campaign_name: string; render_id: string; piece_ref: string; channel: "instagram" | "facebook";
-  mode: "DEMO"; status: "programada" | "publicada" | "cancelada" | "fallida"; scheduled_at: string; attempts: number;
-  last_error: string | null; external_ref: string | null; published_at: string | null;
+  id: string; campaign_id: string; campaign_name: string; render_id: string; piece_ref: string; channel: "instagram" | "facebook" | "linkedin";
+  mode: "DEMO" | "SIMULADOR" | "REAL"; status: "programada" | "enviando" | "publicada" | "cancelada" | "fallida" | "revisar"; scheduled_at: string; attempts: number;
+  last_error: string | null; external_ref: string | null; published_at: string | null; scheduled_by: string;
+  connection_id: string | null; confirmed_by: string | null; account_name: string | null;
 };
 export type Schedulable = { render_id: string; campaign_id: string; campaign_name: string; piece_ref: string; format: string; template: string; slides: number };
-export type CalendarData = { items: Publication[]; schedulable: Schedulable[]; paused: boolean; worker_running: boolean };
+export type CalendarData = { items: Publication[]; schedulable: Schedulable[]; paused: boolean; worker_running: boolean; modes: ("DEMO" | "SIMULADOR" | "REAL")[] };
 export type PublicationEvent = { id: number; event: string; detail: string | null; actor_user_id: string | null; at: string };
 export const publications = {
   calendar: (s: Session) => request<CalendarData>("GET", "/v1/publications", s),
   events: (s: Session, id: string) => request<PublicationEvent[]>("GET", `/v1/publications/${id}/events`, s),
-  schedule: (s: Session, body: { render_id: string; channel: string; scheduled_at: string }) =>
+  schedule: (s: Session, body: { render_id: string; channel: string; scheduled_at: string; mode?: string; connection_id?: string | null }) =>
     request<{ id: string; replayed: boolean }>("POST", "/v1/publications", s, body),
   cancel: (s: Session, id: string) => request<unknown>("POST", `/v1/publications/${id}/cancel`, s),
   reschedule: (s: Session, id: string, scheduled_at: string) => request<unknown>("POST", `/v1/publications/${id}/reschedule`, s, { scheduled_at }),
   pause: (s: Session, paused: boolean) => request<unknown>("PUT", "/v1/publications/pause", s, { paused }),
+  confirm: (s: Session, id: string) => request<unknown>("POST", `/v1/publications/${id}/confirm`, s),
+};
+
+export type SocialConnection = { id: string; provider: "meta" | "linkedin"; kind: "facebook_page" | "instagram" | "linkedin_member" | "linkedin_organization"; external_id: string; display_name: string; mode: "simulador" | "real"; status: string; token_expires_at: string | null };
+export type SocialState = { connections: SocialConnection[]; real_publishing_enabled: boolean; oauth_missing: Record<string, string[]> };
+export const socialApi = {
+  state: (s: Session) => request<SocialState>("GET", "/v1/social/connections", s),
+  simulate: (s: Session, provider: string) => request<{ created: number }>("POST", "/v1/social/connections/simulated", s, { provider, organization: true }),
+  start: (s: Session, provider: string, organization: boolean) => request<{ authorize_url: string }>("GET", `/v1/social/oauth/${provider}/start?organization=${organization}`, s),
+  revoke: (s: Session, id: string) => request<unknown>("POST", `/v1/social/connections/${id}/revoke`, s),
 };
 
 export type AiGeneration = {

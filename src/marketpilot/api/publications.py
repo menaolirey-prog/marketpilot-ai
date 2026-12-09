@@ -1,4 +1,8 @@
-"""Editorial calendar: schedule approved pieces, reschedule, cancel, history and pause. DEMO only."""
+"""Editorial calendar: schedule approved pieces, reschedule, cancel, history and pause.
+
+Modes: DEMO (publishes nowhere), SIMULADOR (official adapters against the contract simulator) and
+REAL (official APIs; needs the server switch, a real connection and a second person's confirmation).
+"""
 
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -7,7 +11,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
@@ -19,7 +23,13 @@ router = APIRouter(prefix="/v1/publications")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
 Writer = Annotated[AccessContext, Depends(require(Action.CAMPAIGN_WRITE))]
 Manager = Annotated[AccessContext, Depends(require(Action.MEMBERS_MANAGE))]
+Approver = Annotated[AccessContext, Depends(require(Action.CAMPAIGN_APPROVE))]
 MAX_AHEAD = timedelta(days=365)
+_KINDS = {
+    "instagram": ("instagram",),
+    "facebook": ("facebook_page",),
+    "linkedin": ("linkedin_member", "linkedin_organization"),
+}
 
 
 class _In(BaseModel):
@@ -28,8 +38,10 @@ class _In(BaseModel):
 
 class ScheduleIn(_In):
     render_id: uuid.UUID
-    channel: Literal["instagram", "facebook"]
+    channel: Literal["instagram", "facebook", "linkedin"]
     scheduled_at: AwareDatetime
+    mode: Literal["DEMO", "SIMULADOR", "REAL"] = "DEMO"
+    connection_id: uuid.UUID | None = None
 
 
 class RescheduleIn(_In):
@@ -53,8 +65,10 @@ def calendar(request: Request, access: Reader) -> dict[str, Any]:
             text(
                 "SELECT p.id, p.campaign_id, c.name AS campaign_name, p.render_id, p.piece_ref, p.channel, "
                 "p.mode, p.status, p.scheduled_at, p.next_attempt_at, p.attempts, p.last_error, "
-                "p.external_ref, p.published_at, p.scheduled_by "
+                "p.external_ref, p.published_at, p.scheduled_by, p.connection_id, p.confirmed_by, p.confirmed_at, "
+                "s.display_name AS account_name "
                 "FROM publications p JOIN campaigns c ON c.id = p.campaign_id "
+                "LEFT JOIN social_connections s ON s.id = p.connection_id "
                 "ORDER BY p.scheduled_at DESC LIMIT 200"
             )
         ).all()
@@ -74,6 +88,8 @@ def calendar(request: Request, access: Reader) -> dict[str, Any]:
         "schedulable": [dict(r._mapping) for r in ready],
         "paused": bool(paused),
         "mode": "DEMO",
+        "modes": ["DEMO", "SIMULADOR"]
+        + (["REAL"] if request.app.state.settings.social_real_publishing else []),
         "worker_running": getattr(request.app.state, "publication_worker", None) is not None,
     }
 
@@ -97,6 +113,12 @@ def history(publication_id: uuid.UUID, request: Request, access: Reader) -> list
 def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, Any]:
     """Idempotent: the same piece and channel returns the existing publication."""
     _check_when(body.scheduled_at)
+    if (body.mode == "DEMO") != (body.connection_id is None):
+        raise fail(
+            422, "connection_required" if body.mode != "DEMO" else "connection_only_outside_demo"
+        )
+    if body.mode == "REAL" and not request.app.state.settings.social_real_publishing:
+        raise fail(409, "real_publishing_disabled")
     engine = engine_of(request)
     find = text(
         "SELECT id FROM publications WHERE render_id = :r AND channel = :c "
@@ -120,20 +142,37 @@ def schedule(body: ScheduleIn, request: Request, access: Writer) -> dict[str, An
             if artifact.id != piece.artifact_id:
                 raise fail(409, "content_changed")
             require_usable_photos(conn, body.render_id)
+            if body.connection_id is not None:
+                account = conn.execute(
+                    text("SELECT kind, mode, status FROM social_connections WHERE id = :c"),
+                    {"c": body.connection_id},
+                ).one_or_none()
+                if (
+                    account is None
+                    or account.status != "activa"
+                    or account.mode != body.mode.lower()
+                    or account.kind not in _KINDS[body.channel]
+                ):
+                    raise fail(409, "connection_mismatch")
             existing = conn.execute(find, key).scalar_one_or_none()
             if existing is not None:
                 return {"id": existing, "replayed": True}
             new_id = conn.execute(
                 text(
                     "INSERT INTO publications (tenant_id, campaign_id, artifact_id, render_id, piece_ref, "
-                    "channel, scheduled_at, next_attempt_at, scheduled_by) "
-                    "VALUES (:t, :ca, :a, :r, :p, :c, :w, :w, :u) RETURNING id"
+                    "channel, scheduled_at, next_attempt_at, scheduled_by, mode, connection_id) "
+                    "VALUES (:t, :ca, :a, :r, :p, :c, :w, :w, :u, :m, :k) RETURNING id"
                 ),
                 {**key, "t": access.tenant_id, "ca": piece.campaign_id, "a": piece.artifact_id,
-                 "p": piece.piece_ref, "w": body.scheduled_at, "u": access.principal.user_id},
+                 "p": piece.piece_ref, "w": body.scheduled_at, "u": access.principal.user_id,
+                 "m": body.mode, "k": body.connection_id},
             ).scalar_one()  # fmt: skip
             audit(conn, access, request, "publication.scheduled", "publication", new_id)
-    except IntegrityError:
+    except DBAPIError as exc:
+        if "connection_mismatch" in str(exc.orig):
+            raise fail(409, "connection_mismatch") from None
+        if not isinstance(exc, IntegrityError):
+            raise
         with tenant_transaction(engine, access.tenant_id, access.actor) as conn:
             existing = conn.execute(find, key).scalar_one_or_none()
         if existing is None:
@@ -192,3 +231,29 @@ def set_pause(body: PauseIn, request: Request, access: Manager) -> dict[str, Any
             "automation", access.tenant_id,
         )  # fmt: skip
     return {"paused": body.paused}
+
+
+@router.post("/{publication_id}/confirm")
+def confirm(publication_id: uuid.UUID, request: Request, access: Approver) -> dict[str, Any]:
+    """Second-person confirmation required before a REAL publication can be sent."""
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        row = conn.execute(
+            text(
+                "SELECT status, mode, scheduled_by, confirmed_by FROM publications WHERE id = :i FOR UPDATE"
+            ),
+            {"i": publication_id},
+        ).one_or_none()
+        if row is None:
+            raise fail(404, "publication_not_found")
+        if row.mode != "REAL":
+            raise fail(409, "confirmation_only_for_real")
+        if row.status != "programada" or row.confirmed_by is not None:
+            raise fail(409, "publication_not_pending")
+        if row.scheduled_by == access.principal.user_id:
+            raise fail(403, "confirmation_needs_another_person")
+        conn.execute(
+            text("UPDATE publications SET confirmed_by = :u WHERE id = :i"),
+            {"u": access.principal.user_id, "i": publication_id},
+        )
+        audit(conn, access, request, "publication.confirmed", "publication", publication_id)
+    return {"id": publication_id, "confirmed": True}
