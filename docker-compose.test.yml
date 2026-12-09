@@ -5,7 +5,7 @@
 name: marketpilot-tests
 services:
   testdb:
-    image: postgres:17
+    image: postgres:19
     environment:
       POSTGRES_USER: ci
       POSTGRES_PASSWORD: ci-only-ephemeral # pragma: allowlist secret
