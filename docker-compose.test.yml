@@ -1,0 +1,25 @@
+# Instancia PostgreSQL SOLO para pruebas, separada del entorno operativo.
+# Proyecto propio (marketpilot-tests), red propia, sin volúmenes persistentes (tmpfs) y puerto propio.
+# Las credenciales son efímeras y de prueba (las mismas que CI); nunca las del .env operativo.
+# Uso: sh scripts/test-db.sh up | down
+name: marketpilot-tests
+services:
+  testdb:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ci
+      POSTGRES_PASSWORD: ci-only-ephemeral # pragma: allowlist secret
+      POSTGRES_DB: marketpilot_test
+    ports:
+      - "127.0.0.1:54330:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ci -d marketpilot_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    deploy:
+      resources:
+        limits:
+          memory: 384m

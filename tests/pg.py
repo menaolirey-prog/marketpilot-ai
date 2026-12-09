@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
@@ -67,6 +67,38 @@ def require_test_database_name(name: str | None) -> None:
         pytest.fail(f"La base de datos de pruebas debe terminar en '_test' (actual: {name!r})")
 
 
+SYSTEM_DATABASES = frozenset({"postgres"})
+
+
+def foreign_databases(names: list[str]) -> list[str]:
+    """Bases que NO son de pruebas. Una instancia con alguna de ellas es un entorno operativo."""
+    return sorted(n for n in names if n not in SYSTEM_DATABASES and not n.endswith("_test"))
+
+
+def require_isolated_cluster(admin_url: str) -> None:
+    """Salvaguarda de aislamiento: las pruebas crean y reconfiguran roles, que en PostgreSQL son
+    COMUNES a toda la instancia (contraseñas, LOGIN, permisos). Por eso solo se ejecutan en una
+    instancia dedicada a pruebas: si contiene cualquier otra base (p. ej. la operativa
+    marketpilot_dev), se abortan antes de tocar nada."""
+    engine = create_engine(admin_url, poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            names = list(
+                conn.execute(
+                    text("SELECT datname FROM pg_database WHERE NOT datistemplate")
+                ).scalars()
+            )
+    finally:
+        engine.dispose()
+    foreign = foreign_databases(names)
+    if foreign:
+        pytest.exit(
+            "Instancia PostgreSQL NO aislada: contiene bases que no son de pruebas "
+            f"({', '.join(foreign)}). Usa la instancia de pruebas separada (scripts/test-db.sh).",
+            returncode=3,
+        )
+
+
 def load_pg_urls() -> PgUrls:
     admin = os.environ.get(ADMIN_ENV)
     app_pw = os.environ.get(APP_PW_ENV)
@@ -79,6 +111,7 @@ def load_pg_urls() -> PgUrls:
         )
     url = make_url(admin)
     require_test_database_name(url.database)
+    require_isolated_cluster(admin)
 
     def build(user: str, password: str) -> str:
         return url.set(username=user, password=password).render_as_string(hide_password=False)

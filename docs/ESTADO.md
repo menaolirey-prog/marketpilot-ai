@@ -34,9 +34,20 @@ Instagram contra el simulador) → consulta por WhatsApp (webhook firmado) → A
 CRM (objeción detectada) → cotización con cuatro ojos y PDF → cita en horario libre → analítica.
 Resultado 2026-12-04: **34/34 pasos**, sin errores de consola. Evidencia en `docs/evidence/prueba-integral/` (no versionada).
 
+## Pruebas aisladas del entorno operativo (2026-12-07)
+
+Las pruebas de integración crean y reconfiguran roles de PostgreSQL, que son comunes a toda la instancia.
+Antes se ejecutaban en la misma instancia que `marketpilot_dev` y con las contraseñas del `.env`, y así le
+quitaban el LOGIN a `mp_scheduler`. Ahora:
+- `tests/pg.py::require_isolated_cluster` aborta la sesión de pruebas, antes de tocar ningún rol, si la instancia
+  contiene cualquier base que no sea `postgres` o `*_test` (regresión: `tests/test_isolation.py`).
+- Instancia propia: `sh scripts/test-db.sh up` (proyecto `marketpilot-tests`, puerto 54330, datos en tmpfs) y
+  `sh scripts/itest.sh <pruebas> -m integration` con credenciales efímeras de prueba (las de CI), nunca las del `.env`.
+- Ya no hace falta re-ejecutar `bootstrap` tras las pruebas.
+
 ## Hallazgos del despliegue local (corregidos o pendientes)
 
-- `mp_scheduler` no podía iniciar sesión: el despliegue con capas finas no ejecutaba `bootstrap`.
+- `mp_scheduler` no podía iniciar sesión: el despliegue con capas finas no ejecutaba `bootstrap` y las pruebas locales le quitaban el LOGIN (corregido: ver la sección anterior).
   Sin ese rol no corren la cola de publicaciones, la de reels ni el enrutado de WhatsApp. Ejecutar
   `docker compose run --rm --no-deps bootstrap` tras cada migración (idempotente, usa las contraseñas del `.env`).
 - Presupuesto de IA mensual: no se renueva solo. En diciembre no había presupuesto en ninguna empresa
