@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { crm, describeError, type CrmContact, type CrmPipeline } from "./api";
 import { Loading } from "./components";
 import { CrmImport } from "./CrmImport";
+import { QuotesPanel } from "./Quotes";
 import { useSession } from "./session";
 
 const STAGE: Record<string, string> = {
@@ -153,6 +154,7 @@ function ContactPanel({ contact, canWrite, busy, act }: { contact: CrmContact; c
               ))}
             </div>
           ) : null}
+          <QuotesPanel opportunityId={o.id} closed={["ganado", "perdido"].includes(o.stage)} onChange={async () => { await act(async () => undefined); }} />
         </article>
       ))}
       {contact.pending_followups.length ? (

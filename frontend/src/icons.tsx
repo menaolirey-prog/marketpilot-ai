@@ -6,6 +6,7 @@ const PATHS: Record<string, string> = {
   trends: "M4 18l5-6 4 3 7-9M15 6h5v5M4 21h16",
   crm: "M4 5h16v4H4zM6 9v10h12V9M9 13h6M9 16h4",
   whatsapp: "M5 19l1.2-3.6A7.5 7.5 0 1 1 9 18.4zM9.5 9.5c.5 2 2 3.5 4 4",
+  agenda: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h2M8 17h2M13 14h3",
   analytics: "M4 20V10M10 20V4M16 20v-7M21 20H3",
   integrations: "M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5",
   calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h3M13 17h3",
