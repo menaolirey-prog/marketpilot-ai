@@ -91,6 +91,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       if (cancelled) return;
       setConfig(cfg);
+      if (cfg.dev_login) {
+        // Entrada local de desarrollo (empresa demo): solo existe si la API la habilitó en loopback.
+        try {
+          const dev = await api.devLogin();
+          if (cancelled) return;
+          token.current = dev.access_token;
+          timer.current = window.setTimeout(expire, Math.max(dev.expires_in * 1000 - 5000, 0));
+          await loadMe(dev.access_token);
+        } catch {
+          if (!cancelled) setPhase({ kind: "unreachable" });
+        }
+        return;
+      }
       if (!cfg.enabled) {
         setPhase({ kind: "disabled" });
         return;

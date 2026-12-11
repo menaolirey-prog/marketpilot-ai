@@ -27,6 +27,8 @@ from marketpilot.api import (
     whatsapp,
 )
 from marketpilot.api.ratelimit import AgentLimiter
+from marketpilot.auth.dev_login import DevIdp, dev_issuer
+from marketpilot.auth.dev_login import router as dev_router
 from marketpilot.auth.jwks import Fetcher, JwksCache, http_fetch
 from marketpilot.auth.tokens import TokenVerifier
 from marketpilot.campaigns.resume import ResumeWorker
@@ -133,13 +135,15 @@ def create_app(
     app.state.settings = resolved
     app.state.agent_limiter = AgentLimiter()
     app.state.auth_engine = None
+    dev_idp = DevIdp() if resolved.dev_login else None
+    app.state.dev_idp = dev_idp
+    issuers = (*resolved.oidc_issuers, *((dev_issuer(),) if dev_idp else ()))
+    fetcher = jwks_fetcher or http_fetch
+    if dev_idp is not None:
+        fetcher = dev_idp.fetcher(fetcher)
     app.state.verifier = (
-        TokenVerifier(
-            resolved.oidc_issuers,
-            JwksCache(jwks_fetcher or http_fetch),
-            leeway_seconds=resolved.jwt_leeway_seconds,
-        )
-        if resolved.oidc_issuers
+        TokenVerifier(issuers, JwksCache(fetcher), leeway_seconds=resolved.jwt_leeway_seconds)
+        if issuers
         else None
     )
     app.include_router(health.router)
@@ -161,6 +165,8 @@ def create_app(
     app.include_router(sales.router)
     app.include_router(social.router)
     app.include_router(social.callback)
+    if dev_idp is not None:
+        app.include_router(dev_router)
     return app
 
 

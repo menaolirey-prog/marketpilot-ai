@@ -36,6 +36,7 @@ CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 # ------------------------------------------------------------------ esquemas
 class AuthConfigOut(BaseModel):
     enabled: bool
+    dev_login: bool = False
     issuer: str | None = None
     client_id: str | None = None
     authorization_endpoint: str | None = None
@@ -146,6 +147,8 @@ def auth_config(request: Request) -> AuthConfigOut:
     """Datos PÚBLICOS para iniciar el flujo Authorization Code + PKCE. `enabled=false` si no hay
     un emisor autorizado con cliente público configurado: no existe login alternativo."""
     settings: Settings = request.app.state.settings
+    if getattr(request.app.state, "dev_idp", None) is not None:
+        return AuthConfigOut(enabled=False, dev_login=True)
     for cfg in settings.oidc_issuers:
         if cfg.frontend_ready:
             return AuthConfigOut(

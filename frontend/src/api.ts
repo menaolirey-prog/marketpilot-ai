@@ -11,6 +11,8 @@ export class ApiError extends Error {
 
 export type AuthConfig = {
   enabled: boolean;
+  /** Solo true en desarrollo local con MARKETPILOT_DEV_LOGIN=1. */
+  dev_login?: boolean;
   issuer: string | null;
   client_id: string | null;
   authorization_endpoint: string | null;
@@ -342,6 +344,7 @@ async function request<T>(method: string, path: string, session: Session | null,
 }
 
 export const api = {
+  devLogin: () => request<{ access_token: string; expires_in: number }>("POST", "/v1/dev/login", null),
   authConfig: () => request<AuthConfig>("GET", "/v1/auth/config", null),
   me: (s: Session) => request<Me>("GET", "/v1/me", s),
   workspace: (s: Session) => request<Workspace>("GET", "/v1/workspace", s),
