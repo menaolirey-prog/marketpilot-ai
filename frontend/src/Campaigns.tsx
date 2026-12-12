@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, campaigns, describeError, type Campaign, type CampaignDetail, type CampaignInput } from "./api";
 import { ArtifactsPanel } from "./Artifacts";
+import { NewCampaignAssistant } from "./NewCampaignAssistant";
 import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
 import { Icon } from "./icons";
@@ -408,6 +409,7 @@ export function CampaignsView() {
   const [error, setError] = useState<unknown>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -468,24 +470,26 @@ export function CampaignsView() {
       {creating ? (
         <>
           {notice ? <p className="notice notice-error" role="alert">{notice}</p> : null}
-          <BriefForm
-            initial={emptyBrief()}
-            busy={busy}
-            submitLabel="Crear campaña"
-            onCancel={() => setCreating(false)}
-            onSubmit={(body) => {
+          {(() => {
+            const create = (body: CampaignInput) => {
               setBusy(true);
               setNotice(null);
               run((s) => campaigns.create(s, body))
                 .then((created) => {
                   setCreating(false);
+                  setManual(false);
                   setOpen(created.id);
                   return load();
                 })
                 .catch((e: unknown) => setNotice(describeError(e)))
                 .finally(() => setBusy(false));
-            }}
-          />
+            };
+            return manual ? (
+              <BriefForm initial={emptyBrief()} busy={busy} submitLabel="Crear campaña" onCancel={() => { setCreating(false); setManual(false); }} onSubmit={create} />
+            ) : (
+              <NewCampaignAssistant busy={busy} onCreate={create} onManual={() => setManual(true)} onCancel={() => setCreating(false)} />
+            );
+          })()}
         </>
       ) : null}
       {items.length === 0 ? (
