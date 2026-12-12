@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import date
+from typing import Any
 
 from marketpilot.campaigns.intake import (
     DEFAULT_CHANNELS,
@@ -137,16 +138,15 @@ def test_endpoint_returns_proposal_and_creates_nothing(monkeypatch) -> None:  # 
 
     monkeypatch.setattr(api, "tenant_transaction", fake_tx)
     monkeypatch.setattr(api, "engine_of", lambda _r: None)
-    access = SimpleNamespace(tenant_id=uuid.uuid4(), actor=None)
+    access: Any = SimpleNamespace(tenant_id=uuid.uuid4(), actor=None)
+    request: Any = SimpleNamespace()
     body = api.IntakeIn(text="Necesito vender IA Estratégica para los Negocios, 20 cupos")
-    out = api.campaign_intake(body, SimpleNamespace(), access)  # type: ignore[arg-type]
+    out = api.campaign_intake(body, request, access)
     assert out.ready and out.product and out.product["title"].startswith("IA Estrat")
     assert out.quota == 20 and out.budget_amount is None and out.audience == "Gerentes"
     assert [q.key for q in out.questions] == ["start_date"]
     assert len(executed) == 1 and executed[0].lstrip().upper().startswith("SELECT")  # solo lectura
     ambiguous = api.campaign_intake(
-        api.IntakeIn(text="vender el diplomado de negocios"),
-        SimpleNamespace(),
-        access,  # type: ignore[arg-type]
+        api.IntakeIn(text="vender el diplomado de negocios"), request, access
     )
     assert not ambiguous.ready and ambiguous.questions[0].options
