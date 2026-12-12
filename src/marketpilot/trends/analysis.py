@@ -94,6 +94,65 @@ TOPICS: tuple[Topic, ...] = (
 )  # fmt: skip
 
 
+# Palabras demasiado genéricas para identificar una oferta concreta en un titular.
+_GENERIC = frozenset(
+    [
+        "diplomado",
+        "diplomados",
+        "programa",
+        "programas",
+        "curso",
+        "cursos",
+        "taller",
+        "talleres",
+        "servicio",
+        "servicios",
+        "negocios",
+        "gestion",
+        "direccion",
+        "capacitacion",
+        "formacion",
+        "consultoria",
+        "ficticio",
+        "ficticia",
+        "ejecutivo",
+        "ejecutiva",
+        "especializado",
+        "especializada",
+        "aplicada",
+        "aplicado",
+    ]
+)
+MAX_CATALOG_TERMS = 6
+
+
+def catalog_topics(authorised: Sequence[tuple[str, str]]) -> tuple[Topic, ...]:
+    """Un tema por producto o servicio AUTORIZADO, con las palabras distintivas de su nombre. Sin modelo:
+    el gancho es una pregunta y el ángulo una HIPÓTESIS de plantilla; ninguno afirma precios, fechas,
+    cifras ni promesas. Un nombre sin palabra distintiva no genera tema."""
+    out: list[Topic] = []
+    seen: set[str] = set()
+    for title, _body in authorised:
+        words = sorted(w for w in _words(title) if w not in _GENERIC)[:MAX_CATALOG_TERMS]
+        slug = re.sub(r"[^a-z0-9]+", "-", normalize(title)).strip("-")[:40]
+        if not words or not slug or slug in seen:
+            continue
+        seen.add(slug)
+        out.append(
+            Topic(
+                f"cat-{slug}",
+                title,
+                r"\b(" + "|".join(re.escape(w) for w in words) + r")",
+                re.escape(normalize(title)),
+                f"¿Qué conviene revisar antes de elegir {title}?",
+                f"Relacionar la noticia con la decisión de quien evalúa {title}",
+                ("carrusel", "reel"),
+                ("linkedin", "instagram"),
+            )
+        )
+    return tuple(out)
+
+
 def signal(items: int, domains: int) -> tuple[str, str]:
     """(level, confidence), counted only from independent domains and items."""
     if domains >= 3 and items >= 4:
@@ -213,16 +272,23 @@ def _domain(item: dict[str, Any]) -> str:
 
 
 def opportunities(
-    items: Sequence[dict[str, Any]], authorised: Sequence[tuple[str, str]], now: datetime
+    items: Sequence[dict[str, Any]],
+    authorised: Sequence[tuple[str, str]],
+    now: datetime,
+    *,
+    catalog: Sequence[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """`items`: title, url, summary, published_at, fetched_at, source. `authorised`: (title, text)."""
+    """`items`: title, url, summary, published_at, fetched_at, source. `authorised`: (title, text).
+    `catalog`: (título, texto) de los productos y servicios autorizados; cada uno suma un tema propio
+    a los generales de IA. Sin `catalog` solo se usan los generales."""
+    topics = (*TOPICS, *(catalog_topics(catalog) if catalog else ()))
     recent = sorted(
         (i for i in items if now - WINDOW <= i["published_at"] <= now + timedelta(days=1)),
         key=lambda i: i["published_at"],
         reverse=True,
     )
     out: list[dict[str, Any]] = []
-    for topic in TOPICS:
+    for topic in topics:
         services = [
             title
             for title, text in authorised
@@ -249,6 +315,7 @@ def opportunities(
                 "relevance": fit["level"], "relevance_detail": fit,
                 "justification": f"Hipótesis: {topic.angle}. Se relaciona con información autorizada: {', '.join(services[:3])}.",
                 "hook": topic.hook, "formats": list(topic.formats), "channels": list(topic.channels),
+                "angle": topic.angle, "origin": "catalogo" if topic.key.startswith("cat-") else "general",
             }
         )  # fmt: skip
     rank = {"alta": 0, "media": 1, "baja": 2}
@@ -261,3 +328,24 @@ def opportunities(
             rank[o["confidence"]],
         ),
     )
+
+
+def for_strategy(ranked: Sequence[dict[str, Any]], limit: int = 3) -> list[dict[str, Any]]:
+    """Las mejores oportunidades, recortadas para el agente de estrategia como DATOS. Solo tema, ángulo,
+    gancho, formatos, canales y la fuerza de la señal: NUNCA titulares, enlaces ni cifras de los
+    titulares (el modelo podría copiarlos como si fueran hechos de la empresa)."""
+    return [
+        {
+            "tema": o["topic"],
+            "origen": o.get("origin", "general"),
+            "angulo": o.get("angle", ""),
+            "gancho": o["hook"],
+            "formatos": list(o["formats"]),
+            "canales": list(o["channels"]),
+            "senal": o["signal"],
+            "relevancia": o["relevance"],
+            "fuentes_independientes": len(o["domains"]),
+            "oferta_relacionada": list(o["services"][:2]),
+        }
+        for o in ranked[:limit]
+    ]

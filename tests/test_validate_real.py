@@ -708,7 +708,7 @@ def test_unsupported_numbers_are_capped_and_valid_plans_have_none() -> None:
 
 def test_strategy_prompt_forbids_own_figures_in_every_text_field() -> None:
     system, _ = strategy_agent.build_prompt(CTX)
-    assert strategy_agent.PROMPT_VERSION == "strategy@4"
+    assert strategy_agent.PROMPT_VERSION == "strategy@5"
     assert "TODOS los campos de texto" in system and "porcentajes" in system
 
 
