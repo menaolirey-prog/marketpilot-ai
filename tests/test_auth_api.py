@@ -147,7 +147,7 @@ def detail(response: Any) -> str:
 def test_auth_config_is_disabled_without_a_ready_public_client(call: Caller) -> None:
     body = call("GET", "/v1/auth/config").json()
     assert body == {
-        "enabled": False, "issuer": None, "client_id": None,
+        "enabled": False, "dev_login": False, "issuer": None, "client_id": None,
         "authorization_endpoint": None, "token_endpoint": None, "scope": None,
     }  # fmt: skip
 
@@ -172,12 +172,14 @@ def test_auth_config_exposes_only_public_pkce_data(pg: PgUrls, idp: FakeIdp) -> 
     assert body["enabled"] is True and body["client_id"] == "spa-publico"
     assert set(body) == {
         "enabled",
+        "dev_login",
         "issuer",
         "client_id",
         "authorization_endpoint",
         "token_endpoint",
         "scope",
     }
+    assert body["dev_login"] is False
     assert "jwks_uri" not in body and "audience" not in body
 
 
