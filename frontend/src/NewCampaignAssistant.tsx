@@ -60,18 +60,18 @@ export function NewCampaignAssistant({
   const asks = (key: string) => missing.some((q) => q.key === key);
 
   return (
-    <div className="card" aria-labelledby="assistant-title">
+    <div className="panel form" aria-labelledby="assistant-title">
       <h3 id="assistant-title">Cuénteme qué necesita lograr</h3>
       <p className="muted">
         Escriba una frase, por ejemplo: «Necesito vender el diplomado de IA Estratégica, inicio el 15 de enero». Reconoceré el producto en su información
         aprobada y le preguntaré solo lo que falte. Nada se crea hasta que usted confirme.
       </p>
-      <form onSubmit={(e) => void analyze(e)}>
-        <label className="field">
+      <form className="form" onSubmit={(e) => void analyze(e)}>
+        <label>
           <span>Su frase</span>
           <textarea value={text} maxLength={1000} rows={3} onChange={(e) => setText(e.target.value)} placeholder="Necesito vender…" />
         </label>
-        <div className="form-actions">
+        <div className="row">
           <button type="submit" className="btn btn-primary" disabled={working || !text.trim()}>
             {working ? "Analizando…" : proposal ? "Volver a analizar" : "Armar la campaña"}
           </button>
@@ -90,9 +90,9 @@ export function NewCampaignAssistant({
       ) : null}
 
       {proposal ? (
-        <section aria-label="Propuesta de campaña" className="stack">
+        <section aria-label="Propuesta de campaña" className="form">
           {asks("product") ? (
-            <label className="field">
+            <label>
               <span>{missing.find((q) => q.key === "product")?.prompt}</span>
               {missing.find((q) => q.key === "product")?.options.length ? (
                 <select value={productId} onChange={(e) => setProductId(e.target.value)}>
@@ -109,13 +109,13 @@ export function NewCampaignAssistant({
             </label>
           ) : null}
           {asks("start_date") ? (
-            <label className="field">
+            <label>
               <span>{missing.find((q) => q.key === "start_date")?.prompt} (opcional)</span>
               <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
             </label>
           ) : null}
           {asks("quota") ? (
-            <label className="field">
+            <label>
               <span>{missing.find((q) => q.key === "quota")?.prompt} (opcional)</span>
               <input type="number" min={1} max={9999} value={quota} onChange={(e) => setQuota(e.target.value)} />
             </label>

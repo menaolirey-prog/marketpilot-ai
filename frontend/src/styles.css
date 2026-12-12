@@ -203,6 +203,7 @@ label.check, .form label.check { display: inline-flex; flex-direction: row; alig
 .actions-bar { align-items: center; }
 .channels { border: 1px solid var(--border); border-radius: var(--r-sm); display: flex; flex-wrap: wrap; gap: var(--s4); padding: var(--s3) var(--s4); margin: 0; min-width: 0; }
 .channels legend { font-weight: 580; font-size: 0.86rem; padding: 0 var(--s1); }
+.form .facts { padding: var(--s3) 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .facts { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0; }
 .facts dt { color: var(--muted); font-weight: 580; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
