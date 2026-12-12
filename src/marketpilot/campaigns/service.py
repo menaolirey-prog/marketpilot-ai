@@ -38,6 +38,7 @@ from marketpilot.claims.verifier import VERIFIER_VERSION, Finding, VerificationR
 from marketpilot.db.tenancy import Actor, tenant_transaction
 from marketpilot.llm.base import InvalidOutputError, LlmError
 from marketpilot.llm.service import LlmService
+from marketpilot.trends import context as trend_context
 
 logger = logging.getLogger("marketpilot.campaigns")
 SYSTEM_ACTOR = "system:orchestrator"
@@ -587,6 +588,12 @@ class CampaignService:
         )  # fmt: skip
         strategy = None
         extra: dict[str, Any] = {}
+        facts = load_facts(conn, c.id, snapshot)
+        if agent == "strategy":
+            # Las 3 mejores oportunidades de tendencia, como DATOS (sin titulares ni cifras).
+            extra["trend_opportunities"] = trend_context.strategy_data(
+                conn, facts, datetime.now(UTC)
+            )
         if agent == "content":
             approved = conn.execute(
                 text(
@@ -603,7 +610,7 @@ class CampaignService:
                 {"c": c.id},
             ).scalar_one()
             extra["content_attempt"] = int(done) + 1
-        return AgentContext(brief, load_facts(conn, c.id, snapshot), snapshot, strategy, extra)
+        return AgentContext(brief, facts, snapshot, strategy, extra)
 
     @staticmethod
     def _store_artifact(

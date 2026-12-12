@@ -18,6 +18,7 @@ from typing import Literal
 
 from marketpilot.claims.textnorm import normalize
 
+AudienceSource = Literal["producto", "empresa", "supuesto"]
 Channel = Literal["email", "instagram", "facebook", "linkedin", "whatsapp", "sitio_web", "anuncios"]
 
 _STOP = frozenset(
@@ -146,6 +147,7 @@ class Proposal:
     name: str
     objective: str
     audience: str
+    audience_source: AudienceSource
     channels: tuple[Channel, ...]
     channels_assumed: bool
     start_date: str | None
@@ -246,6 +248,7 @@ def propose(
     start_date: str | None = None,
     quota: int | None = None,
     channels: list[Channel] | None = None,
+    profile_audience: str = "",
 ) -> Proposal:
     """Brief propuesto + preguntas pendientes. `chosen_*` son respuestas de la persona a esas preguntas."""
     text = text.strip()[:MAX_TEXT]
@@ -288,12 +291,21 @@ def propose(
         questions.append(Question("quota", "¿Cuántos cupos hay disponibles?", False))
 
     title = product.title if product else "su oferta"
+    audience_source: AudienceSource
+    # Nunca vacío: una audiencia vacía deja sin descripción al primer segmento de la estrategia.
+    if product and product.target_audience.strip():
+        audience, audience_source = product.target_audience.strip(), "producto"
+    elif product and profile_audience.strip():
+        audience, audience_source = profile_audience.strip(), "empresa"
+    else:
+        audience, audience_source = f"Personas interesadas en {title}", "supuesto"
     return Proposal(
         product=product,
         candidates=candidates,
         name=f"Campaña {title}"[:200],
         objective=_objective(title, text, start, seats),
-        audience=product.target_audience if product else "",
+        audience=audience,
+        audience_source=audience_source,
         channels=chosen_channels,
         channels_assumed=not said,
         start_date=start,

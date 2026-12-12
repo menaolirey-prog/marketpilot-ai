@@ -20,7 +20,8 @@ from marketpilot.auth.permissions import Action
 from marketpilot.campaigns.service import BriefFields
 from marketpilot.campaigns.versions import active_content
 from marketpilot.db.tenancy import tenant_transaction
-from marketpilot.trends import analysis, feeds
+from marketpilot.trends import context as trend_context
+from marketpilot.trends import feeds
 
 router = APIRouter(prefix="/v1/trends")
 Reader = Annotated[AccessContext, Depends(require(Action.READ))]
@@ -151,19 +152,7 @@ def refresh(request: Request, access: Writer) -> dict[str, Any]:
 def _opportunities(request: Request, access: AccessContext) -> list[dict[str, Any]]:
     now = datetime.now(UTC)
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
-        rows = conn.execute(
-            text(
-                "SELECT i.title, i.url, i.summary, i.published_at, i.fetched_at, f.title AS source "
-                "FROM trend_items i JOIN trend_feeds f ON f.id = i.feed_id "
-                "WHERE i.published_at > :since ORDER BY i.published_at DESC LIMIT 1500"
-            ),
-            {"since": now - analysis.WINDOW},
-        ).all()
-        facts = load_tenant_facts(conn)
-    authorised = [
-        (f.title, " ".join([f.description, *f.features, f.value_proposition])) for f in facts
-    ]
-    return analysis.opportunities([dict(r._mapping) for r in rows], authorised, now)
+        return trend_context.ranked_opportunities(conn, load_tenant_facts(conn), now)
 
 
 @router.get("/opportunities")

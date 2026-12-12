@@ -44,6 +44,23 @@ def test_recognises_the_product_from_a_free_sentence() -> None:
     assert p.ready
 
 
+def test_audience_is_never_empty_and_says_where_it_came_from() -> None:
+    phrase = "vender el curso de Python"
+    py = CatalogItem("d" * 36, "service", "python", "Curso de Python")
+    own = propose("vender IA Estratégica para los Negocios", CATALOG, today=TODAY)
+    assert (own.audience, own.audience_source) == ("Gerentes y directores", "producto")
+    firm = propose(phrase, [py], today=TODAY, profile_audience="Profesionales de Lima")
+    assert (firm.audience, firm.audience_source) == ("Profesionales de Lima", "empresa")
+    none = propose(phrase, [py], today=TODAY)
+    assert (
+        none.audience == "Personas interesadas en Curso de Python"
+        and none.audience_source == "supuesto"
+    )
+    assert propose(
+        "nada que ver", [py], today=TODAY
+    ).audience  # ni siquiera sin producto queda vacía
+
+
 def test_ambiguous_phrase_asks_which_product_and_is_not_ready() -> None:
     p = propose("quiero vender el diplomado de negocios", CATALOG, today=TODAY)
     assert p.product is None and not p.ready

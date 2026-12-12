@@ -16,7 +16,7 @@ Ninguna prueba automatizada llama a la red; las llamadas reales requieren autori
 - **Corrección.** `llm.providers.strict_schema()` deriva un esquema compatible (todos los campos requeridos,
   `const` → `enum` de un valor). Las restricciones que la documentación no menciona (longitudes, número de
   elementos, mínimos, patrones) se quitan del esquema **enviado** y Pydantic las sigue exigiendo al validar.
-  Los prompts (`strategy@4`, `content@3`) indican las longitudes máximas. Para modelos sin modo estricto
+  Los prompts (`strategy@5`, `content@3`) indican las longitudes máximas. Para modelos sin modo estricto
   no cambia nada.
 - **Diagnóstico seguro.** Si la salida no cumple el esquema, se registra solo `ruta` + `tipo` de Pydantic
   (p. ej. `positioning.differentiators[1]: string_too_long`), nunca el valor.

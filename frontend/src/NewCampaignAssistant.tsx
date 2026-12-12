@@ -132,7 +132,10 @@ export function NewCampaignAssistant({
             <dt>Objetivo</dt>
             <dd>{proposal.objective}</dd>
             <dt>Público</dt>
-            <dd>{proposal.audience || "Se definirá con la estrategia"}</dd>
+            <dd>
+              {proposal.audience}
+              {proposal.audience_source === "supuesto" ? " (suposición: cargue el público en Productos y servicios)" : proposal.audience_source === "empresa" ? " (público de la empresa)" : ""}
+            </dd>
             <dt>Canales</dt>
             <dd>
               {proposal.channels.map((c) => CHANNEL_LABEL[c] ?? c).join(", ")}

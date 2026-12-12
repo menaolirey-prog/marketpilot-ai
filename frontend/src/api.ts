@@ -150,6 +150,7 @@ export type IntakeProposal = {
   name: string;
   objective: string;
   audience: string;
+  audience_source: "producto" | "empresa" | "supuesto";
   channels: string[];
   channels_assumed: boolean;
   start_date: string | null;
