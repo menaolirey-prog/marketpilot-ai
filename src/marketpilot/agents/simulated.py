@@ -161,13 +161,26 @@ def strategy(ctx: AgentContext) -> dict[str, Any]:
     }
 
 
+def _chosen_hook(ctx: AgentContext) -> str | None:
+    """Gancho del ángulo que la persona eligió (si la estrategia aprobada lo trae)."""
+    plan = ctx.strategy if isinstance(ctx.strategy, dict) else {}
+    angles, chosen = plan.get("angles"), plan.get("chosen_angle")
+    if isinstance(angles, list) and isinstance(chosen, int) and 0 <= chosen < len(angles):
+        hook = angles[chosen].get("hook") if isinstance(angles[chosen], dict) else None
+        return hook if isinstance(hook, str) and hook else None
+    return None
+
+
 def content(ctx: AgentContext, *, inject_unsupported_claim: bool) -> dict[str, Any]:
     offers = _offers(ctx)
+    hook = _chosen_hook(ctx)
     main = next((o for o in offers if o.price_amount is not None), offers[0] if offers else None)
     profile = ctx.profile
     pieces: list[dict[str, Any]] = []
     for ch in ctx.brief.channels:
         body_parts, claims, refs = [], [], []
+        if hook:
+            body_parts.append(hook)  # toda la campaña abre con el gancho del ángulo elegido
         if main is not None:
             body_parts.append(f"{main.title}: {main.description}")
             body_parts.extend(f"{feat}." for feat in main.features[:2])

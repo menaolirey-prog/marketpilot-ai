@@ -103,3 +103,17 @@ def test_content_gets_no_angle_when_none_was_chosen_or_the_plan_is_old() -> None
     plan["chosen_angle"] = 7  # índice fuera de rango: se ignora, no rompe
     assert "angulo_elegido" not in (content.compact_strategy(plan) or {})
     assert content.PROMPT_VERSION == "content@6" and "angulo_elegido" in content.SYSTEM
+
+
+def test_simulated_content_opens_every_piece_with_the_chosen_hook_only() -> None:
+    from dataclasses import replace
+
+    plan = StrategyPlan.model_validate(_plan(chosen_angle=1)).model_dump(mode="json")
+    ctx = replace(CTX, strategy=plan)
+    pieces = simulated.content(ctx, inject_unsupported_claim=False)["pieces"]
+    hook = plan["angles"][1]["hook"]
+    assert pieces and all(p["body"].startswith(hook) for p in pieces)
+    others = [plan["angles"][0]["hook"], plan["angles"][2]["hook"]]
+    assert not any(o in p["body"] for p in pieces for o in others)
+    plain = simulated.content(CTX, inject_unsupported_claim=False)["pieces"]
+    assert not any("¿" in p["body"] for p in plain)  # sin ángulo elegido no se añade nada
