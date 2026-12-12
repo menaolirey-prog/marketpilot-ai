@@ -96,7 +96,11 @@ def dev_login(request: Request) -> DevTokenOut:
     idp: DevIdp | None = getattr(request.app.state, "dev_idp", None)
     client = request.client.host if request.client else ""
     # El proxy de Vite llega desde loopback y conserva el encabezado Host local.
-    if idp is None or client not in _LOOPBACK or not _is_loopback_host(request.headers.get("host", "")):
+    if (
+        idp is None
+        or client not in _LOOPBACK
+        or not _is_loopback_host(request.headers.get("host", ""))
+    ):
         raise HTTPException(status_code=404, detail="not_found")
     token, ttl = idp.mint()
     return DevTokenOut(access_token=token, expires_in=ttl)

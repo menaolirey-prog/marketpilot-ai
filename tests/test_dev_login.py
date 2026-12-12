@@ -53,7 +53,9 @@ def test_token_issued_on_loopback_and_verified() -> None:
 
 
 def test_rejects_non_loopback_host() -> None:
-    with TestClient(create_app(make(dev_login=True)), base_url="http://evil.example", client=("127.0.0.1", 5000)) as c:
+    with TestClient(
+        create_app(make(dev_login=True)), base_url="http://evil.example", client=("127.0.0.1", 5000)
+    ) as c:
         assert c.post("/v1/dev/login").status_code == 404
 
 
