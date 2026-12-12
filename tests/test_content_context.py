@@ -75,8 +75,8 @@ def test_content_prompt_fits_the_groq_input_cap_with_a_long_strategy() -> None:
     system, prompt = content.build_prompt(ctx)
     need = vr._estimate(system, prompt, content.SCHEMA)  # incluye esquema y margen (INPUT_OVERHEAD)
     groq = vr.PROFILES["groq"]
-    assert need <= groq.max_input_tokens - 300  # margen sobre el tope de 2500
-    assert groq.max_input_tokens == 2_500  # el tope no se ha ampliado
+    assert need <= groq.max_input_tokens - 300  # margen sobre el tope de 3000
+    assert groq.max_input_tokens == 3_000  # tope ampliado en la Fase 15c (estrategia con ángulos)
 
 
 def test_the_verifier_still_rejects_invented_commercial_claims() -> None:
