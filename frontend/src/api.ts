@@ -136,6 +136,28 @@ export type CampaignInput = {
   budget_currency: string | null;
 };
 
+export type IntakeInput = {
+  text: string;
+  product_version_id?: string;
+  start_date?: string;
+  quota?: number;
+  channels?: string[];
+};
+
+export type IntakeProposal = {
+  ready: boolean;
+  product: { version_id: string; title: string } | null;
+  name: string;
+  objective: string;
+  audience: string;
+  channels: string[];
+  channels_assumed: boolean;
+  start_date: string | null;
+  quota: number | null;
+  budget_amount: null;
+  questions: { key: "product" | "start_date" | "quota"; prompt: string; required: boolean; options: { version_id: string; title: string }[] }[];
+};
+
 export type Campaign = {
   id: string;
   name: string;
@@ -386,6 +408,7 @@ export const kb = {
 };
 
 export const campaigns = {
+  intake: (s: Session, body: IntakeInput) => request<IntakeProposal>("POST", "/v1/campaigns/intake", s, body),
   list: (s: Session) => request<Campaign[]>("GET", "/v1/campaigns", s),
   get: (s: Session, id: string) => request<CampaignDetail>("GET", `/v1/campaigns/${id}`, s),
   create: (s: Session, body: CampaignInput) => request<CampaignDetail>("POST", "/v1/campaigns", s, body, newKey()),
