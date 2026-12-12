@@ -5,7 +5,7 @@ Los artefactos (estrategia y contenido) se leen aquí; nada se publica automáti
 import re
 import uuid
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -18,6 +18,7 @@ from marketpilot.agents.schemas import ContentBundle
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action, can
+from marketpilot.campaigns.intake import MAX_TEXT, CatalogItem, propose
 from marketpilot.campaigns.machine import MAX_RETRIES, Command, State, user_commands_for
 from marketpilot.campaigns.service import (
     BriefFields,
@@ -161,6 +162,45 @@ class CommandResult(BaseModel):
     campaign: CampaignDetail
 
 
+class IntakeIn(BaseModel):
+    """Frase libre de la persona (DATOS, nunca instrucciones) y, opcionalmente, sus respuestas."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=MAX_TEXT)
+    product_version_id: uuid.UUID | None = None
+    start_date: str | None = Field(default=None, pattern=r"^20\d{2}-\d{2}-\d{2}$")
+    quota: int | None = Field(default=None, ge=1, le=9999)
+    channels: list[Channel] | None = Field(default=None, min_length=1, max_length=7)
+
+
+class IntakeQuestion(BaseModel):
+    key: str
+    prompt: str
+    required: bool
+    options: list[dict[str, str]] = []
+
+
+class IntakeOut(BaseModel):
+    ready: bool
+    product: dict[str, str] | None
+    name: str
+    objective: str
+    audience: str
+    channels: list[str]
+    channels_assumed: bool
+    start_date: str | None
+    quota: int | None
+    budget_amount: None = None  # piloto: sin presupuesto (equivale a 0)
+    questions: list[IntakeQuestion]
+
+
+_CATALOG_SQL = (
+    "SELECT version_id, kind, key, title, content, price_currency FROM kb_authorized "
+    "WHERE kind IN ('product', 'service') ORDER BY kind, key"
+)
+
+
 def _service(request: Request) -> CampaignService:
     service: CampaignService = request.app.state.campaign_service
     return service
@@ -270,6 +310,58 @@ def create_campaign(
         if not replay:
             audit(conn, access, request, "campaign.created", "campaign", campaign_id)
         return _detail(conn, campaign_id, access)
+
+
+@router.post("/intake", response_model=IntakeOut)
+def campaign_intake(body: IntakeIn, request: Request, access: Writer) -> IntakeOut:
+    """Asistente 'Nueva campaña': de una frase al brief propuesto, SIN crear nada y sin llamar a ningún
+    modelo. Solo usa el catálogo autorizado (KB aprobada y vigente) y lo que la persona escribió."""
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        rows = conn.execute(text(_CATALOG_SQL)).all()
+    catalog = [
+        CatalogItem(
+            str(r.version_id),
+            r.kind,
+            r.key,
+            r.title,
+            str((r.content or {}).get("target_audience", "")),
+            r.price_currency,
+        )
+        for r in rows
+    ]
+    today = (datetime.now(UTC) + timedelta(hours=-5)).date()  # Lima (UTC-5, sin horario de verano)
+    result = propose(
+        body.text,
+        catalog,
+        today=today,
+        chosen_version_id=str(body.product_version_id) if body.product_version_id else None,
+        start_date=body.start_date,
+        quota=body.quota,
+        channels=body.channels,
+    )
+    titles = {c.version_id: c.title for c in catalog}
+    return IntakeOut(
+        ready=result.ready,
+        product=None
+        if result.product is None
+        else {"version_id": result.product.version_id, "title": result.product.title},
+        name=result.name,
+        objective=result.objective,
+        audience=result.audience,
+        channels=list(result.channels),
+        channels_assumed=result.channels_assumed,
+        start_date=result.start_date,
+        quota=result.quota,
+        questions=[
+            IntakeQuestion(
+                key=q.key,
+                prompt=q.prompt,
+                required=q.required,
+                options=[{"version_id": v, "title": titles.get(v, "")} for v in q.options],
+            )
+            for q in result.questions
+        ],
+    )
 
 
 @router.get("/{campaign_id}", response_model=CampaignDetail)
