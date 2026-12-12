@@ -70,6 +70,17 @@ class Risk(_Model):
     mitigation: Text
 
 
+class CampaignAngle(_Model):
+    """Una forma distinta de contar la campaña. El gancho es pregunta o tensión, nunca una promesa."""
+
+    name: Short
+    idea: Text  # la idea central de la campaña desde este ángulo
+    hook: Short  # pregunta o tensión; sin precio, cifra, descuento, fecha ni promesa
+
+
+ANGLE_COUNT = 3
+
+
 class StrategyPlan(_Model):
     schema_version: Literal["strategy.v1"]
     summary: Text
@@ -86,6 +97,10 @@ class StrategyPlan(_Model):
     assumptions: list[Text] = Field(max_length=8)
     recommendations: list[Text] = Field(min_length=1, max_length=8)
     missing_information: list[Text] = Field(max_length=10)
+    # Fase 15c. Las estrategias anteriores no los tienen (de ahí el valor por defecto). El modelo propone
+    # EXACTAMENTE 3 ángulos; `chosen_angle` (índice 0-2) lo fija una persona, nunca el modelo.
+    angles: list[CampaignAngle] = Field(default_factory=list, max_length=ANGLE_COUNT)
+    chosen_angle: int | None = Field(default=None, ge=0, le=ANGLE_COUNT - 1)
 
 
 # ------------------------------------------------------------------ ContentPiece v1

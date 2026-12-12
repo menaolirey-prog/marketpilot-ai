@@ -11,6 +11,7 @@ const PROBLEM: Record<string, string> = {
   mensaje_con_fuente_no_autorizada: "Mensaje con una fuente no autorizada",
   presupuesto_inventado: "Presupuesto que no figura en el brief",
   hecho_verificado_modificado: "Los hechos verificados no se pueden reescribir ni añadir",
+  angulo_elegido_inexistente: "El ángulo elegido no existe",
 };
 
 const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);

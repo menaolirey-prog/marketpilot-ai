@@ -18,7 +18,7 @@ from marketpilot.agents.schemas import (
 )
 from marketpilot.llm.base import InvalidOutputError
 
-PROMPT_VERSION = "content@5"
+PROMPT_VERSION = "content@6"
 SCHEMA = provider_schema(ContentBundle)
 CHANNEL_FORMAT = {
     "email": "correo",
@@ -34,7 +34,8 @@ SYSTEM = """Eres el redactor de marketing de MarketPilot AI. Respondes SOLO con 
 Reglas obligatorias:
 - Crea al menos una pieza por cada canal del BRIEF (puedes añadir una variante alternativa por canal).
   Formatos: correo (con subject), post, anuncio, mensaje, pagina.
-- Sigue la ESTRATEGIA aprobada y el tono y restricciones del perfil de DATOS_KB.
+- Sigue la ESTRATEGIA aprobada y el tono y restricciones del perfil de DATOS_KB. Si trae "angulo_elegido", toda
+  la campaña cuenta ESE ángulo (su idea y su gancho); no mezcles otros.
 - Toda afirmación comercial (precio, descuento, promoción, fecha, garantía, certificación, condición) debe
   copiar literalmente un dato de DATOS_KB y declararse en "claims" con su kb_version_id y el fragmento exacto.
 - No inventes promociones, descuentos, garantías, certificaciones, fechas, precios, cifras ni resultados.
@@ -74,6 +75,15 @@ def compact_strategy(strategy: dict[str, Any] | None) -> dict[str, Any] | None:
     out["posicionamiento"] = strategy.get("positioning")
     out["mensajes_de_valor"] = strategy.get("value_messages", [])
     out["canales"] = {c.get("channel"): c.get("role") for c in strategy.get("channels", [])}
+    angles = strategy.get("angles") or []
+    chosen = strategy.get("chosen_angle")
+    if isinstance(chosen, int) and 0 <= chosen < len(angles):
+        a = angles[chosen]  # solo el ángulo que la persona eligió; los otros dos no se redactan
+        out["angulo_elegido"] = {
+            "nombre": a.get("name"),
+            "idea": a.get("idea"),
+            "gancho": a.get("hook"),
+        }
     out["restricciones"] = [
         f"{r.get('risk')}: {r.get('mitigation')}" for r in strategy.get("risks", [])
     ]

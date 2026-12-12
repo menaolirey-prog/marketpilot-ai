@@ -79,3 +79,40 @@ def test_edit_is_verified_versioned_and_pending(call: Caller, world: Cast, admin
     assert approved.status_code == 200, approved.text
     assert approved.json()["campaign"]["state"] == "ESTRATEGIA_APROBADA"
     assert runs() == before
+
+
+@pytest.mark.integration
+def test_strategy_with_angles_needs_a_chosen_one_before_approval(call: Caller, world: Cast) -> None:
+    tenant = world.t1
+    campaign = new_campaign(call, "editor1", tenant)
+    d = cmd(
+        call, "editor1", tenant, campaign["id"], "SUBMIT_BRIEF", campaign["row_version"]
+    ).json()["campaign"]
+    original = latest(artifacts(call, "editor1", tenant, d["id"]), "strategy")
+    body = original["body"]
+    # El proveedor simulado (DEMO) propone tres ángulos y deja el primero elegido para que el flujo siga.
+    assert len(body["angles"]) == 3 and body["chosen_angle"] == 0
+
+    def put(payload: Any, base: int) -> Any:
+        data = {"expected_version": d["row_version"], "base_version_no": base, "body": payload}
+        return call("PUT", f"/v1/campaigns/{d['id']}/strategy", "admin1", tenant, json=data)
+
+    # Sin ángulo elegido (lo que dejaría un proveedor real) no se puede aprobar.
+    assert put({**body, "chosen_angle": None}, original["version_no"]).status_code == 200
+    blocked = cmd(call, "approver1", tenant, d["id"], "APPROVE_STRATEGY", d["row_version"])
+    assert blocked.status_code == 409 and detail(blocked) == "angle_required", blocked.text
+    state = call("GET", f"/v1/campaigns/{d['id']}", "editor1", tenant).json()
+    assert state["state"] == "ESTRATEGIA_EN_REVISION"
+
+    # Un índice que no existe lo rechaza el verificador; uno válido se guarda y entonces se aprueba.
+    current = latest(artifacts(call, "editor1", tenant, d["id"]), "strategy")
+    assert (
+        put({**current["body"], "angles": [], "chosen_angle": 1}, current["version_no"]).status_code
+        == 422
+    )
+    assert put({**current["body"], "chosen_angle": 2}, current["version_no"]).status_code == 200
+    ok = cmd(call, "approver1", tenant, d["id"], "APPROVE_STRATEGY", d["row_version"])
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["campaign"]["state"] == "ESTRATEGIA_APROBADA"
+    approved = latest(artifacts(call, "editor1", tenant, d["id"]), "strategy")
+    assert approved["status"] == "aprobado" and approved["body"]["chosen_angle"] == 2

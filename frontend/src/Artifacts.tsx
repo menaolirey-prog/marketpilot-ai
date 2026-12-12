@@ -1,4 +1,5 @@
 import { ContentVersions } from "./ContentVersions";
+import { AngleChooser } from "./AngleChooser";
 import { StrategyEditor } from "./StrategyEditor";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -467,6 +468,17 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
               </button>
             </div>
           ) : null}
+          <AngleChooser
+            key={strategy.id}
+            campaign={campaign}
+            a={strategy}
+            canChoose={canWrite && campaign.state === "ESTRATEGIA_EN_REVISION"}
+            onSaved={(msg) => {
+              setNotice(msg);
+              void load();
+              onChanged();
+            }}
+          />
           <StrategyView a={strategy} refs={campaign.kb_refs} currency={campaign.budget_currency} />
         </>
       ) : (
