@@ -118,6 +118,9 @@ class Settings(BaseSettings):
     # Lista permitida de emisores/audiencias (JSON en MARKETPILOT_OIDC_ISSUERS). Vacía = sin auth.
     oidc_issuers: tuple[OidcIssuer, ...] = ()
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=120)
+    # Entrada local para el navegador automático (MARKETPILOT_DEV_LOGIN=1). Solo en `development`,
+    # nunca en contenedor ni en producción (ver auth/dev_login.py).
+    dev_login: bool = False
     # Proveedores LLM reales habilitados por el operador (JSON en MARKETPILOT_LLM_PROVIDERS).
     llm_providers: dict[Literal["groq", "gemini"], ProviderPolicy] = Field(default_factory=dict)
 
@@ -173,6 +176,20 @@ class Settings(BaseSettings):
         if _PLACEHOLDER in raw:
             raise ValueError("auth_database_url contiene el marcador de posición")
         return value
+
+    @model_validator(mode="after")
+    def _validate_dev_login(self) -> "Settings":
+        if not self.dev_login:
+            return self
+        from marketpilot.auth.dev_login import running_in_container
+
+        if self.env is not Environment.DEVELOPMENT:
+            raise ValueError("dev_login solo se permite con env=development")
+        if running_in_container():
+            raise ValueError("dev_login no se permite dentro de un contenedor")
+        if self.auth_database_url is None:
+            raise ValueError("dev_login requiere auth_database_url (rol mp_auth)")
+        return self
 
     @model_validator(mode="after")
     def _validate_oidc(self) -> "Settings":
