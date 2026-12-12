@@ -187,6 +187,7 @@ class IntakeOut(BaseModel):
     name: str
     objective: str
     audience: str
+    audience_source: str
     channels: list[str]
     channels_assumed: bool
     start_date: str | None
@@ -197,7 +198,7 @@ class IntakeOut(BaseModel):
 
 _CATALOG_SQL = (
     "SELECT version_id, kind, key, title, content, price_currency FROM kb_authorized "
-    "WHERE kind IN ('product', 'service') ORDER BY kind, key"
+    "WHERE kind IN ('product', 'service', 'business_profile') ORDER BY kind, key"
 )
 
 
@@ -318,6 +319,14 @@ def campaign_intake(body: IntakeIn, request: Request, access: Writer) -> IntakeO
     modelo. Solo usa el catálogo autorizado (KB aprobada y vigente) y lo que la persona escribió."""
     with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
         rows = conn.execute(text(_CATALOG_SQL)).all()
+    profile_audience = next(
+        (
+            str((r.content or {}).get("target_audience", ""))
+            for r in rows
+            if r.kind == "business_profile"
+        ),
+        "",
+    )
     catalog = [
         CatalogItem(
             str(r.version_id),
@@ -328,6 +337,7 @@ def campaign_intake(body: IntakeIn, request: Request, access: Writer) -> IntakeO
             r.price_currency,
         )
         for r in rows
+        if r.kind != "business_profile"
     ]
     today = (datetime.now(UTC) + timedelta(hours=-5)).date()  # Lima (UTC-5, sin horario de verano)
     result = propose(
@@ -338,6 +348,7 @@ def campaign_intake(body: IntakeIn, request: Request, access: Writer) -> IntakeO
         start_date=body.start_date,
         quota=body.quota,
         channels=body.channels,
+        profile_audience=profile_audience,
     )
     titles = {c.version_id: c.title for c in catalog}
     return IntakeOut(
@@ -348,6 +359,7 @@ def campaign_intake(body: IntakeIn, request: Request, access: Writer) -> IntakeO
         name=result.name,
         objective=result.objective,
         audience=result.audience,
+        audience_source=result.audience_source,
         channels=list(result.channels),
         channels_assumed=result.channels_assumed,
         start_date=result.start_date,
