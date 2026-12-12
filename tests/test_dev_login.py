@@ -10,7 +10,7 @@ from marketpilot.auth import dev_login
 from marketpilot.core.config import Environment, Settings
 from marketpilot.main import create_app
 
-DB = "postgresql+psycopg://u:ci-only-ephemeral-xxxxxxxx@127.0.0.1:1/x"
+DB = "postgresql+psycopg://u:ci-only-ephemeral-xxxxxxxx@127.0.0.1:1/x"  # pragma: allowlist secret
 
 
 def make(env: Environment = Environment.DEVELOPMENT, **kw: Any) -> Settings:
