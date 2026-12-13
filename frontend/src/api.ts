@@ -247,6 +247,9 @@ export type StrategyPlan = {
   assumptions: string[];
   recommendations: string[];
   missing_information: string[];
+  /** Fase 15c: ausentes en estrategias anteriores. */
+  angles?: { name: string; idea: string; hook: string }[];
+  chosen_angle?: number | null;
 };
 
 export type Artifact = {
@@ -633,6 +636,7 @@ const CREATIVE_MESSAGES: Record<string, string> = {
   render_not_approved: "La pieza necesita la aprobación de otra persona.",
   invalid_strategy: "Hay campos vacíos o demasiado largos en la estrategia.",
   strategy_not_editable: "La estrategia solo se puede editar mientras está en revisión.",
+  angle_required: "Elija uno de los tres ángulos de la campaña antes de aprobar la estrategia.",
   images_not_configured: "Cloudflare no está configurado en el servidor.",
   free_plan_not_confirmed: "Falta confirmar que la cuenta usa el plan gratuito.",
   image_daily_limit: "Se alcanzó el límite diario de imágenes.",

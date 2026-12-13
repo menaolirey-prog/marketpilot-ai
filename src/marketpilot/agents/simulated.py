@@ -35,6 +35,27 @@ def _price(fact: KbFact) -> str | None:
     return f"{fact.price_amount} {fact.price_currency}"
 
 
+def _angles(subject: str) -> list[dict[str, Any]]:
+    """Tres ángulos de DEMOSTRACIÓN, de plantilla: sin precios, cifras, fechas ni promesas."""
+    return [
+        {
+            "name": "Pregunta previa",
+            "idea": f"Partir de la duda de quien evalúa {subject} antes de decidir.",
+            "hook": f"¿Qué conviene revisar antes de elegir {subject}?",
+        },
+        {
+            "name": "Caso práctico",
+            "idea": f"Mostrar con un ejemplo concreto cómo se aplica {subject} en el trabajo.",
+            "hook": f"¿Cómo se ve {subject} en un día de trabajo real?",
+        },
+        {
+            "name": "Error común",
+            "idea": f"Nombrar un error frecuente al abordar el tema de {subject} y cómo evitarlo.",
+            "hook": f"¿Cuál es el error más común al empezar con {subject}?",
+        },
+    ]
+
+
 def strategy(ctx: AgentContext) -> dict[str, Any]:
     brief, profile, offers = ctx.brief, ctx.profile, _offers(ctx)
     facts = []
@@ -101,6 +122,8 @@ def strategy(ctx: AgentContext) -> dict[str, Any]:
             "differentiators": [o.title for o in offers][:6] or ["Información verificada en la KB"],
         },
         "value_messages": messages,
+        "angles": _angles(offers[0].title if offers else brief.name),
+        "chosen_angle": None,
         "channels": [
             {
                 "channel": ch,
@@ -138,15 +161,28 @@ def strategy(ctx: AgentContext) -> dict[str, Any]:
     }
 
 
+def _chosen_hook(ctx: AgentContext) -> str | None:
+    """Gancho del ángulo que la persona eligió (si la estrategia aprobada lo trae)."""
+    plan = ctx.strategy if isinstance(ctx.strategy, dict) else {}
+    angles, chosen = plan.get("angles"), plan.get("chosen_angle")
+    if isinstance(angles, list) and isinstance(chosen, int) and 0 <= chosen < len(angles):
+        hook = angles[chosen].get("hook") if isinstance(angles[chosen], dict) else None
+        return hook if isinstance(hook, str) and hook else None
+    return None
+
+
 def content(ctx: AgentContext, *, inject_unsupported_claim: bool) -> dict[str, Any]:
     offers = _offers(ctx)
+    hook = _chosen_hook(ctx)
     main = next((o for o in offers if o.price_amount is not None), offers[0] if offers else None)
     profile = ctx.profile
     pieces: list[dict[str, Any]] = []
     for ch in ctx.brief.channels:
         body_parts, claims, refs = [], [], []
         if main is not None:
-            body_parts.append(f"{main.title}: {main.description}")
+            # El gancho del ángulo elegido abre cada pieza EN LUGAR de la frase descriptiva (mismo largo:
+            # el render con foto no admite más texto).
+            body_parts.append(hook or f"{main.title}: {main.description}")
             body_parts.extend(f"{feat}." for feat in main.features[:2])
             refs.append(main.version_id)
             if _price(main):

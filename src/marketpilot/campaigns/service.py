@@ -361,6 +361,12 @@ class CampaignService:
                 self._insert_check(conn, approving, result, "approval")
             elif command == Command.APPROVE_STRATEGY:
                 approving = self._latest_artifact(conn, campaign_id, "strategy", "borrador")
+                if approving is not None:
+                    chosen = StrategyPlan.model_validate(approving.body)
+                    if chosen.angles and chosen.chosen_angle is None:
+                        raise CampaignError(
+                            409, "angle_required"
+                        )  # la persona elige antes de aprobar
                 if approving is not None and approving.source == "human_edit":
                     # Verificado de nuevo al aprobar: la base de conocimiento pudo cambiar.
                     try:
@@ -799,6 +805,10 @@ class CampaignService:
                        llm_run_id=result.run_id)  # fmt: skip
             try:
                 output = module.parse(result.text or "", ctx)
+                if mode == "DEMO" and isinstance(output, StrategyPlan) and output.angles:
+                    # Solo con el proveedor simulado: la demostración deja elegido el primer ángulo para
+                    # que el flujo siga. Con un proveedor real la elección es siempre de una persona.
+                    output = output.model_copy(update={"chosen_angle": 0})
                 run_id = result.run_id
                 trace.step("validation", "esquema_y_reglas", "ok")
                 break

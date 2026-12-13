@@ -78,9 +78,10 @@ class Profile:
 
 
 PROFILES: dict[str, Profile] = {
-    # Entrada máx. 2 500: el intento 3 con Groq midió 1 823 tokens reales (prompt + esquema JSON).
-    "groq": Profile("openai/gpt-oss-120b", 2_500, 3_500, 60, 8_000),  # 8K TPM: referencia publicada
-    "gemini": Profile("gemini-3.8-flash", 2_500, 6_000, 90, None),  # límites solo en AI Studio
+    # Entrada máx. 3 000 (antes 2 500): el intento 3 con Groq midió 1 823 tokens reales (prompt + esquema JSON);
+    # strategy@6 (3 ángulos + tendencias como datos) estima ~2 500 y crece con las tendencias reales.
+    "groq": Profile("openai/gpt-oss-120b", 3_000, 3_500, 60, 8_000),  # 8K TPM: referencia publicada
+    "gemini": Profile("gemini-3.8-flash", 3_000, 6_000, 90, None),  # límites solo en AI Studio
 }
 
 _ES = {"de", "la", "que", "el", "en", "y", "los", "para", "con", "por", "una", "las", "del", "su", "se", "es"}  # fmt: skip

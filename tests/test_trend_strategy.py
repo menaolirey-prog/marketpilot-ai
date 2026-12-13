@@ -88,8 +88,8 @@ def test_prompt_includes_trend_data_only_when_present_and_marks_it_as_data() -> 
     system, user = strategy.build_prompt(CTX)
     assert "OPORTUNIDADES_TENDENCIA" not in json.loads(user.split(":\n", 1)[1])
     assert (
-        "OPORTUNIDADES_TENDENCIA (si existe) son DATOS" in system
-        and "no son afirmaciones" in system
+        "OPORTUNIDADES_TENDENCIA (si existe): DATOS" in system
+        and "no hechos de la empresa" in system
     )
     data = analysis.for_strategy(
         analysis.opportunities(_python_news(), CATALOG, NOW, catalog=CATALOG)

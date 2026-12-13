@@ -130,6 +130,7 @@ main { max-width: 76rem; margin: 0 auto; padding: var(--s6) clamp(1rem, 3vw, 2.5
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: var(--s4); margin-bottom: var(--s4); }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: var(--s5); min-width: 0; }
 section > .panel, section > form { margin-bottom: var(--s4); }
+.subpanel.chosen { border-color: var(--accent); }
 .subpanel { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--s3) var(--s4); min-width: 0; margin-bottom: var(--s3); }
 .plain { margin: 0; padding-left: 1.1rem; }
 .detail { margin-top: var(--s4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
