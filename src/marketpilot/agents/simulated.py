@@ -179,10 +179,10 @@ def content(ctx: AgentContext, *, inject_unsupported_claim: bool) -> dict[str, A
     pieces: list[dict[str, Any]] = []
     for ch in ctx.brief.channels:
         body_parts, claims, refs = [], [], []
-        if hook:
-            body_parts.append(hook)  # toda la campaña abre con el gancho del ángulo elegido
         if main is not None:
-            body_parts.append(f"{main.title}: {main.description}")
+            # El gancho del ángulo elegido abre cada pieza EN LUGAR de la frase descriptiva (mismo largo:
+            # el render con foto no admite más texto).
+            body_parts.append(hook or f"{main.title}: {main.description}")
             body_parts.extend(f"{feat}." for feat in main.features[:2])
             refs.append(main.version_id)
             if _price(main):
