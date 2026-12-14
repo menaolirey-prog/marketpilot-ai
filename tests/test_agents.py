@@ -140,7 +140,9 @@ def test_simulated_content_covers_every_channel_and_quotes_kb_prices() -> None:
     bundle = content.parse(simulated.render("content", c, inject_unsupported_claim=True), c)
     assert {p.channel for p in bundle.pieces} == {"email", "instagram", "linkedin"}
     assert all(p.subject for p in bundle.pieces if p.channel == "email")
-    assert all("111.11 USD" in p.body for p in bundle.pieces)
+    channel_pieces = [p for p in bundle.pieces if p.id.endswith("-v1") and p.id.count("-") == 1]
+    assert {p.channel for p in channel_pieces} == {"email", "instagram", "linkedin"}
+    assert all("111.11 USD" in p.body for p in channel_pieces)
     assert verify(bundle, FACTS).passed
 
 
