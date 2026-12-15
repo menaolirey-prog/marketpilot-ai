@@ -29,6 +29,12 @@ def artifacts(call: Caller, who: str, tenant: uuid.UUID, cid: str) -> list[dict[
     r = call("GET", f"/v1/campaigns/{cid}/artifacts", who, tenant)
     assert r.status_code == 200, r.text
     assert r.json()["auto_publish"] is False
+    code = r.json()["campaign_code"]  # Fase 15e: código corto y estable derivado del id
+    assert code == "MP-" + cid.replace("-", "")[:6].upper()
+    for art in r.json()["artifacts"]:
+        links = art["entry_links"]  # solo el contenido lleva enlaces; sin enlaces registrados, null
+        assert (art["kind"] == "content") == bool(links)
+        assert all(v is None or code in v["url"] for v in links.values())
     return r.json()["artifacts"]  # type: ignore[no-any-return]
 
 

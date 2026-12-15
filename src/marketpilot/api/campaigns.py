@@ -18,7 +18,9 @@ from marketpilot.agents.schemas import ContentBundle
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
 from marketpilot.auth.permissions import Action, can
-from marketpilot.campaigns.intake import MAX_TEXT, CatalogItem, propose
+from marketpilot.campaigns import entry_links
+from marketpilot.campaigns.entry_links import Kind
+from marketpilot.campaigns.intake import MAX_TEXT, CatalogItem, campaign_code, propose
 from marketpilot.campaigns.machine import MAX_RETRIES, Command, State, user_commands_for
 from marketpilot.campaigns.service import (
     BriefFields,
@@ -458,6 +460,7 @@ class ArtifactOut(BaseModel):
     schema_version: str
     body: dict[str, Any]
     editorial_notes: list[dict[str, Any]] = []
+    entry_links: dict[str, dict[str, str] | None] = {}  # pieza → enlace de entrada (solo contenido)
     active: bool = False  # content version used to produce pieces
     submitted: bool = False  # draft version sent for formal approval
     history: list[dict[str, Any]] = []
@@ -478,6 +481,7 @@ class ArtifactOut(BaseModel):
 class ArtifactsOut(BaseModel):
     campaign_id: uuid.UUID
     auto_publish: bool = False  # nunca: todo es borrador para revisión humana
+    campaign_code: str
     artifacts: list[ArtifactOut]
 
 
@@ -486,6 +490,30 @@ class ContentEditIn(BaseModel):
 
     expected_version: int = Field(ge=0)
     body: dict[str, Any]
+
+
+def _entry_points(conn: Connection) -> dict[Kind, str]:
+    """Canales de entrada que la empresa registró en su perfil APROBADO y vigente."""
+    row = conn.execute(
+        text("SELECT content FROM kb_authorized WHERE kind = 'business_profile' LIMIT 1")
+    ).one_or_none()
+    links = (row.content or {}).get("authorized_links", []) if row is not None else []
+    return entry_links.entry_points(link for link in links if isinstance(link, str))
+
+
+def _entry_links(
+    kind: str, body: dict[str, Any], points: dict[Kind, str], code: str
+) -> dict[str, dict[str, str] | None]:
+    if kind != "content":
+        return {}
+    out: dict[str, dict[str, str] | None] = {}
+    for piece in body.get("pieces", []):
+        if isinstance(piece, dict):
+            link = entry_links.link_for(str(piece.get("channel")), points, code)
+            out[str(piece.get("id"))] = (
+                None if link is None else {k: str(v) for k, v in link.items()}
+            )
+    return out
 
 
 def _editorial_notes(kind: str, body: dict[str, Any]) -> list[dict[str, Any]]:
@@ -530,6 +558,8 @@ def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) 
         history.setdefault(e.artifact_id, []).append(
             {"event": e.event, "actor": str(e.actor), "at": e.created_at.isoformat()}
         )
+    code = campaign_code(campaign_id)
+    points = _entry_points(conn)
     out: list[ArtifactOut] = []
     for r in rows:
         check = conn.execute(
@@ -559,6 +589,7 @@ def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) 
         out.append(
             ArtifactOut(
                 editorial_notes=_editorial_notes(r.kind, r.body),
+                entry_links=_entry_links(r.kind, r.body, points, code),
                 active=current is not None and r.id == current.id,
                 submitted=any(e["event"] == "enviada" for e in history.get(r.id, [])),
                 history=history.get(r.id, []),
@@ -570,7 +601,7 @@ def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) 
                 run=run,
             )
         )
-    return ArtifactsOut(campaign_id=campaign_id, artifacts=out)
+    return ArtifactsOut(campaign_id=campaign_id, campaign_code=code, artifacts=out)
 
 
 @router.get("/{campaign_id}/artifacts", response_model=ArtifactsOut)
