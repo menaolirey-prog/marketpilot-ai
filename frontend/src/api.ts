@@ -254,8 +254,11 @@ export type StrategyPlan = {
   chosen_angle?: number | null;
 };
 
+export type EntryLink = { kind: string; label: string; url: string; code: string };
+
 export type Artifact = {
   id: string;
+  entry_links?: Record<string, EntryLink | null>;
   kind: "strategy" | "content";
   version_no: number;
   status: "borrador" | "aprobado" | "reemplazado";

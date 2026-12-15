@@ -9,6 +9,7 @@ import {
   type CampaignDetail,
   type ContentBundle,
   type ContentPiece,
+  type EntryLink,
   type Finding,
   type StrategyPlan,
 } from "./api";
@@ -245,7 +246,7 @@ const NOTE_LABEL: Record<string, string> = {
   concepto_visual_repetido: "Concepto visual repetido", cta_generico: "Llamada a la acción genérica", texto_denso_en_imagen: "Demasiado texto dentro de la imagen",
 };
 
-function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: Finding[]; refs: Refs }) {
+function PieceCard({ piece, findings, refs, link }: { piece: ContentPiece; findings: Finding[]; refs: Refs; link: EntryLink | null }) {
   return (
     <section className={`subpanel piece ${findings.length ? "piece-blocked" : ""}`} aria-label={`${CHANNEL_LABEL[piece.channel] ?? piece.channel} variante ${piece.variant}`}>
       <p className="muted small">
@@ -282,6 +283,14 @@ function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: F
       <p>
         <strong>Llamada a la acción:</strong> {piece.cta}
       </p>
+      {link ? (
+        <p className="small">
+          <strong>Entrada a la conversación ({link.label}):</strong> <a href={link.url} target="_blank" rel="noopener noreferrer">{link.url}</a>{" "}
+          <span className="badge state-vigente">Código {link.code}</span>
+        </p>
+      ) : (
+        <p className="muted small">Sin enlace de entrada: registre un enlace wa.me, ig.me o m.me en el perfil aprobado de la empresa.</p>
+      )}
       {piece.hashtags?.length ? <p className="muted">{piece.hashtags.join(" ")}</p> : null}
       {piece.claims.length ? (
         <ul className="plain small">
@@ -365,7 +374,7 @@ export function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
             {bundle.pieces
               .filter((p) => p.channel === ch)
               .map((p) => (
-                <PieceCard key={p.id} piece={p} findings={byPiece(p.id)} refs={refs} />
+                <PieceCard key={p.id} piece={p} findings={byPiece(p.id)} refs={refs} link={a.entry_links?.[p.id] ?? null} />
               ))}
           </div>
         </section>
