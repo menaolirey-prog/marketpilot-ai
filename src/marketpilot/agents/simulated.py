@@ -171,6 +171,51 @@ def _chosen_hook(ctx: AgentContext) -> str | None:
     return None
 
 
+def _package_extras(
+    ctx: AgentContext, main: KbFact | None, hook: str | None
+) -> list[dict[str, Any]]:
+    """Resto del paquete de DEMOSTRACIÓN (Fase 15d): carrusel, reel con guion e historia de Instagram y
+    seguimiento de WhatsApp. Texto de plantilla sin cifras, precios ni promesas: solo nombra la oferta."""
+    title = main.title if main else ctx.brief.name
+    cta = "Escríbenos para conocer las condiciones."
+    refs = [main.version_id] if main else []
+    base = {"schema_version": "content.v1", "variant": 1, "cta": cta, "claims": [], "kb_refs": refs}
+    channels = set(ctx.brief.channels)
+    out: list[dict[str, Any]] = []
+    if "instagram" in channels:
+        opening = hook or f"¿Qué conviene saber antes de elegir {title}?"
+        detail = (
+            main.description if main and len(main.description) <= 140 else f"Qué ofrece {title}."
+        )
+        slides = [
+            ("gancho", opening, "Un recorrido breve, lámina por lámina."),
+            ("problema", "Elegir sin comparar cuesta tiempo", f"Decidir sobre {title} sin información clara deja dudas."),
+            ("posibilidades", "Qué incluye", detail),
+            ("evaluacion", "Cómo evaluarlo", "Compare contenido, formato y acompañamiento antes de decidir."),
+            ("cta", "Siguiente paso", cta),
+        ]  # fmt: skip
+        out.append({**base, "id": "instagram-carrusel-v1", "channel": "instagram", "format": "post",
+                    "headline": f"Guía rápida: {title}"[:160], "purpose": "educar",
+                    "body": f"Una guía para evaluar {title}. Deslice para verla completa.",
+                    "hashtags": ["#Aprendizaje"],
+                    "slides": [{"role": r, "headline": h[:70], "body": b[:140]} for r, h, b in slides]})  # fmt: skip
+        out.append({**base, "id": "instagram-reel-v1", "channel": "instagram", "format": "reel",
+                    "purpose": "atraer", "body": f"{title} explicado en pocas tomas.",
+                    "script": [
+                        {"say": opening, "on_screen": "Empieza aquí"},
+                        {"say": "Te cuento qué puedes esperar.", "on_screen": title[:80]},
+                        {"say": "Compáralo con lo que necesitas hoy.", "on_screen": "¿Es para ti?"},
+                        {"say": cta, "on_screen": "Escríbenos"},
+                    ]})  # fmt: skip
+        out.append({**base, "id": "instagram-historia-v1", "channel": "instagram", "format": "historia",
+                    "purpose": "interes", "body": f"¿Dudas sobre {title}? Respóndenos por mensaje."})  # fmt: skip
+    if "whatsapp" in channels:
+        out.append({**base, "id": "whatsapp-seguimiento-v1", "channel": "whatsapp", "format": "seguimiento",
+                    "purpose": "convertir", "cta": "Responde a este mensaje y te ayudamos.",
+                    "body": f"Hola, ¿pudiste revisar la información sobre {title}? Si quieres, te compartimos los siguientes pasos."})  # fmt: skip
+    return out
+
+
 def content(ctx: AgentContext, *, inject_unsupported_claim: bool) -> dict[str, Any]:
     offers = _offers(ctx)
     hook = _chosen_hook(ctx)
@@ -205,6 +250,7 @@ def content(ctx: AgentContext, *, inject_unsupported_claim: bool) -> dict[str, A
         if ch in ("instagram", "linkedin", "facebook"):
             piece["hashtags"] = ["#Aprendizaje"]
         pieces.append(piece)
+    pieces.extend(_package_extras(ctx, main, hook))
     if inject_unsupported_claim and pieces and main is not None:
         first = pieces[0]
         bad = {**first, "id": f"{first['channel']}-v2", "variant": 2, "claims": [],

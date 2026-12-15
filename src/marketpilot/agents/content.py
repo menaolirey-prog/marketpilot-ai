@@ -18,8 +18,10 @@ from marketpilot.agents.schemas import (
 )
 from marketpilot.llm.base import InvalidOutputError
 
-PROMPT_VERSION = "content@6"
+MIN_BEATS = 3
+PROMPT_VERSION = "content@7"
 SCHEMA = provider_schema(ContentBundle)
+SCHEMA["properties"].pop("calendar", None)  # lo arma el código, no el modelo
 CHANNEL_FORMAT = {
     "email": "correo",
     "instagram": "post",
@@ -49,7 +51,12 @@ Narrativa de campaña:
   Una idea por lámina, titular de hasta 70 caracteres y cuerpo de hasta 140. Las demás piezas: "slides": [].
 - "visual_concept" distinto por pieza: flujo_conectado, clasificacion, conversacion, evaluacion o red_modular.
 - Primera línea concreta: pregunta o tensión real, sin frases hechas. CTA con siguiente paso claro.
-- La narrativa no autoriza afirmaciones nuevas: si DATOS_KB no lo respalda, no lo escribas."""
+- La narrativa no autoriza afirmaciones nuevas: si DATOS_KB no lo respalda, no lo escribas.
+Paquete (solo con canales del BRIEF; una variante por pieza; el calendario lo arma la aplicación):
+- instagram: post, carrusel, reel (format "reel", "script" de 3 a 5 tomas {say, on_screen}; la 1.ª es el
+  gancho) e historia (format "historia", texto corto). linkedin y facebook: post. correo: correo.
+- whatsapp: mensaje y un "seguimiento" (format "seguimiento": recordatorio breve con la siguiente acción).
+- Solo los reels llevan "script"; las demás piezas: "script": []."""
 SYSTEM += "\n" + LENGTH_RULES
 
 
@@ -116,6 +123,10 @@ def check(bundle: ContentBundle, ctx: AgentContext) -> list[str]:
         problems.append("ids_repetidos")
     if any(p.channel == "email" and not p.subject for p in bundle.pieces):
         problems.append("correo_sin_asunto")
+    if any(p.format == "reel" and len(p.script) < MIN_BEATS for p in bundle.pieces):
+        problems.append("reel_sin_guion")
+    if any(p.script and p.format != "reel" for p in bundle.pieces):
+        problems.append("guion_fuera_de_un_reel")
     ids = ctx.fact_ids
     if any(ref not in ids for p in bundle.pieces for ref in p.kb_refs):
         problems.append("referencia_kb_no_autorizada")

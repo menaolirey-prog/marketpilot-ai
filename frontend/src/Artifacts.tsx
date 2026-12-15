@@ -24,7 +24,7 @@ const CHANNEL_LABEL: Record<string, string> = {
   sitio_web: "Sitio web",
   anuncios: "Anuncios",
 };
-const FORMAT_LABEL: Record<string, string> = { post: "Publicación", anuncio: "Anuncio", correo: "Correo", mensaje: "Mensaje", pagina: "Página" };
+const FORMAT_LABEL: Record<string, string> = { post: "Publicación", anuncio: "Anuncio", correo: "Correo", mensaje: "Mensaje", pagina: "Página", reel: "Reel (guion)", historia: "Historia", seguimiento: "Mensaje de seguimiento" };
 const STATUS_LABEL: Record<string, string> = { borrador: "Borrador", aprobado: "Aprobado", reemplazado: "Reemplazado" };
 const CATEGORY_LABEL: Record<string, string> = {
   precio: "Precio",
@@ -272,6 +272,13 @@ function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: F
           ))}
         </ol>
       ) : null}
+      {piece.script?.length ? (
+        <ol className="small" aria-label="Guion del reel">
+          {piece.script.map((b, i) => (
+            <li key={i}><span className="muted">Toma {i + 1}:</span> {b.say} <span className="muted">· En pantalla: «{b.on_screen}»</span></li>
+          ))}
+        </ol>
+      ) : null}
       <p>
         <strong>Llamada a la acción:</strong> {piece.cta}
       </p>
@@ -288,6 +295,36 @@ function PieceCard({ piece, findings, refs }: { piece: ContentPiece; findings: F
       ) : null}
       {piece.kb_refs.length ? <p className="muted small">Fuentes de la pieza: {piece.kb_refs.map((id) => sourceLabel(refs, id)).join(", ")}</p> : null}
       <FindingsList findings={findings} />
+    </section>
+  );
+}
+
+const DAY_LABEL: Record<string, string> = { lunes: "Lunes", martes: "Martes", "miércoles": "Miércoles", jueves: "Jueves", viernes: "Viernes", "sábado": "Sábado" };
+
+function CalendarView({ bundle }: { bundle: ContentBundle }) {
+  const entries = bundle.calendar ?? [];
+  if (entries.length === 0) return null;
+  const byId = new Map(bundle.pieces.map((p) => [p.id, p]));
+  const weeks = [...new Set(entries.map((e) => e.week))].sort((x, y) => x - y);
+  return (
+    <section className="subpanel" aria-label="Calendario sugerido">
+      <h4>Calendario sugerido ({weeks.length} semanas)</h4>
+      <p className="muted small">Semanas y días relativos: usted elige la fecha de inicio. Primero atraer, al final convertir y dar seguimiento.</p>
+      {weeks.map((w) => (
+        <div key={w}>
+          <p><strong>Semana {w}</strong></p>
+          <ul className="plain small">
+            {entries.filter((e) => e.week === w).map((e) => {
+              const p = byId.get(e.piece_id);
+              return (
+                <li key={e.piece_id}>
+                  {DAY_LABEL[e.day] ?? e.day}: {p ? `${CHANNEL_LABEL[p.channel] ?? p.channel} · ${FORMAT_LABEL[p.format] ?? p.format}` : e.piece_id}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
     </section>
   );
 }
@@ -320,6 +357,7 @@ export function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
         </div>
       ) : null}
       <p className="muted small">Nada se publica automáticamente: el contenido aprobado se copia y publica manualmente.</p>
+      <CalendarView bundle={bundle} />
       {channels.map((ch) => (
         <section key={ch}>
           <h4>{CHANNEL_LABEL[ch] ?? ch}</h4>

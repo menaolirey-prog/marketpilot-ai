@@ -8,7 +8,7 @@ inventadas, referencias a KB) se aplican en cada agente.
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 Channel = Literal["email", "instagram", "facebook", "linkedin", "whatsapp", "sitio_web", "anuncios"]
 Text = Annotated[str, Field(min_length=1, max_length=600)]
@@ -142,11 +142,32 @@ class CarouselSlide(_Model):
     body: str = Field(max_length=300)
 
 
+class ReelBeat(_Model):
+    """Una toma del guion de un reel: lo que se dice y el texto que aparece en pantalla (la hoja de
+    rodaje completa llega en la Fase 16). Se verifica como cualquier texto público."""
+
+    say: Text
+    on_screen: Short
+
+
+MAX_BEATS = 6
+
+
+class CalendarEntry(_Model):
+    """Cuándo sugerimos publicar una pieza: semana y día RELATIVOS a la fecha de inicio que la persona elija."""
+
+    piece_id: str = Field(pattern=r"^[a-z0-9_-]{1,40}$")
+    week: int = Field(ge=1, le=4)
+    day: Literal["lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
+
+
 class ContentPiece(_Model):
     schema_version: Literal["content.v1"]
     id: str = Field(pattern=r"^[a-z0-9_-]{1,40}$")
     channel: Channel
-    format: Literal["post", "anuncio", "correo", "mensaje", "pagina"]
+    format: Literal[
+        "post", "anuncio", "correo", "mensaje", "pagina", "reel", "historia", "seguimiento"
+    ]
     variant: int = Field(ge=1, le=3)
     headline: str | None = Field(default=None, max_length=160)
     subject: str | None = Field(default=None, max_length=160)  # solo correo
@@ -160,11 +181,21 @@ class ContentPiece(_Model):
     purpose: Purpose | None = None
     visual_concept: VisualConcept | None = None
     slides: list[CarouselSlide] = Field(default_factory=list, max_length=5)
+    script: list[ReelBeat] = Field(default_factory=list, max_length=MAX_BEATS)  # solo reels
 
 
 class ContentBundle(_Model):
     schema_version: Literal["content_bundle.v1"]
     pieces: list[ContentPiece] = Field(min_length=1, max_length=21)
+    # DERIVADO de las piezas por el código (agents.calendar): el modelo no lo escribe ni se confía en él.
+    calendar: list[CalendarEntry] = Field(default_factory=list, max_length=21)
+
+    @model_validator(mode="after")
+    def _derive_calendar(self) -> "ContentBundle":
+        from marketpilot.agents import calendar
+
+        self.calendar = [CalendarEntry(**e) for e in calendar.build(self.pieces)]
+        return self
 
 
 def piece_texts(piece: ContentPiece) -> dict[str, str]:
@@ -180,6 +211,9 @@ def piece_texts(piece: ContentPiece) -> dict[str, str]:
         out[f"slide_{number}_headline"] = slide.headline
         if slide.body:
             out[f"slide_{number}_body"] = slide.body
+    for number, beat in enumerate(piece.script, 1):
+        out[f"script_{number}_say"] = beat.say
+        out[f"script_{number}_on_screen"] = beat.on_screen
     return out
 
 

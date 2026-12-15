@@ -222,6 +222,7 @@ export type ContentPiece = {
   purpose?: string | null;
   visual_concept?: string | null;
   slides?: { role: string; headline: string; body: string }[];
+  script?: { say: string; on_screen: string }[];
 };
 
 export type ArtUnit = { piece_ref: string; slide: number | null; role: string | null; intent: string; key: string; name: string; family: string; ground: string; image: string; without_photo: string };
@@ -229,7 +230,8 @@ export type ArtDirection = { version_no: number; units: ArtUnit[]; notes: { code
 
 export type EditorialNote = { code: string; pieces: string[]; detail: string };
 
-export type ContentBundle = { schema_version: "content_bundle.v1"; pieces: ContentPiece[] };
+export type CalendarEntry = { piece_id: string; week: number; day: string };
+export type ContentBundle = { schema_version: "content_bundle.v1"; pieces: ContentPiece[]; calendar?: CalendarEntry[] };
 
 export type StrategyPlan = {
   schema_version: "strategy.v1";
