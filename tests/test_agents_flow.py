@@ -395,3 +395,39 @@ def test_provider_status_and_settings_gate(call: Caller, world: Cast, seeder: Se
     sneaky = call("PUT", "/v1/llm/settings", "admin1", world.t1,
                   json={"provider": "mock", "model": "x", "api_key": "sk-falsa"})  # fmt: skip  # pragma: allowlist secret
     assert sneaky.status_code == 422
+
+
+def test_approver_can_approve_only_some_pieces_and_keeps_the_authorship(
+    call: Caller, world: Cast
+) -> None:
+    """Fase 15f: aprobación pieza por pieza; solo quita piezas, no cambia texto ni autoría."""
+    d = blocked_campaign(call, world.t1)
+    content = latest(artifacts(call, "editor1", world.t1, d["id"]), "content")
+    fixed = corrected(content["body"], content["latest_check"]["findings"])
+    assert put_content(call, "editor2", world.t1, d["id"], fixed, d["row_version"]).status_code == 200  # fmt: skip
+    ok = cmd(call, "editor2", world.t1, d["id"], "REVALIDATE", d["row_version"]).json()["campaign"]
+    assert ok["state"] == "CONTENIDO_EN_REVISION" and len(fixed["pieces"]) >= 2
+    keep = fixed["pieces"][0]["id"]
+
+    def select(who: str, ids: list[str]) -> Any:
+        return call(
+            "POST",
+            f"/v1/campaigns/{d['id']}/content/select-pieces",
+            who,
+            world.t1,
+            json={"expected_version": ok["row_version"], "piece_ids": ids},
+        )
+
+    assert select("editor1", [keep]).status_code == 403  # solo quien aprueba
+    assert select("approver1", ["no-existe"]).status_code == 422
+    r = select("approver1", [keep])
+    assert r.status_code == 200, r.text
+    draft = latest(r.json()["artifacts"], "content")
+    assert [p["id"] for p in draft["body"]["pieces"]] == [keep]
+    assert len(draft["body"]["calendar"]) == 1  # el calendario se recalcula
+    assert draft["created_by"] == str(world.users["editor2"])  # la autoría no pasa a quien elige
+    assert draft["latest_check"]["result"] == "PASA"
+    done = cmd(call, "approver1", world.t1, d["id"], "APPROVE_CONTENT", ok["row_version"])
+    assert done.status_code == 200 and done.json()["campaign"]["state"] == "CONTENIDO_APROBADO"
+    final = latest(artifacts(call, "viewer1", world.t1, d["id"]), "content")
+    assert final["status"] == "aprobado" and [p["id"] for p in final["body"]["pieces"]] == [keep]

@@ -663,6 +663,31 @@ def edit_content(
         return _artifacts(conn, campaign_id, access)
 
 
+class PieceSelectionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=0)
+    piece_ids: list[Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,40}$")]] = Field(
+        min_length=1, max_length=21
+    )
+
+
+@router.post("/{campaign_id}/content/select-pieces", response_model=ArtifactsOut)
+def select_pieces(
+    campaign_id: uuid.UUID, body: PieceSelectionIn, request: Request, access: Reader
+) -> ArtifactsOut:
+    """Aprobación pieza por pieza: deja en el borrador solo las piezas elegidas; luego se aprueba."""
+    try:
+        artifact_id = _service(request).select_content_pieces(
+            access.tenant_id, access.actor, campaign_id, body.piece_ids, body.expected_version
+        )
+    except CampaignError as exc:
+        raise _http(exc) from exc
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        audit(conn, access, request, "campaign.content_pieces_selected", "campaign_artifact", artifact_id)  # fmt: skip
+        return _artifacts(conn, campaign_id, access)
+
+
 class VersionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

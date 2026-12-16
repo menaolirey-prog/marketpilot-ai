@@ -503,6 +503,59 @@ class CampaignService:
         except DBAPIError as exc:
             raise translate_db_error(exc) from exc
 
+    def select_content_pieces(
+        self,
+        tenant_id: uuid.UUID,
+        actor: Actor,
+        campaign_id: uuid.UUID,
+        piece_ids: list[str],
+        expected_version: int,
+    ) -> uuid.UUID:
+        """Aprobación pieza por pieza (Fase 15f): quien aprueba deja en el borrador SOLO las piezas elegidas.
+
+        La versión nueva no añade ni cambia texto (solo quita piezas), así que conserva la autoría y la
+        generación del borrador de origen; la aprobación sigue siendo un paso aparte (APPROVE_CONTENT),
+        que vuelve a verificar las afirmaciones. Lo no elegido queda en la versión sustituida.
+        """
+        try:
+            with tenant_transaction(self._engine, tenant_id, actor) as conn:
+                if actor.role not in ("approver", "owner"):
+                    raise CampaignError(403, "insufficient_role")
+                c = self._lock(conn, campaign_id)
+                if c.state != State.CONTENIDO_EN_REVISION:
+                    raise CampaignError(409, "content_not_selectable")
+                if c.row_version != expected_version:
+                    raise CampaignError(409, "stale_version")
+                draft = self._latest_artifact(conn, campaign_id, "content", "borrador")
+                if draft is None:
+                    raise CampaignError(409, "claims_not_verified")
+                bundle = ContentBundle.model_validate(draft.body)
+                wanted = list(dict.fromkeys(piece_ids))
+                known = {p.id for p in bundle.pieces}
+                if not wanted or any(i not in known for i in wanted):
+                    raise CampaignError(422, "invalid_selection")
+                if len(wanted) == len(known):
+                    return uuid.UUID(str(draft.id))  # todo el paquete: no hay nada que quitar
+                chosen = ContentBundle(
+                    schema_version=bundle.schema_version,
+                    pieces=[p for p in bundle.pieces if p.id in wanted],
+                )
+                snapshot = self._current_snapshot(conn, campaign_id)
+                ctx = self._context(conn, c, snapshot, "content")
+                # Aprobar solo algunas piezas deja canales sin contenido a propósito.
+                if [p for p in content_agent.check(chosen, ctx) if p != "canal_sin_contenido"]:
+                    raise CampaignError(422, "invalid_content")
+                new_id = self._store_artifact(
+                    conn, c, "content", chosen, draft.llm_run_id, snapshot, created_by=draft.created_by
+                )  # fmt: skip
+                artifact = self._latest_artifact(conn, campaign_id, "content", "borrador")
+                self._insert_check(
+                    conn, artifact, self._verify_artifact(conn, artifact), "validation"
+                )
+                return new_id
+        except DBAPIError as exc:
+            raise translate_db_error(exc) from exc
+
     def _strategy_problems(
         self, conn: Connection, c: Any, plan: StrategyPlan, snapshot: int
     ) -> None:
