@@ -9,6 +9,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from marketpilot.agents import reel
 from marketpilot.agents.context import AgentContext
 from marketpilot.agents.schemas import (
     LENGTH_RULES,
@@ -18,8 +19,8 @@ from marketpilot.agents.schemas import (
 )
 from marketpilot.llm.base import InvalidOutputError
 
-MIN_BEATS = 3
-PROMPT_VERSION = "content@7"
+MIN_BEATS = reel.MIN_SCENES
+PROMPT_VERSION = "content@8"
 SCHEMA = provider_schema(ContentBundle)
 SCHEMA["properties"].pop("calendar", None)  # lo arma el código, no el modelo
 CHANNEL_FORMAT = {
@@ -53,10 +54,15 @@ Narrativa de campaña:
 - Primera línea concreta: pregunta o tensión real, sin frases hechas. CTA con siguiente paso claro.
 - La narrativa no autoriza afirmaciones nuevas: si DATOS_KB no lo respalda, no lo escribas.
 Paquete (solo con canales del BRIEF; una variante por pieza; el calendario lo arma la aplicación):
-- instagram: post, carrusel, reel (format "reel", "script" de 3 a 5 tomas {say, on_screen}; la 1.ª es el
-  gancho) e historia (format "historia", texto corto). linkedin y facebook: post. correo: correo.
+- instagram: post, carrusel, reel e historia (format "historia", texto corto). linkedin y facebook: post. correo: correo.
 - whatsapp: mensaje y un "seguimiento" (format "seguimiento": recordatorio breve con la siguiente acción).
-- Solo los reels llevan "script"; las demás piezas: "script": []."""
+- Solo los reels llevan "script"; las demás piezas: "script": [].
+Reel (format "reel"): "script" de 6 a 10 escenas {say, on_screen} y "reel_template" con la plantilla de
+"formato_reel" (si no viene, la que mejor cuente el ángulo). La 1.ª escena es el GANCHO: máximo 8 palabras, una
+pregunta o una tensión real, hablada de {trato}. Texto en pantalla de máximo 6 palabras por escena. La
+última escena es la llamada a la acción (la misma "cta" de la pieza). El guion hablado es persuasivo y en
+segunda persona; trato: {trato_regla}. Solo frases respaldadas por DATOS_KB: sin cifras, precios, plazos ni
+promesas que no estén allí."""
 SYSTEM += "\n" + LENGTH_RULES
 
 
@@ -91,6 +97,9 @@ def compact_strategy(strategy: dict[str, Any] | None) -> dict[str, Any] | None:
             "idea": a.get("idea"),
             "gancho": a.get("hook"),
         }
+    template = strategy.get("reel_template")
+    if isinstance(template, str) and template in reel.TEMPLATE_IDS:
+        out["formato_reel"] = {"plantilla": template, "nombre": reel.LABEL[template]}
     out["restricciones"] = [
         f"{r.get('risk')}: {r.get('mitigation')}" for r in strategy.get("risks", [])
     ]
@@ -107,7 +116,12 @@ def build_prompt(ctx: AgentContext) -> tuple[str, str]:
         },
         "ESQUEMA": "content_bundle.v1",
     }
-    return SYSTEM, "Genera el contenido de la campaña con estos datos:\n" + json.dumps(
+    usted = reel.uses_usted(ctx.profile.tone if ctx.profile else "")
+    system = SYSTEM.replace("{trato}", "usted" if usted else "tú").replace(
+        "{trato_regla}",
+        'trata de "usted" (el tono de la empresa lo pide)' if usted else 'trata de "tú" (tuteo)',
+    )
+    return system, "Genera el contenido de la campaña con estos datos:\n" + json.dumps(
         payload, ensure_ascii=False, indent=1, default=str
     )
 
@@ -123,8 +137,13 @@ def check(bundle: ContentBundle, ctx: AgentContext) -> list[str]:
         problems.append("ids_repetidos")
     if any(p.channel == "email" and not p.subject for p in bundle.pieces):
         problems.append("correo_sin_asunto")
-    if any(p.format == "reel" and len(p.script) < MIN_BEATS for p in bundle.pieces):
-        problems.append("reel_sin_guion")
+    for p in bundle.pieces:
+        if p.format == "reel":
+            problems += [
+                code
+                for code in reel.rule_problems([(b.say, b.on_screen) for b in p.script], p.cta)
+                if code not in problems
+            ]
     if any(p.script and p.format != "reel" for p in bundle.pieces):
         problems.append("guion_fuera_de_un_reel")
     ids = ctx.fact_ids
