@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   campaigns,
   describeError,
+  REEL_TEMPLATE_LABEL,
   type Artifact,
   type CampaignDetail,
   type ContentBundle,
@@ -280,10 +281,13 @@ function PieceCard({ piece, findings, refs, link, selection }: { piece: ContentP
           ))}
         </ol>
       ) : null}
+      {piece.script?.length && piece.reel_template ? (
+        <p className="muted small">Formato del reel: {REEL_TEMPLATE_LABEL[piece.reel_template] ?? piece.reel_template}</p>
+      ) : null}
       {piece.script?.length ? (
         <ol className="small" aria-label="Guion del reel">
           {piece.script.map((b, i) => (
-            <li key={i}><span className="muted">Toma {i + 1}:</span> {b.say} <span className="muted">· En pantalla: «{b.on_screen}»</span></li>
+            <li key={i}><span className="muted">{i === 0 ? "Gancho" : i === piece.script!.length - 1 ? "Llamada a la acción" : `Escena ${i + 1}`}:</span> {b.say} <span className="muted">· En pantalla: «{b.on_screen}»</span></li>
           ))}
         </ol>
       ) : null}

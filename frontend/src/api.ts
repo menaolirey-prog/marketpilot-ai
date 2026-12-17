@@ -206,6 +206,16 @@ export type ArtifactRun = {
 
 export type DeclaredClaim = { claim_type: string; text: string; kb_version_id: string };
 
+export const REEL_TEMPLATE_LABEL: Record<string, string> = {
+  tres_errores: "3 errores que…",
+  antes_y_despues: "Antes y después",
+  pov: "POV",
+  mito_o_realidad: "Mito o realidad",
+  lo_que_nadie_dice: "Lo que nadie te dice de…",
+  tutorial_3_pasos: "Tutorial en 3 pasos",
+  pregunta_incomoda: "Pregunta incómoda",
+};
+
 export type ContentPiece = {
   schema_version: "content.v1";
   id: string;
@@ -223,6 +233,7 @@ export type ContentPiece = {
   visual_concept?: string | null;
   slides?: { role: string; headline: string; body: string }[];
   script?: { say: string; on_screen: string }[];
+  reel_template?: string | null;
 };
 
 export type ArtUnit = { piece_ref: string; slide: number | null; role: string | null; intent: string; key: string; name: string; family: string; ground: string; image: string; without_photo: string };
@@ -613,7 +624,7 @@ const MESSAGES: Record<string, string> = {
   no_layout_for_format: "El director de arte no tiene una composición de este formato para esta pieza.",
   template_without_slides: "Un carrusel con láminas narrativas requiere la plantilla «Campaña con imagen».",
   content_not_editable: "Solo se puede corregir el contenido cuando está bloqueado.",
-  invalid_content: "El contenido corregido no es válido: revisa canales, asuntos de correo y fuentes.",
+  invalid_content: "El contenido corregido no es válido: revisa canales, asuntos de correo, fuentes y el guion del reel (6 a 10 escenas, gancho de hasta 8 palabras, texto en pantalla de hasta 6 y llamada final).",
   provider_not_enabled: "Ese proveedor no está habilitado: falta confirmar su nivel gratuito o su clave en el servidor.",
   fixed_provider_endpoint: "Los proveedores reales usan su dirección oficial y la clave del servidor.",
   provider_rate_limited: "El proveedor de IA limitó las solicitudes. Inténtalo más tarde.",

@@ -10,6 +10,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from marketpilot.agents.reel import ReelTemplate
+
 Channel = Literal["email", "instagram", "facebook", "linkedin", "whatsapp", "sitio_web", "anuncios"]
 Text = Annotated[str, Field(min_length=1, max_length=600)]
 Short = Annotated[str, Field(min_length=1, max_length=160)]
@@ -150,7 +152,7 @@ class ReelBeat(_Model):
     on_screen: Short
 
 
-MAX_BEATS = 6
+MAX_BEATS = 10  # reel: de 6 a 10 escenas (mínimo en agents.reel)
 
 
 class CalendarEntry(_Model):
@@ -182,6 +184,7 @@ class ContentPiece(_Model):
     visual_concept: VisualConcept | None = None
     slides: list[CarouselSlide] = Field(default_factory=list, max_length=5)
     script: list[ReelBeat] = Field(default_factory=list, max_length=MAX_BEATS)  # solo reels
+    reel_template: ReelTemplate | None = None  # solo reels: plantilla de formato del guion
 
 
 class ContentBundle(_Model):

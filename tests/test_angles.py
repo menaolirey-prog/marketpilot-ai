@@ -102,7 +102,7 @@ def test_content_gets_no_angle_when_none_was_chosen_or_the_plan_is_old() -> None
     assert "angulo_elegido" not in (content.compact_strategy(plan) or {})
     plan["chosen_angle"] = 7  # índice fuera de rango: se ignora, no rompe
     assert "angulo_elegido" not in (content.compact_strategy(plan) or {})
-    assert content.PROMPT_VERSION == "content@7" and "angulo_elegido" in content.SYSTEM
+    assert content.PROMPT_VERSION == "content@8" and "angulo_elegido" in content.SYSTEM
 
 
 def test_simulated_content_opens_every_piece_with_the_chosen_hook_only() -> None:

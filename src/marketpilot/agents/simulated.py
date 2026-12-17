@@ -10,6 +10,7 @@ import json
 from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
+from marketpilot.agents import reel
 from marketpilot.agents.context import AgentContext, KbFact
 
 _ROLES = {
@@ -199,14 +200,13 @@ def _package_extras(
                     "body": f"Una guía para evaluar {title}. Deslice para verla completa.",
                     "hashtags": ["#Aprendizaje"],
                     "slides": [{"role": r, "headline": h[:70], "body": b[:140]} for r, h, b in slides]})  # fmt: skip
+        plan = ctx.strategy if isinstance(ctx.strategy, dict) else {}
+        template = reel.template_for(plan.get("reel_template"), plan.get("chosen_angle"))
+        tone = ctx.profile.tone if ctx.profile else ""
+        script = reel.build(template, title, tone)
         out.append({**base, "id": "instagram-reel-v1", "channel": "instagram", "format": "reel",
-                    "purpose": "atraer", "body": f"{title} explicado en pocas tomas.",
-                    "script": [
-                        {"say": opening, "on_screen": "Empieza aquí"},
-                        {"say": "Te cuento qué puedes esperar.", "on_screen": title[:80]},
-                        {"say": "Compáralo con lo que necesitas hoy.", "on_screen": "¿Es para ti?"},
-                        {"say": cta, "on_screen": "Escríbenos"},
-                    ]})  # fmt: skip
+                    "purpose": "atraer", "body": f"{title} explicado en pocas escenas.",
+                    "cta": reel.cta_for(tone), "script": script, "reel_template": template})  # fmt: skip
         out.append({**base, "id": "instagram-historia-v1", "channel": "instagram", "format": "historia",
                     "purpose": "interes", "body": f"¿Dudas sobre {title}? Respóndenos por mensaje."})  # fmt: skip
     if "whatsapp" in channels:
