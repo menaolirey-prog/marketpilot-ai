@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import Connection, text
 
-from marketpilot.agents import critic, editorial, reel
+from marketpilot.agents import critic, editorial, reel, shoot
 from marketpilot.agents.context import load_facts
 from marketpilot.agents.schemas import ContentBundle
 from marketpilot.api.common import audit, engine_of, fail
@@ -462,6 +462,9 @@ class ArtifactOut(BaseModel):
     body: dict[str, Any]
     editorial_notes: list[dict[str, Any]] = []
     entry_links: dict[str, dict[str, str] | None] = {}  # pieza → enlace de entrada (solo contenido)
+    shoot_sheets: dict[
+        str, dict[str, Any]
+    ] = {}  # reel → hoja de rodaje (Fase 16a; se deriva del guion)
     active: bool = False  # content version used to produce pieces
     submitted: bool = False  # draft version sent for formal approval
     history: list[dict[str, Any]] = []
@@ -515,6 +518,17 @@ def _entry_links(
                 None if link is None else {k: str(v) for k, v in link.items()}
             )
     return out
+
+
+def _shoot_sheets(kind: str, body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Hoja de rodaje de cada reel del paquete; se calcula al leer, a partir del guion vigente."""
+    if kind != "content":
+        return {}
+    try:
+        bundle = ContentBundle.model_validate(body)
+    except ValidationError:
+        return {}
+    return shoot.build_all(bundle.pieces, bundle.calendar)
 
 
 def _editorial_notes(kind: str, body: dict[str, Any]) -> list[dict[str, Any]]:
@@ -591,6 +605,7 @@ def _artifacts(conn: Connection, campaign_id: uuid.UUID, access: AccessContext) 
             ArtifactOut(
                 editorial_notes=_editorial_notes(r.kind, r.body),
                 entry_links=_entry_links(r.kind, r.body, points, code),
+                shoot_sheets=_shoot_sheets(r.kind, r.body),
                 active=current is not None and r.id == current.id,
                 submitted=any(e["event"] == "enviada" for e in history.get(r.id, [])),
                 history=history.get(r.id, []),
