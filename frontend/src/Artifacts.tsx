@@ -628,7 +628,7 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
       ) : null}
       <CampaignProgress campaign={campaign} strategy={strategy} content={content} />
       {content && !versioned ? (
-        <ContentWithSelection campaign={campaign} content={content} canSelect={canWrite} onDone={(msg) => { setNotice(msg); void load(); onChanged(); }} />
+        <ContentWithSelection key={content.id} campaign={campaign} content={content} canSelect={canWrite} onDone={(msg) => { setNotice(msg); void load(); onChanged(); }} />
       ) : null}
       {content && blocked && canWrite ? (
         editing ? (
