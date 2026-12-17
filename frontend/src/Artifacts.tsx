@@ -2,6 +2,7 @@ import { ContentVersions } from "./ContentVersions";
 import { AngleChooser } from "./AngleChooser";
 import { ReelHookChooser } from "./ReelHookChooser";
 import { ShootSheetView } from "./ShootSheetView";
+import { WeeklyPlan } from "./WeeklyPlan";
 import { StrategyEditor } from "./StrategyEditor";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -646,6 +647,7 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
         <ContentVersions campaign={campaign} items={items.filter((a) => a.kind === "content")} onItems={setItems} />
       ) : null}
       <CampaignProgress campaign={campaign} strategy={strategy} content={content} />
+      {content && (campaign.channels ?? []).includes("instagram") ? <WeeklyPlan key={campaign.id} campaign={campaign} /> : null}
       {content && !versioned ? (
         <ContentWithSelection key={content.id} campaign={campaign} content={content} canSelect={canWrite} onDone={(msg) => { setNotice(msg); void load(); onChanged(); }} />
       ) : null}

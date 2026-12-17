@@ -121,3 +121,31 @@ def test_simulated_content_opens_every_piece_with_the_chosen_hook_only() -> None
     assert not any(
         "¿" in p["body"] for p in plain if p["id"].count("-") == 1
     )  # sin ángulo elegido no se añade nada
+
+
+def test_one_idea_becomes_reel_carousel_post_and_story_without_repeating_the_text() -> None:
+    """Fase 16e: reaprovechar una idea no es copiar el mismo texto entre piezas del mismo canal."""
+    import re
+    from dataclasses import replace
+
+    from marketpilot.agents.schemas import ContentBundle, piece_texts
+    from marketpilot.claims.textnorm import normalize
+
+    plan = StrategyPlan.model_validate(_plan(chosen_angle=1)).model_dump(mode="json")
+    bundle = ContentBundle.model_validate(
+        simulated.content(replace(CTX, strategy=plan), inject_unsupported_claim=False)
+    )
+    instagram = [p for p in bundle.pieces if p.channel == "instagram"]
+    assert {p.format for p in instagram} >= {"post", "reel", "historia"} and any(
+        p.slides for p in instagram
+    )
+    seen: dict[str, set[str]] = {}
+    for piece in instagram:
+        for field, text in piece_texts(piece).items():
+            if field in ("cta", "hashtags") or field.endswith("_cta"):
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", text):
+                key = normalize(sentence).strip(" .¿?!")
+                if len(key.split()) >= 3 and "escribenos" not in key and "escribanos" not in key:
+                    seen.setdefault(key, set()).add(piece.id)
+    assert {k: v for k, v in seen.items() if len(v) > 1} == {}

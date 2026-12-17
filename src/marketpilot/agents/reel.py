@@ -100,7 +100,7 @@ _SCRIPTS: Mapping[str, tuple[str, Sequence[tuple[str, str]]]] = MappingProxyType
             (
                 ("Primero: {rev} qué incluye realmente.", "Primero: {rev}"),
                 ("Después: {preg} cómo encaja con {su} situación.", "Después: {preg}"),
-                ("Por último: no {nodec} solo por el título.", "No solo el título"),
+                ("Por último: no {nodec} solo por el nombre.", "No solo el nombre"),
                 ("Con eso, {dec} con más seguridad.", "{dim} con seguridad"),
             ),
         ),

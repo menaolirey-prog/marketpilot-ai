@@ -469,6 +469,8 @@ export const campaigns = {
     request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions`, s, { latest_version_no: latest, body }),
   contentVersionAction: (s: Session, id: string, artifact: string, action: "verify" | "submit" | "approve" | "activate") =>
     request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions/${artifact}/${action}`, s),
+  weeklyPlan: (s: Session, id: string, count: number) =>
+    request<{ treatment: "tu" | "usted"; draft: boolean; sheets: ShootSheet[] }>("GET", `/v1/campaigns/${id}/weekly-plan?count=${count}`, s),
   reelHooks: (s: Session, id: string) =>
     request<{ treatment: "tu" | "usted"; options: ReelHookOption[] }>("GET", `/v1/campaigns/${id}/reel-hooks`, s),
   selectPieces: (s: Session, id: string, pieceIds: string[], expected: number) =>
