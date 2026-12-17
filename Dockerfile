@@ -8,7 +8,7 @@ COPY frontend/vite.creative.config.ts ./
 COPY frontend/src/creative ./src/creative
 RUN npm run build:creative
 
-FROM python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS builder
+FROM python@sha256:d7b6a37ac99f6b70421289ab39653d5afa3442dbf8da38fe9da1faed005561d8 AS builder
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN pip install --no-cache-dir uv==0.13.9
 WORKDIR /app
@@ -18,7 +18,7 @@ COPY --from=creative /app/src/marketpilot/creative/web ./src/marketpilot/creativ
 # Solo dependencias de ejecución, exactamente las del lockfile.
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+FROM python@sha256:d7b6a37ac99f6b70421289ab39653d5afa3442dbf8da38fe9da1faed005561d8
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright HOME=/tmp
 # FFmpeg local (paquete de Debian) para renderizar reels; sin servicios externos.
