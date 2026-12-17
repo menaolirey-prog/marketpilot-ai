@@ -1,6 +1,6 @@
 # API FastAPI. Imagen base fijada por digest (python:3.12-slim).
 # Paquete React/CSS de las plantillas de piezas (mismo digest de Node que frontend/Dockerfile).
-FROM node@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS creative
+FROM node@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff AS creative
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-fund
