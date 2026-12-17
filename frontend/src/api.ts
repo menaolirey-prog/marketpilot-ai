@@ -268,11 +268,28 @@ export type StrategyPlan = {
   reel_template?: string | null;
 };
 
+export type ShootTake = { n: number; role: string; framing: string; look_at: string; show: string; seconds: number; say: string; on_screen: string };
+export type ShootSheet = {
+  piece_id: string;
+  template: string | null;
+  hook: string;
+  takes: ShootTake[];
+  total_seconds: number;
+  b_roll: string[];
+  audio: { type: string; note: string };
+  edit_order: string[];
+  cover: { text: string; frame: string };
+  caption: string;
+  hashtags: string[];
+  best_day: string | null;
+};
+
 export type EntryLink = { kind: string; label: string; url: string; code: string };
 
 export type Artifact = {
   id: string;
   entry_links?: Record<string, EntryLink | null>;
+  shoot_sheets?: Record<string, ShootSheet>;
   kind: "strategy" | "content";
   version_no: number;
   status: "borrador" | "aprobado" | "reemplazado";

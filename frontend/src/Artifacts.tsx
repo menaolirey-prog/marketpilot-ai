@@ -1,6 +1,7 @@
 import { ContentVersions } from "./ContentVersions";
 import { AngleChooser } from "./AngleChooser";
 import { ReelHookChooser } from "./ReelHookChooser";
+import { ShootSheetView } from "./ShootSheetView";
 import { StrategyEditor } from "./StrategyEditor";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -13,6 +14,7 @@ import {
   type ContentPiece,
   type EntryLink,
   type Finding,
+  type ShootSheet,
   type StrategyPlan,
 } from "./api";
 import { Loading } from "./components";
@@ -250,7 +252,7 @@ const NOTE_LABEL: Record<string, string> = {
 
 type Selection = { chosen: Set<string>; toggle: (id: string) => void };
 
-function PieceCard({ piece, findings, refs, link, selection }: { piece: ContentPiece; findings: Finding[]; refs: Refs; link: EntryLink | null; selection?: Selection }) {
+function PieceCard({ piece, findings, refs, link, sheet, selection }: { piece: ContentPiece; findings: Finding[]; refs: Refs; link: EntryLink | null; sheet?: ShootSheet; selection?: Selection }) {
   return (
     <section className={`subpanel piece ${findings.length ? "piece-blocked" : ""}`} aria-label={`${CHANNEL_LABEL[piece.channel] ?? piece.channel} variante ${piece.variant}`}>
       <p className="muted small">
@@ -292,6 +294,7 @@ function PieceCard({ piece, findings, refs, link, selection }: { piece: ContentP
           ))}
         </ol>
       ) : null}
+      {sheet ? <ShootSheetView sheet={sheet} /> : null}
       <p>
         <strong>Llamada a la acción:</strong> {piece.cta}
       </p>
@@ -386,7 +389,7 @@ export function ContentView({ a, refs, selection }: { a: Artifact; refs: Refs; s
             {bundle.pieces
               .filter((p) => p.channel === ch)
               .map((p) => (
-                <PieceCard key={p.id} piece={p} findings={byPiece(p.id)} refs={refs} link={a.entry_links?.[p.id] ?? null} selection={selection} />
+                <PieceCard key={p.id} piece={p} findings={byPiece(p.id)} refs={refs} link={a.entry_links?.[p.id] ?? null} sheet={a.shoot_sheets?.[p.id]} selection={selection} />
               ))}
           </div>
         </section>
