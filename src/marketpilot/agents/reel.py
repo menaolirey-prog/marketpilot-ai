@@ -114,7 +114,7 @@ _SCRIPTS: Mapping[str, tuple[str, Sequence[tuple[str, str]]]] = MappingProxyType
             ),
         ),
         "pregunta_incomoda": (
-            "¿Ya {ya} {short} con otras opciones?",
+            "¿Ya {ya} {short} con otras alternativas?",
             (
                 ("Es una pregunta incómoda, pero útil.", "Pregunta incómoda"),
                 ("Elegir primero y preguntar después cuesta tiempo.", "Primero {comp}"),
