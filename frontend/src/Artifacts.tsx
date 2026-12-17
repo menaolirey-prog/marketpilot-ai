@@ -246,13 +246,20 @@ const NOTE_LABEL: Record<string, string> = {
   concepto_visual_repetido: "Concepto visual repetido", cta_generico: "Llamada a la acción genérica", texto_denso_en_imagen: "Demasiado texto dentro de la imagen",
 };
 
-function PieceCard({ piece, findings, refs, link }: { piece: ContentPiece; findings: Finding[]; refs: Refs; link: EntryLink | null }) {
+type Selection = { chosen: Set<string>; toggle: (id: string) => void };
+
+function PieceCard({ piece, findings, refs, link, selection }: { piece: ContentPiece; findings: Finding[]; refs: Refs; link: EntryLink | null; selection?: Selection }) {
   return (
     <section className={`subpanel piece ${findings.length ? "piece-blocked" : ""}`} aria-label={`${CHANNEL_LABEL[piece.channel] ?? piece.channel} variante ${piece.variant}`}>
       <p className="muted small">
         {FORMAT_LABEL[piece.format] ?? piece.format} · variante {piece.variant} · id {piece.id}{" "}
         {findings.length ? <span className="badge state-vencida">Bloqueada</span> : <span className="badge state-vigente">Sin hallazgos</span>}
       </p>
+      {selection ? (
+        <label className="small">
+          <input type="checkbox" checked={selection.chosen.has(piece.id)} onChange={() => selection.toggle(piece.id)} /> Incluir en la aprobación
+        </label>
+      ) : null}
       {piece.subject ? (
         <p>
           <strong>Asunto:</strong> {piece.subject}
@@ -338,7 +345,7 @@ function CalendarView({ bundle }: { bundle: ContentBundle }) {
   );
 }
 
-export function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
+export function ContentView({ a, refs, selection }: { a: Artifact; refs: Refs; selection?: Selection }) {
   const bundle = a.body as ContentBundle;
   const check = a.latest_check;
   const byPiece = (id: string) => (check?.findings ?? []).filter((f) => f.piece_id === id);
@@ -374,7 +381,7 @@ export function ContentView({ a, refs }: { a: Artifact; refs: Refs }) {
             {bundle.pieces
               .filter((p) => p.channel === ch)
               .map((p) => (
-                <PieceCard key={p.id} piece={p} findings={byPiece(p.id)} refs={refs} link={a.entry_links?.[p.id] ?? null} />
+                <PieceCard key={p.id} piece={p} findings={byPiece(p.id)} refs={refs} link={a.entry_links?.[p.id] ?? null} selection={selection} />
               ))}
           </div>
         </section>
@@ -457,6 +464,91 @@ function EditContent({ campaign, a, onSaved }: { campaign: CampaignDetail; a: Ar
 }
 
 // ------------------------------------------------------------------ panel
+function ContentWithSelection({ campaign, content, canSelect, onDone }: { campaign: CampaignDetail; content: Artifact; canSelect: boolean; onDone: (msg: string) => void }) {
+  const { run } = useSession();
+  const all = (content.body as ContentBundle).pieces.map((p) => p.id);
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(all));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const selecting = canSelect && campaign.state === "CONTENIDO_EN_REVISION" && all.length > 1;
+  const selection: Selection | undefined = selecting
+    ? { chosen, toggle: (id) => setChosen((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; }) }
+    : undefined;
+  const partial = chosen.size > 0 && chosen.size < all.length;
+  async function keepSome() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await run((s) => campaigns.selectPieces(s, campaign.id, all.filter((id) => chosen.has(id)), campaign.row_version));
+      onDone(`Quedó una versión con ${chosen.size} de ${all.length} piezas. Quien la apruebe debe ser otra persona con rol aprobador, no quien eligió las piezas.`);
+    } catch (e) {
+      setErr(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {selecting ? (
+        <div className="notice notice-info">
+          <p><strong>Elegir piezas:</strong> marque las piezas que van a revisión ({chosen.size} de {all.length}). El botón de aquí deja una versión solo con las marcadas (el resto queda en la versión anterior); después la aprueba otra persona con rol aprobador. «Aprobar contenido» aprueba el paquete completo.</p>
+          <div className="row">
+            <button type="button" className="btn" disabled={busy || !partial} onClick={() => void keepSome()}>
+              Quedarme con las {chosen.size} seleccionadas
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setChosen(new Set(all))}>Marcar todas</button>
+          </div>
+          {err ? <p className="notice notice-error" role="alert">{err}</p> : null}
+        </div>
+      ) : null}
+      <ContentView a={content} refs={campaign.kb_refs} selection={selection} />
+    </>
+  );
+}
+
+function CampaignProgress({ campaign, strategy, content }: { campaign: CampaignDetail; strategy: Artifact | undefined; content: Artifact | undefined }) {
+  const plan = strategy?.body as StrategyPlan | undefined;
+  const bundle = content?.body as ContentBundle | undefined;
+  const pieces = bundle?.pieces ?? [];
+  const links = pieces.filter((p) => content?.entry_links?.[p.id]).length;
+  const check = content?.latest_check;
+  const s = campaign.state;
+  const strategyApproved = ["ESTRATEGIA_APROBADA", "GENERANDO_CONTENIDO", "VALIDANDO_AFIRMACIONES", "CONTENIDO_EN_REVISION", "CONTENIDO_BLOQUEADO", "CONTENIDO_APROBADO"].includes(s);
+  const contentApproved = s === "CONTENIDO_APROBADO";
+  type Row = { ok: boolean; label: string; detail?: string };
+  const rows: Row[] = [
+    { ok: s !== "BORRADOR", label: "Brief enviado" },
+    { ok: !!plan && (!plan.angles?.length || plan.chosen_angle != null), label: "Ángulo de la campaña elegido", detail: plan?.angles?.length && plan.chosen_angle != null ? plan.angles[plan.chosen_angle]?.name : undefined },
+    { ok: strategyApproved, label: "Estrategia aprobada" },
+    { ok: pieces.length > 0, label: "Paquete de contenido generado", detail: pieces.length ? `${pieces.length} piezas` : undefined },
+    { ok: check?.result === "PASA", label: "Afirmaciones verificadas", detail: check && check.result !== "PASA" ? `${check.findings.length} bloqueadas` : undefined },
+    { ok: (bundle?.calendar?.length ?? 0) > 0, label: "Calendario sugerido", detail: bundle?.calendar?.length ? `${Math.max(...bundle.calendar.map((e) => e.week))} semanas` : undefined },
+    { ok: pieces.length > 0 && links === pieces.length, label: "Enlace de entrada y código en cada pieza", detail: pieces.length ? `${links} de ${pieces.length}` : undefined },
+    { ok: contentApproved, label: "Contenido aprobado" },
+  ];
+  const waiting: string[] = [];
+  if (s === "ESTRATEGIA_EN_REVISION") waiting.push("Espera su aprobación: la estrategia (elija un ángulo y apruebe).");
+  if (s === "CONTENIDO_EN_REVISION") waiting.push("Espera su aprobación: el paquete de contenido (todo o pieza por pieza).");
+  if (s === "CONTENIDO_BLOQUEADO") waiting.push("Hay piezas bloqueadas por afirmaciones sin respaldo: corríjalas o regenere.");
+  const missing = rows.filter((r) => !r.ok);
+  if (s === "BORRADOR") return null;
+  return (
+    <article className="panel" aria-label="Progreso de la campaña">
+      <h3>Progreso de la campaña</h3>
+      <ul className="plain small">
+        {rows.map((r) => (
+          <li key={r.label}>
+            <span aria-hidden="true">{r.ok ? "✔" : "○"}</span> {r.label}{r.detail ? <span className="muted"> · {r.detail}</span> : null}
+            <span className="sr-only">{r.ok ? " (listo)" : " (pendiente)"}</span>
+          </li>
+        ))}
+      </ul>
+      {waiting.map((w) => <p key={w} className="notice notice-info">{w}</p>)}
+      <p className="muted small">{missing.length === 0 ? "Todo listo." : `Falta: ${missing.map((r) => r.label.toLowerCase()).join(", ")}.`}</p>
+    </article>
+  );
+}
+
 export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDetail; onChanged: () => void }) {
   const { run, tenant } = useSession();
   const canWrite = ["editor", "approver", "admin", "owner"].includes(tenant?.role ?? "viewer");
@@ -534,7 +626,10 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
       {versioned ? (
         <ContentVersions campaign={campaign} items={items.filter((a) => a.kind === "content")} onItems={setItems} />
       ) : null}
-      {content && !versioned ? <ContentView a={content} refs={campaign.kb_refs} /> : null}
+      <CampaignProgress campaign={campaign} strategy={strategy} content={content} />
+      {content && !versioned ? (
+        <ContentWithSelection key={content.id} campaign={campaign} content={content} canSelect={canWrite} onDone={(msg) => { setNotice(msg); void load(); onChanged(); }} />
+      ) : null}
       {content && blocked && canWrite ? (
         editing ? (
           <EditContent

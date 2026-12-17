@@ -438,6 +438,8 @@ export const campaigns = {
     request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions`, s, { latest_version_no: latest, body }),
   contentVersionAction: (s: Session, id: string, artifact: string, action: "verify" | "submit" | "approve" | "activate") =>
     request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions/${artifact}/${action}`, s),
+  selectPieces: (s: Session, id: string, pieceIds: string[], expected: number) =>
+    request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content/select-pieces`, s, { expected_version: expected, piece_ids: pieceIds }),
   editContent: (s: Session, id: string, body: ContentBundle, expected: number) =>
     request<{ campaign_id: string; artifacts: Artifact[] }>("PUT", `/v1/campaigns/${id}/content`, s, { expected_version: expected, body }),
 };
@@ -496,6 +498,8 @@ const MESSAGES: Record<string, string> = {
   evidence_required: "Falta evidencia verificable (documento, URL con fecha y huella, o declaración firmada con responsable).",
   validity_required: "Falta la vigencia: fecha de inicio y, en precios o fechas, fin de vigencia y fecha de revisión.",
   author_cannot_approve: "No puedes aprobar contenido que creaste, editaste o enviaste: lo debe aprobar otra persona.",
+  content_not_selectable: "Solo se pueden elegir piezas mientras el contenido está en revisión.",
+  invalid_selection: "Elija al menos una pieza del paquete.",
   approver_role_required: "Solo un aprobador o propietario puede decidir.",
   not_submitted: "La versión todavía no se ha enviado a aprobación.",
   awaiting_review: "La versión está en revisión y no se puede editar hasta que se decida.",
