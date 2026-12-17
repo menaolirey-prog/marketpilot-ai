@@ -83,7 +83,7 @@ export function ReelVoice({ value, onChange, campaignId, pieceRef }: { value: Re
         <details>
           <summary>Ganchos y revisión crítica</summary>
           <p className="muted small">Ganchos con frases ya aprobadas, ordenados por claridad. No prometen alcance.</p>
-          <ul>{piece.hooks.map((h) => <li key={h.text}>{h.text} <span className="muted small">{h.score}/9 · {h.reason}</span></li>)}</ul>
+          <ul>{piece.hooks.map((h) => <li key={h.text}>{h.text} <span className="muted small">{h.score}/12 · {h.reason}</span></li>)}</ul>
           <ul>{critique!.remarks.map((r, i) => <li key={i}><strong>{READER[r.reader] ?? r.reader}</strong> ({r.piece}): {r.detail}</li>)}</ul>
           {piece.caption_lint ? (
             <div className="subpanel">

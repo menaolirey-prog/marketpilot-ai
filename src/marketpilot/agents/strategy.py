@@ -30,6 +30,7 @@ MAX_REPORTED_NUMBERS = 10  # cifras bloqueadas que se adjuntan al error (diagnó
 SCHEMA = provider_schema(StrategyPlan)
 # La elección del ángulo es de una persona: el modelo no la ve ni la rellena.
 SCHEMA["properties"].pop("chosen_angle", None)
+SCHEMA["properties"].pop("reel_template", None)
 
 SYSTEM = """Eres el estratega de marketing de MarketPilot AI. Respondes SOLO con un objeto JSON que cumple el esquema.
 Reglas obligatorias:
@@ -157,7 +158,7 @@ def parse(raw: str, ctx: AgentContext) -> StrategyPlan:
         err.schema_errors = schema_error_findings(exc)  # type: ignore[attr-defined]
         raise err from exc
     # La elección es de una persona: si el modelo la rellena, se descarta (no gasta otra llamada).
-    plan = plan.model_copy(update={"chosen_angle": None})
+    plan = plan.model_copy(update={"chosen_angle": None, "reel_template": None})
     problems = check(plan, ctx)
     if len(plan.angles) != ANGLE_COUNT:
         problems.append("tres_angulos_requeridos")

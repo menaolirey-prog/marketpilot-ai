@@ -9,6 +9,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from marketpilot.agents import reel
 from marketpilot.agents.schemas import CarouselSlide, ContentBundle, ContentPiece, piece_texts
 from marketpilot.claims.textnorm import normalize
 
@@ -36,7 +37,7 @@ class Remark:
 @dataclass(frozen=True)
 class Hook:
     text: str
-    score: int  # 0-9: curiosity + specificity + brevity, 0-3 each
+    score: int  # 0-12: curiosidad, concreción, tensión y segunda persona (0-3 cada una) menos largo
     reason: str
     source: str
 
@@ -47,7 +48,22 @@ def _opening(piece: ContentPiece) -> str:
     return piece.headline or piece.body.split(".")[0]
 
 
+MAX_SCORE = 12
+TENSION = (
+    r"\b(error\w*|mito|nadie|cuesta|duda\w*|incomod\w*|riesgo|pierd\w*|antes de|sin|prisa|pero)\b"
+)
+SECOND_PERSON = (
+    r"\b(tu|tus|te|ti|usted|ustedes|su|sus|le|les)\b",  # pronombres y posesivos
+    r"\b(tienes|tiene|puedes|puede|necesitas|necesita|quieres|quiere|decides|elijas|elija)\b"
+    r"|\w+(aste|iste)\b",  # verbos conjugados a tú o usted
+    r"\b(mira|mire|compara|compare|revisa|revise|pide|pida|define|defina|confirma|confirme|escribe|escriba|"
+    r"decide|decida|elige|elija|abre|abra)\b",  # imperativos
+)
+
+
 def score(text: str) -> tuple[int, str]:
+    """Puntaje de un gancho de 0 a 12: curiosidad, concreción, tensión y segunda persona (0 a 3 cada una);
+    pasarse de 8 palabras resta 1 punto por cada 4 palabras de más."""
     plain, words = normalize(text), text.split()
     curiosity = 1
     if re.search(r"\b(antes|pero|esconde|en vez|sin)\b", plain):
@@ -57,9 +73,36 @@ def score(text: str) -> tuple[int, str]:
     if re.search(GENERIC_OPENING, plain):
         curiosity = 0
     specificity = min(3, sum(len(w.strip(".,¿?¡!:")) >= 7 for w in words))
-    brevity = max(0, 3 - max(0, len(words) - 5) // 4)
-    reason = f"curiosidad {curiosity}/3 · concreción {specificity}/3 · brevedad {brevity}/3"
-    return curiosity + specificity + brevity, reason
+    tension = min(3, len(re.findall(TENSION, plain)))
+    second = sum(1 for pattern in SECOND_PERSON if re.search(pattern, plain))
+    long_by = max(0, len(words) - 8)
+    penalty = (long_by + 3) // 4 if long_by else 0
+    total = max(0, min(MAX_SCORE, curiosity + specificity + tension + second - penalty))
+    reason = (
+        f"curiosidad {curiosity}/3 · concreción {specificity}/3 · tensión {tension}/3 · "
+        f"segunda persona {second}/3" + (f" · largo -{penalty}" if penalty else "")
+    )
+    return total, reason
+
+
+def reel_hook_options(title: str, tone: str, limit: int = 5) -> list[dict[str, object]]:
+    """Ganchos candidatos para el reel (uno por plantilla de formato), del mejor al peor, para que una persona
+    elija. Solo usan texto de plantilla: nombran la oferta y no añaden cifras ni promesas."""
+    options: list[dict[str, object]] = []
+    for template in reel.TEMPLATE_IDS:
+        hook = reel.build(template, title, tone)[0]["say"]
+        value, reason = score(hook)
+        options.append(
+            {
+                "template": template,
+                "label": reel.LABEL[template],
+                "hook": hook,
+                "score": value,
+                "reason": reason,
+            }
+        )
+    options.sort(key=lambda o: -int(str(o["score"])))
+    return options[:limit]
 
 
 def hooks(piece: ContentPiece) -> list[Hook]:
@@ -96,10 +139,10 @@ def review(bundle: ContentBundle) -> list[Remark]:
         absolute = re.search(ABSOLUTE, whole)
         if absolute:
             add("experto", f"Afirmación absoluta que conviene matizar: «{absolute.group(0)}»")
-        if value < 6:
+        if value < 6:  # de 12
             add(
                 "desliza",
-                f"La primera línea puede no detener a nadie ({value}/9: {reason}): «{opening}»",
+                f"La primera línea puede no detener a nadie ({value}/12: {reason}): «{opening}»",
             )
         start = " ".join(normalize(opening).split()[:3])
         if start in openings:

@@ -91,3 +91,45 @@ def test_the_prompt_asks_for_the_treatment_the_profile_tone_requires() -> None:
     system, _ = content.build_prompt(replace(CTX, facts=facts))
     assert 'trata de "usted"' in system and "{trato" not in system
     assert 'trata de "tú"' in content.build_prompt(CTX)[0]
+
+
+def test_hook_score_rewards_tension_and_second_person() -> None:
+    from marketpilot.agents import critic
+
+    flat = critic.score("Presentamos nuestro programa")
+    sharp = critic.score("¿Cuál es el error que le cuesta tiempo?")
+    assert "tensión 0/3" in flat[1] and "segunda persona 0/3" in flat[1]
+    assert "tensión 2/3" in sharp[1] and "segunda persona 1/3" in sharp[1]
+    assert 0 <= flat[0] <= critic.MAX_SCORE and 0 <= sharp[0] <= critic.MAX_SCORE
+    long = critic.score(
+        "¿Cuál es el error que le cuesta tiempo cuando decide sin comparar nada de nada hoy?"
+    )
+    assert "largo -" in long[1]  # pasarse de 8 palabras resta
+
+
+def test_five_ranked_hook_candidates_one_per_template_and_within_the_limits() -> None:
+    from marketpilot.agents import critic
+
+    options = critic.reel_hook_options("Consultoría", "cercano")
+    assert len(options) == 5 and len({o["template"] for o in options}) == 5
+    scores = [int(str(o["score"])) for o in options]
+    assert scores == sorted(scores, reverse=True)
+    assert all(len(str(o["hook"]).split()) <= reel.MAX_HOOK_WORDS for o in options)
+    usted = critic.reel_hook_options("Consultoría", "trato de usted", limit=7)
+    assert len(usted) == 7 and any("comparó" in str(o["hook"]) for o in usted)
+
+
+def test_the_reel_template_is_a_human_choice_the_model_never_fills() -> None:
+    from marketpilot.agents import strategy
+    from marketpilot.agents.schemas import StrategyPlan
+
+    assert "reel_template" not in strategy.SCHEMA["properties"]
+    body = simulated.strategy(CTX)
+    body["reel_template"] = "pov"
+    assert (
+        strategy.parse(json.dumps(body), CTX).reel_template is None
+    )  # si el modelo la rellena, se descarta
+    assert StrategyPlan.model_validate(body).reel_template == "pov"  # una persona sí puede fijarla
+    with pytest.raises(ValueError):
+        StrategyPlan.model_validate({**body, "reel_template": "inventada"})
+    assert content.compact_strategy(body)["formato_reel"]["plantilla"] == "pov"  # type: ignore[index]

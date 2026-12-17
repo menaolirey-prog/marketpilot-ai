@@ -206,6 +206,8 @@ export type ArtifactRun = {
 
 export type DeclaredClaim = { claim_type: string; text: string; kb_version_id: string };
 
+export type ReelHookOption = { template: string; label: string; hook: string; score: number; reason: string };
+
 export const REEL_TEMPLATE_LABEL: Record<string, string> = {
   tres_errores: "3 errores que…",
   antes_y_despues: "Antes y después",
@@ -263,6 +265,7 @@ export type StrategyPlan = {
   /** Fase 15c: ausentes en estrategias anteriores. */
   angles?: { name: string; idea: string; hook: string }[];
   chosen_angle?: number | null;
+  reel_template?: string | null;
 };
 
 export type EntryLink = { kind: string; label: string; url: string; code: string };
@@ -449,6 +452,8 @@ export const campaigns = {
     request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions`, s, { latest_version_no: latest, body }),
   contentVersionAction: (s: Session, id: string, artifact: string, action: "verify" | "submit" | "approve" | "activate") =>
     request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content-versions/${artifact}/${action}`, s),
+  reelHooks: (s: Session, id: string) =>
+    request<{ treatment: "tu" | "usted"; options: ReelHookOption[] }>("GET", `/v1/campaigns/${id}/reel-hooks`, s),
   selectPieces: (s: Session, id: string, pieceIds: string[], expected: number) =>
     request<{ campaign_id: string; artifacts: Artifact[] }>("POST", `/v1/campaigns/${id}/content/select-pieces`, s, { expected_version: expected, piece_ids: pieceIds }),
   editContent: (s: Session, id: string, body: ContentBundle, expected: number) =>

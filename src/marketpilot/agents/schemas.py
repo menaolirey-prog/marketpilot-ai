@@ -103,6 +103,8 @@ class StrategyPlan(_Model):
     # EXACTAMENTE 3 ángulos; `chosen_angle` (índice 0-2) lo fija una persona, nunca el modelo.
     angles: list[CampaignAngle] = Field(default_factory=list, max_length=ANGLE_COUNT)
     chosen_angle: int | None = Field(default=None, ge=0, le=ANGLE_COUNT - 1)
+    # Fase 11b: plantilla de formato del reel; también la elige una persona (si falta, se deduce del ángulo).
+    reel_template: ReelTemplate | None = None
 
 
 # ------------------------------------------------------------------ ContentPiece v1
