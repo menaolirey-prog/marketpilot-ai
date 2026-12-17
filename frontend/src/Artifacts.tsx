@@ -1,5 +1,6 @@
 import { ContentVersions } from "./ContentVersions";
 import { AngleChooser } from "./AngleChooser";
+import { ReelHookChooser } from "./ReelHookChooser";
 import { StrategyEditor } from "./StrategyEditor";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -613,6 +614,17 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
           ) : null}
           <AngleChooser
             key={strategy.id}
+            campaign={campaign}
+            a={strategy}
+            canChoose={canWrite && campaign.state === "ESTRATEGIA_EN_REVISION"}
+            onSaved={(msg) => {
+              setNotice(msg);
+              void load();
+              onChanged();
+            }}
+          />
+          <ReelHookChooser
+            key={`reel-${strategy.id}`}
             campaign={campaign}
             a={strategy}
             canChoose={canWrite && campaign.state === "ESTRATEGIA_EN_REVISION"}

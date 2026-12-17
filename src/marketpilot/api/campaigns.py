@@ -13,7 +13,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import Connection, text
 
-from marketpilot.agents import editorial
+from marketpilot.agents import critic, editorial, reel
+from marketpilot.agents.context import load_facts
 from marketpilot.agents.schemas import ContentBundle
 from marketpilot.api.common import audit, engine_of, fail
 from marketpilot.auth.deps import AccessContext, require
@@ -670,6 +671,32 @@ class PieceSelectionIn(BaseModel):
     piece_ids: list[Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,40}$")]] = Field(
         min_length=1, max_length=21
     )
+
+
+@router.get("/{campaign_id}/reel-hooks")
+def reel_hooks(campaign_id: uuid.UUID, request: Request, access: Reader) -> dict[str, Any]:
+    """Fase 11b: cinco ganchos de reel (uno por plantilla de formato), del mejor al peor, para que una persona
+    elija. Solo usan texto de plantilla con el nombre de la oferta; el trato (tú o usted) sale del tono del perfil."""
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        row = conn.execute(
+            text("SELECT name FROM campaigns WHERE id = :c"), {"c": campaign_id}
+        ).one_or_none()
+        if row is None:
+            raise fail(404, "campaign_not_found")
+        snapshot = conn.execute(
+            text(
+                "SELECT COALESCE(max(snapshot_no), 0) FROM campaign_kb_refs WHERE campaign_id = :c"
+            ),
+            {"c": campaign_id},
+        ).scalar_one()
+        facts = load_facts(conn, campaign_id, int(snapshot))
+    offer = next((f for f in facts if f.kind in ("product", "service")), None)
+    profile = next((f for f in facts if f.kind == "business_profile"), None)
+    tone = profile.tone if profile else ""
+    return {
+        "treatment": "usted" if reel.uses_usted(tone) else "tu",
+        "options": critic.reel_hook_options(offer.title if offer else str(row.name), tone),
+    }
 
 
 @router.post("/{campaign_id}/content/select-pieces", response_model=ArtifactsOut)

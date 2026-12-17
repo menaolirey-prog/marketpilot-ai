@@ -125,6 +125,7 @@ def strategy(ctx: AgentContext) -> dict[str, Any]:
         "value_messages": messages,
         "angles": _angles(offers[0].title if offers else brief.name),
         "chosen_angle": None,
+        "reel_template": None,
         "channels": [
             {
                 "channel": ch,

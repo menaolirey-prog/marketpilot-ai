@@ -431,3 +431,20 @@ def test_editor_can_keep_only_some_pieces_and_a_different_approver_approves(
     assert done.status_code == 200 and done.json()["campaign"]["state"] == "CONTENIDO_APROBADO"
     final = latest(artifacts(call, "viewer1", world.t1, d["id"]), "content")
     assert final["status"] == "aprobado" and [p["id"] for p in final["body"]["pieces"]] == [keep]
+
+
+def test_reel_hook_options_are_readable_by_anyone_in_the_team_and_ranked(
+    call: Caller, world: Cast
+) -> None:
+    """Fase 11b: cinco ganchos de reel por campaña, del mejor al peor puntaje."""
+    c = in_review(call, world.t1)
+    for who in ("viewer1", "editor1"):
+        r = call("GET", f"/v1/campaigns/{c['id']}/reel-hooks", who, world.t1)
+        assert r.status_code == 200, r.text
+        options = r.json()["options"]
+        assert r.json()["treatment"] in ("tu", "usted") and len(options) == 5
+        assert [o["score"] for o in options] == sorted((o["score"] for o in options), reverse=True)
+    assert (
+        call("GET", f"/v1/campaigns/{uuid.uuid4()}/reel-hooks", "viewer1", world.t1).status_code
+        == 404
+    )
