@@ -464,24 +464,23 @@ function EditContent({ campaign, a, onSaved }: { campaign: CampaignDetail; a: Ar
 }
 
 // ------------------------------------------------------------------ panel
-function ContentWithSelection({ campaign, content, canApprove, onDone }: { campaign: CampaignDetail; content: Artifact; canApprove: boolean; onDone: (msg: string) => void }) {
+function ContentWithSelection({ campaign, content, canSelect, onDone }: { campaign: CampaignDetail; content: Artifact; canSelect: boolean; onDone: (msg: string) => void }) {
   const { run } = useSession();
   const all = (content.body as ContentBundle).pieces.map((p) => p.id);
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(all));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const selecting = canApprove && campaign.state === "CONTENIDO_EN_REVISION" && all.length > 1;
+  const selecting = canSelect && campaign.state === "CONTENIDO_EN_REVISION" && all.length > 1;
   const selection: Selection | undefined = selecting
     ? { chosen, toggle: (id) => setChosen((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; }) }
     : undefined;
   const partial = chosen.size > 0 && chosen.size < all.length;
-  async function approveSome() {
+  async function keepSome() {
     setBusy(true);
     setErr(null);
     try {
       await run((s) => campaigns.selectPieces(s, campaign.id, all.filter((id) => chosen.has(id)), campaign.row_version));
-      await run((s) => campaigns.command(s, campaign.id, "APPROVE_CONTENT", campaign.row_version));
-      onDone(`Contenido aprobado con ${chosen.size} de ${all.length} piezas.`);
+      onDone(`Quedó una versión con ${chosen.size} de ${all.length} piezas. Quien la apruebe debe ser otra persona con rol aprobador, no quien eligió las piezas.`);
     } catch (e) {
       setErr(describeError(e));
     } finally {
@@ -492,10 +491,10 @@ function ContentWithSelection({ campaign, content, canApprove, onDone }: { campa
     <>
       {selecting ? (
         <div className="notice notice-info">
-          <p><strong>Aprobar por pieza:</strong> marque las piezas que aprueba ({chosen.size} de {all.length}). «Aprobar contenido» aprueba todo el paquete; el botón de aquí aprueba solo las marcadas y deja el resto fuera de esta versión.</p>
+          <p><strong>Elegir piezas:</strong> marque las piezas que van a revisión ({chosen.size} de {all.length}). El botón de aquí deja una versión solo con las marcadas (el resto queda en la versión anterior); después la aprueba otra persona con rol aprobador. «Aprobar contenido» aprueba el paquete completo.</p>
           <div className="row">
-            <button type="button" className="btn" disabled={busy || !partial} onClick={() => void approveSome()}>
-              Aprobar solo las {chosen.size} seleccionadas
+            <button type="button" className="btn" disabled={busy || !partial} onClick={() => void keepSome()}>
+              Quedarme con las {chosen.size} seleccionadas
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setChosen(new Set(all))}>Marcar todas</button>
           </div>
@@ -553,7 +552,6 @@ function CampaignProgress({ campaign, strategy, content }: { campaign: CampaignD
 export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDetail; onChanged: () => void }) {
   const { run, tenant } = useSession();
   const canWrite = ["editor", "approver", "admin", "owner"].includes(tenant?.role ?? "viewer");
-  const canApprove = campaign.allowed_commands.includes("APPROVE_CONTENT");
   const [items, setItems] = useState<Artifact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -630,7 +628,7 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
       ) : null}
       <CampaignProgress campaign={campaign} strategy={strategy} content={content} />
       {content && !versioned ? (
-        <ContentWithSelection campaign={campaign} content={content} canApprove={canApprove} onDone={(msg) => { setNotice(msg); void load(); onChanged(); }} />
+        <ContentWithSelection campaign={campaign} content={content} canSelect={canWrite} onDone={(msg) => { setNotice(msg); void load(); onChanged(); }} />
       ) : null}
       {content && blocked && canWrite ? (
         editing ? (

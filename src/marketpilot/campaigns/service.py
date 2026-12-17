@@ -511,15 +511,16 @@ class CampaignService:
         piece_ids: list[str],
         expected_version: int,
     ) -> uuid.UUID:
-        """Aprobación pieza por pieza (Fase 15f): quien aprueba deja en el borrador SOLO las piezas elegidas.
+        """Aprobación pieza por pieza (Fase 15f): se deja en el borrador SOLO las piezas elegidas.
 
-        La versión nueva no añade ni cambia texto (solo quita piezas), así que conserva la autoría y la
-        generación del borrador de origen; la aprobación sigue siendo un paso aparte (APPROVE_CONTENT),
-        que vuelve a verificar las afirmaciones. Lo no elegido queda en la versión sustituida.
+        La versión nueva no añade ni cambia texto (solo quita piezas), pero queda a nombre de quien la
+        crea (la base de datos no permite poner autoría ajena): esa persona no puede aprobarla (cuatro
+        ojos) y la aprueba otra con rol aprobador en un paso aparte (APPROVE_CONTENT), que vuelve a
+        verificar las afirmaciones. Lo no elegido queda en la versión sustituida.
         """
         try:
             with tenant_transaction(self._engine, tenant_id, actor) as conn:
-                if actor.role not in ("approver", "owner"):
+                if actor.role not in ("editor", "approver", "admin", "owner"):
                     raise CampaignError(403, "insufficient_role")
                 c = self._lock(conn, campaign_id)
                 if c.state != State.CONTENIDO_EN_REVISION:
@@ -546,7 +547,7 @@ class CampaignService:
                 if [p for p in content_agent.check(chosen, ctx) if p != "canal_sin_contenido"]:
                     raise CampaignError(422, "invalid_content")
                 new_id = self._store_artifact(
-                    conn, c, "content", chosen, draft.llm_run_id, snapshot, created_by=draft.created_by
+                    conn, c, "content", chosen, None, snapshot, created_by=actor.user_id
                 )  # fmt: skip
                 artifact = self._latest_artifact(conn, campaign_id, "content", "borrador")
                 self._insert_check(

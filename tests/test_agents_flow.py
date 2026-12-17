@@ -397,10 +397,10 @@ def test_provider_status_and_settings_gate(call: Caller, world: Cast, seeder: Se
     assert sneaky.status_code == 422
 
 
-def test_approver_can_approve_only_some_pieces_and_keeps_the_authorship(
+def test_editor_can_keep_only_some_pieces_and_a_different_approver_approves(
     call: Caller, world: Cast
 ) -> None:
-    """Fase 15f: aprobación pieza por pieza; solo quita piezas, no cambia texto ni autoría."""
+    """Fase 15f: elegir piezas solo quita piezas; la versión queda a nombre de quien elige y la aprueba otra persona."""
     d = blocked_campaign(call, world.t1)
     content = latest(artifacts(call, "editor1", world.t1, d["id"]), "content")
     fixed = corrected(content["body"], content["latest_check"]["findings"])
@@ -418,14 +418,14 @@ def test_approver_can_approve_only_some_pieces_and_keeps_the_authorship(
             json={"expected_version": ok["row_version"], "piece_ids": ids},
         )
 
-    assert select("editor1", [keep]).status_code == 403  # solo quien aprueba
-    assert select("approver1", ["no-existe"]).status_code == 422
-    r = select("approver1", [keep])
+    assert select("viewer1", [keep]).status_code == 403  # solo quien puede editar
+    assert select("editor1", ["no-existe"]).status_code == 422
+    r = select("editor1", [keep])
     assert r.status_code == 200, r.text
     draft = latest(r.json()["artifacts"], "content")
     assert [p["id"] for p in draft["body"]["pieces"]] == [keep]
     assert len(draft["body"]["calendar"]) == 1  # el calendario se recalcula
-    assert draft["created_by"] == str(world.users["editor2"])  # la autoría no pasa a quien elige
+    assert draft["created_by"] == str(world.users["editor1"])  # queda a nombre de quien elige
     assert draft["latest_check"]["result"] == "PASA"
     done = cmd(call, "approver1", world.t1, d["id"], "APPROVE_CONTENT", ok["row_version"])
     assert done.status_code == 200 and done.json()["campaign"]["state"] == "CONTENIDO_APROBADO"
