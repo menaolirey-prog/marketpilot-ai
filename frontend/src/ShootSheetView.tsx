@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import type { ShootSheet } from "./api";
+import type { ShootSheet, ShootTake } from "./api";
+
+export type PromptTake = ShootTake & { label?: string };
 
 const ROLE_LABEL: Record<string, string> = { gancho: "Gancho", desarrollo: "Desarrollo", cierre: "Llamada a la acción" };
 
@@ -29,16 +31,16 @@ export function ShootSheetView({ sheet }: { sheet: ShootSheet }) {
       <div className="row">
         <button type="button" className="btn" onClick={() => setPrompting(true)}>Abrir teleprompter</button>
       </div>
-      {prompting ? <Teleprompter sheet={sheet} onClose={() => setPrompting(false)} /> : null}
+      {prompting ? <Teleprompter takes={sheet.takes} onClose={() => setPrompting(false)} /> : null}
     </details>
   );
 }
 
 /** Pantalla completa para grabar con el celular: el texto de la toma en grande y un botón para pasar a la siguiente. */
-function Teleprompter({ sheet, onClose }: { sheet: ShootSheet; onClose: () => void }) {
+export function Teleprompter({ takes, onClose }: { takes: PromptTake[]; onClose: () => void }) {
   const [index, setIndex] = useState(0);
-  const last = sheet.takes.length - 1;
-  const take = sheet.takes[index]!;
+  const last = takes.length - 1;
+  const take = takes[index]!;
   const next = () => setIndex((i) => Math.min(last, i + 1));
   const prev = () => setIndex((i) => Math.max(0, i - 1));
 
@@ -64,7 +66,7 @@ function Teleprompter({ sheet, onClose }: { sheet: ShootSheet; onClose: () => vo
     <div role="dialog" aria-modal="true" aria-label="Teleprompter" className="teleprompter"
       style={{ position: "fixed", inset: 0, zIndex: 1000, background: "#000", color: "#fff", display: "flex", flexDirection: "column", padding: "1rem", gap: "1rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <span>Toma {take.n} de {sheet.takes.length} · {ROLE_LABEL[take.role] ?? take.role} · {take.seconds} s</span>
+        <span>{take.label ? `${take.label} · ` : ""}Toma {take.n} · {index + 1} de {takes.length} · {ROLE_LABEL[take.role] ?? take.role} · {take.seconds} s</span>
         <button type="button" className="btn" onClick={onClose}>Cerrar</button>
       </div>
       <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", fontSize: "clamp(1.8rem, 7vw, 3.4rem)", lineHeight: 1.25, fontWeight: 600 }} aria-live="polite">

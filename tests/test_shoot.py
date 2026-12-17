@@ -57,3 +57,42 @@ def test_the_sheet_changes_with_the_script_and_adds_no_commercial_claims() -> No
     # Todo lo que la hoja dice al público (dicho, pantalla, portada, texto de la publicación) ya está en la pieza verificada.
     assert verify(bundle, CTX.facts).passed
     assert shoot.build(piece.model_copy(update={"script": []})) is None
+
+
+def test_weekly_plan_has_five_to_seven_distinct_verified_reels() -> None:
+    from marketpilot.agents import weekly
+
+    offer = next(f for f in CTX.facts if f.kind in ("product", "service"))
+    for tone in ("", "Profesional, trato de usted"):
+        for count in (3, 5, 6, 7, 12):  # fuera de 5 a 7 se ajusta
+            items = weekly.pieces(
+                title=offer.title, tone=tone, ref=offer.version_id, first="pov", count=count
+            )
+            assert len(items) == max(5, min(7, count))
+            assert items[0].reel_template == "pov" and len({p.reel_template for p in items}) == len(
+                items
+            )
+            assert len({p.script[0].say for p in items}) == len(items)  # ganchos distintos
+            assert verify(weekly.bundle(items), CTX.facts).passed
+            sheets = weekly.sheets(items)
+            assert len(sheets) == len(items) and all(
+                s["best_day"].startswith("Semana 1,") for s in sheets
+            )
+            assert [s["best_day"] for s in sheets] == sorted(
+                (s["best_day"] for s in sheets),
+                key=lambda d: ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado").index(
+                    d.split(", ")[1]
+                ),
+            )
+
+
+def test_weekly_plan_texts_never_trip_the_claims_verifier_in_any_template() -> None:
+    from marketpilot.agents import reel, weekly
+
+    offer = next(f for f in CTX.facts if f.kind in ("product", "service"))
+    for template in reel.TEMPLATE_IDS:
+        items = weekly.pieces(
+            title=offer.title, tone="", ref=offer.version_id, first=template, count=7
+        )
+        assert items[0].reel_template == template
+        assert verify(weekly.bundle(items), CTX.facts).passed, template

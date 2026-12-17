@@ -173,6 +173,15 @@ def _chosen_hook(ctx: AgentContext) -> str | None:
     return None
 
 
+def _chosen_angle(ctx: AgentContext) -> dict[str, Any] | None:
+    plan = ctx.strategy if isinstance(ctx.strategy, dict) else {}
+    angles, chosen = plan.get("angles"), plan.get("chosen_angle")
+    if isinstance(angles, list) and isinstance(chosen, int) and 0 <= chosen < len(angles):
+        angle = angles[chosen]
+        return angle if isinstance(angle, dict) else None
+    return None
+
+
 def _package_extras(
     ctx: AgentContext, main: KbFact | None, hook: str | None
 ) -> list[dict[str, Any]]:
@@ -186,11 +195,14 @@ def _package_extras(
     out: list[dict[str, Any]] = []
     if "instagram" in channels:
         opening = hook or f"¿Qué conviene saber antes de elegir {title}?"
+        # Reaprovechar una idea no es repetir el texto: el carrusel abre con el nombre del ángulo elegido, y el gancho (la pregunta) queda para la publicación principal.
+        angle = _chosen_angle(ctx)
+        cover = f"{angle['name']}: {title}"[:70] if angle else opening[:70]
         detail = (
             main.description if main and len(main.description) <= 140 else f"Qué ofrece {title}."
         )
         slides = [
-            ("gancho", opening, "Un recorrido breve, lámina por lámina."),
+            ("gancho", cover, "Un recorrido breve, lámina por lámina."),
             ("problema", "Elegir sin comparar cuesta tiempo", f"Decidir sobre {title} sin información clara deja dudas."),
             ("posibilidades", "Qué incluye", detail),
             ("evaluacion", "Cómo evaluarlo", "Compare contenido, formato y acompañamiento antes de decidir."),

@@ -448,3 +448,24 @@ def test_reel_hook_options_are_readable_by_anyone_in_the_team_and_ranked(
         call("GET", f"/v1/campaigns/{uuid.uuid4()}/reel-hooks", "viewer1", world.t1).status_code
         == 404
     )
+
+
+def test_weekly_plan_gives_five_to_seven_reel_sheets_and_rejects_other_counts(
+    call: Caller, world: Cast
+) -> None:
+    """Fase 16f: plan semanal de hojas de rodaje, solo lectura y sin guardar nada."""
+    c = in_review(call, world.t1)
+    for who in ("viewer1", "editor1"):
+        r = call("GET", f"/v1/campaigns/{c['id']}/weekly-plan?count=6", who, world.t1)
+        assert r.status_code == 200, r.text
+        sheets = r.json()["sheets"]
+        assert r.json()["draft"] is True and len(sheets) == 6
+        assert all(len(s["takes"]) >= 6 and s["best_day"] for s in sheets)
+    assert (
+        call("GET", f"/v1/campaigns/{c['id']}/weekly-plan?count=4", "editor1", world.t1).status_code
+        == 422
+    )
+    assert (
+        call("GET", f"/v1/campaigns/{uuid.uuid4()}/weekly-plan", "editor1", world.t1).status_code
+        == 404
+    )

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import Connection, text
 
-from marketpilot.agents import critic, editorial, reel, shoot
+from marketpilot.agents import critic, editorial, reel, shoot, weekly
 from marketpilot.agents.context import load_facts
 from marketpilot.agents.schemas import ContentBundle
 from marketpilot.api.common import audit, engine_of, fail
@@ -30,6 +30,7 @@ from marketpilot.campaigns.service import (
     StrategyBlocked,
 )
 from marketpilot.campaigns.versions import ContentVersions, active_content
+from marketpilot.claims.verifier import verify
 from marketpilot.db.tenancy import tenant_transaction
 
 router = APIRouter(prefix="/v1/campaigns")
@@ -711,6 +712,56 @@ def reel_hooks(campaign_id: uuid.UUID, request: Request, access: Reader) -> dict
     return {
         "treatment": "usted" if reel.uses_usted(tone) else "tu",
         "options": critic.reel_hook_options(offer.title if offer else str(row.name), tone),
+    }
+
+
+@router.get("/{campaign_id}/weekly-plan")
+def weekly_plan(
+    campaign_id: uuid.UUID, request: Request, access: Reader, count: int = 5
+) -> dict[str, Any]:
+    """Fase 16f: de 5 a 7 hojas de rodaje para la semana, a partir de la campaña activa. BORRADORES sin
+    aprobar: se calculan con las plantillas de reel, la oferta aprobada y el trato del perfil, y pasan por
+    el verificador de afirmaciones antes de mostrarse. No se guarda ni se publica nada."""
+    if not weekly.MIN_REELS <= count <= weekly.MAX_REELS:
+        raise fail(422, "validation")
+    with tenant_transaction(engine_of(request), access.tenant_id, access.actor) as conn:
+        if (
+            conn.execute(text("SELECT 1 FROM campaigns WHERE id = :c"), {"c": campaign_id}).first()
+            is None
+        ):
+            raise fail(404, "campaign_not_found")
+        snapshot = conn.execute(
+            text(
+                "SELECT COALESCE(max(snapshot_no), 0) FROM campaign_kb_refs WHERE campaign_id = :c"
+            ),
+            {"c": campaign_id},
+        ).scalar_one()
+        facts = load_facts(conn, campaign_id, int(snapshot))
+        plan = conn.execute(
+            text(
+                "SELECT body FROM campaign_artifacts WHERE campaign_id = :c AND kind = 'strategy' "
+                "AND status <> 'reemplazado' ORDER BY (status = 'aprobado') DESC, version_no DESC LIMIT 1"
+            ),
+            {"c": campaign_id},
+        ).scalar_one_or_none()
+    offer = next((f for f in facts if f.kind in ("product", "service")), None)
+    if offer is None:
+        raise fail(409, "offer_required")
+    profile = next((f for f in facts if f.kind == "business_profile"), None)
+    tone = profile.tone if profile else ""
+    body = plan if isinstance(plan, dict) else {}
+    first = reel.template_for(body.get("reel_template"), body.get("chosen_angle"))
+    items = weekly.pieces(
+        title=offer.title, tone=tone, ref=offer.version_id, first=first, count=count
+    )
+    blocked = {f.piece_id for f in verify(weekly.bundle(items), facts).findings}
+    items = [p for p in items if p.id not in blocked]
+    if not items:
+        raise fail(409, "plan_not_verifiable")
+    return {
+        "treatment": "usted" if reel.uses_usted(tone) else "tu",
+        "draft": True,
+        "sheets": weekly.sheets(items),
     }
 
 
