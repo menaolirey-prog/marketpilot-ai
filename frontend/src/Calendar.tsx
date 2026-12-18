@@ -3,10 +3,11 @@ import { describeError, publications, socialApi, type CalendarData, type Publica
 import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
 import { useSession } from "./session";
+import { PageHeader } from "./ui";
 
 const CHANNEL: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn" };
 const KIND_FOR: Record<string, SocialConnection["kind"][]> = { instagram: ["instagram"], facebook: ["facebook_page"], linkedin: ["linkedin_member", "linkedin_organization"] };
-const MODE: Record<Publication["mode"], [string, string]> = { DEMO: ["DEMO", "state-demo"], SIMULADOR: ["SIMULADOR", "state-programada"], REAL: ["REAL", "state-vencida"] };
+const MODE: Record<Publication["mode"], [string, string]> = { DEMO: ["Demostración", "state-demo"], SIMULADOR: ["Simulador", "state-programada"], REAL: ["Publicación real", "state-vencida"] };
 const FORMAT: Record<string, string> = {
   post_cuadrado: "Post cuadrado", post_vertical: "Post vertical", anuncio_horizontal: "Anuncio horizontal", carrusel: "Carrusel",
 };
@@ -20,7 +21,7 @@ const STATUS: Record<Publication["status"], [string, string]> = {
 };
 const EVENT: Record<string, string> = {
   programada: "Programada", reprogramada: "Reprogramada", cancelada: "Cancelada", reintento: "Reintento",
-  publicada: "Publicada en DEMO", fallida: "Fallida",
+  publicada: "Publicada en demostración", fallida: "Fallida",
 };
 const REASON: Record<string, string> = {
   content_not_approved: "el contenido ya no está aprobado",
@@ -105,7 +106,7 @@ function Row({ item, canWrite, canConfirm, busy, onCancel, onReschedule, onConfi
           {events.map((e) => (
             <li key={e.id}>
               <strong>{EVENT[e.event] ?? e.event}</strong>
-              <span className="muted"> · {when(e.at)} · {e.actor_user_id ? `usuario ${e.actor_user_id.slice(0, 8)}` : "sistema"}</span>
+              <span className="muted"> · {when(e.at)} · {e.actor_user_id ? "una persona del equipo" : "automático"}</span>
               {e.event === "fallida" || e.event === "reintento" ? <div className="small">{REASON[e.detail ?? ""] ?? e.detail}</div> : null}
             </li>
           ))}
@@ -188,19 +189,20 @@ export function CalendarView({ onNavigate }: { onNavigate: (view: "studio" | "ca
 
   return (
     <section aria-labelledby="cal-title">
-      <header className="page-head">
-        <div>
-          <h2 id="cal-title">Calendario editorial</h2>
-          <p className="muted">Solo piezas aprobadas y con contenido vigente. Se revisa de nuevo justo antes de publicar.</p>
-        </div>
-        {canPause ? (
-          <button type="button" className={`btn ${data.paused ? "btn-primary" : ""}`} disabled={busy}
-            onClick={() => void act(() => run((s) => publications.pause(s, !data.paused)), data.paused ? "Automatización reanudada." : "Automatización en pausa.")}>
-            {data.paused ? "Reanudar automatización" : "Pausar automatización"}
-          </button>
-        ) : null}
-      </header>
-      <p className="notice notice-info"><strong>DEMO</strong> no sale del servidor. <strong>SIMULADOR</strong> usa los adaptadores oficiales contra un simulador del contrato de Meta y LinkedIn: tampoco publica. {data.modes?.includes("REAL") ? <><strong>REAL</strong> publica en la cuenta conectada y requiere la confirmación de una segunda persona.</> : "La publicación real está desactivada."}</p>
+      <PageHeader
+        id="cal-title"
+        title="Calendario editorial"
+        description="Solo piezas aprobadas y con contenido vigente. Se revisa de nuevo justo antes de publicar."
+        actions={<>
+          {canPause ? (
+            <button type="button" className={`btn ${data.paused ? "btn-primary" : ""}`} disabled={busy}
+              onClick={() => void act(() => run((s) => publications.pause(s, !data.paused)), data.paused ? "Automatización reanudada." : "Automatización en pausa.")}>
+              {data.paused ? "Reanudar automatización" : "Pausar automatización"}
+            </button>
+          ) : null}
+        </>}
+      />
+      <p className="notice notice-info"><strong>Demostración</strong> no sale de MarketPilot. <strong>Simulador</strong> prueba la conexión oficial con Meta y LinkedIn sin publicar nada. {data.modes?.includes("REAL") ? <><strong>Publicación real</strong> publica en la cuenta conectada y requiere la confirmación de una segunda persona.</> : "La publicación real está desactivada."}</p>
       {data.paused ? <p className="notice notice-error" role="status">Automatización en pausa: no se ejecutará ninguna publicación de esta empresa.</p> : null}
       {!data.worker_running ? <p className="notice notice-error" role="status">La cola de publicaciones no está activa en este entorno.</p> : null}
       {error ? <p className="notice notice-error" role="alert">No se pudo actualizar: {describeError(error)}</p> : null}
@@ -234,7 +236,7 @@ export function CalendarView({ onNavigate }: { onNavigate: (view: "studio" | "ca
               </label>
               <label>Modo
                 <select value={mode} onChange={(e) => { setMode(e.target.value as "DEMO" | "SIMULADOR" | "REAL"); setConnection(""); }}>
-                  {(data.modes ?? ["DEMO"]).map((m) => <option key={m} value={m}>{m}</option>)}
+                  {(data.modes ?? ["DEMO"]).map((m) => <option key={m} value={m}>{MODE[m][0]}</option>)}
                 </select>
               </label>
               {reelsHere.length ? (
@@ -254,7 +256,7 @@ export function CalendarView({ onNavigate }: { onNavigate: (view: "studio" | "ca
               ) : null}
               <label>Fecha y hora<input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
             </div>
-            <button type="submit" className="btn btn-primary" disabled={busy || !chosen || (mode !== "DEMO" && !usable.length)}>Programar en {mode}</button>
+            <button type="submit" className="btn btn-primary" disabled={busy || !chosen || (mode !== "DEMO" && !usable.length)}>Programar ({MODE[mode][0].toLowerCase()})</button>
           </form>
         )
       ) : null}

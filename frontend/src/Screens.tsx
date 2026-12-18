@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, api, describeError, type Member, type Workspace } from "./api";
 import { Loading, PERMISSION_LABEL, ROLE_LABEL, RoleBadge, StateMessage } from "./components";
 import { useSession } from "./session";
+import { PageHeader } from "./ui";
 
 // ------------------------------------------------------------------ selección de empresa
 export function TenantPicker() {
@@ -57,15 +58,14 @@ export function WorkspaceView({ onOpenMembers }: { onOpenMembers: () => void }) 
   const canManage = data.permissions.includes("members_manage");
   return (
     <section aria-labelledby="ws-title">
-      <header className="page-head">
-        <div>
-          <h2 id="ws-title">Configuración</h2>
-          <p className="muted">
-            {data.name} · {data.slug} {data.is_demo ? <span className="badge badge-muted">Demostración</span> : null}
-          </p>
-        </div>
-        <RoleBadge role={data.role} />
-      </header>
+      <PageHeader
+        id="ws-title"
+        title="Configuración"
+        description={<>{data.name} · {data.slug} {data.is_demo ? <span className="badge badge-muted">Demostración</span> : null}</>}
+        actions={<>
+          <RoleBadge role={data.role} />
+        </>}
+      />
       <div className="grid">
         <article className="panel">
           <h3>Tu acceso</h3>
@@ -129,12 +129,7 @@ export function MembersView() {
   if (!members) return <Loading label="Cargando miembros…" />;
   return (
     <section aria-labelledby="mem-title">
-      <header className="page-head">
-        <div>
-          <h2 id="mem-title">Equipo</h2>
-          <p className="muted">{members.length} {members.length === 1 ? "persona" : "personas"} con acceso a {tenant?.name}.</p>
-        </div>
-      </header>
+      <PageHeader id="mem-title" title="Equipo" description={<>{members.length} {members.length === 1 ? "persona" : "personas"} con acceso a {tenant?.name}.</>} />
       {notice ? (
         <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
           {notice.text}

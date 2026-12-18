@@ -5,6 +5,7 @@ import { Loading } from "./components";
 import { CrmImport } from "./CrmImport";
 import { QuotesPanel } from "./Quotes";
 import { useSession } from "./session";
+import { PageHeader } from "./ui";
 
 const STAGE: Record<string, string> = {
   nuevo: "Nuevo", calificado: "Calificado", propuesta: "Propuesta", negociacion: "Negociación", ganado: "Ganado", perdido: "Perdido",
@@ -60,12 +61,7 @@ export function CrmView() {
   if (!data) return error ? <p className="notice notice-error" role="alert">{error}</p> : <Loading />;
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h2>CRM</h2>
-          <p className="muted">Embudo comercial con historial. La puntuación muestra de dónde sale cada punto; el siguiente paso es una sugerencia y nunca contacta a nadie.</p>
-        </div>
-      </div>
+      <PageHeader title="CRM" description="Embudo comercial con historial. La puntuación muestra de dónde sale cada punto; el siguiente paso es una sugerencia y nunca contacta a nadie." />
       {error ? <p className="notice notice-error" role="alert">{error}</p> : null}
       {note ? <p className="notice notice-info" role="status">{note}</p> : null}
       <div className="crm-board">

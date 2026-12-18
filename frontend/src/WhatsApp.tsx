@@ -5,6 +5,7 @@ import { Loading } from "./components";
 import { useSession } from "./session";
 import { FreeSlots } from "./FreeSlots";
 import type { View } from "./views";
+import { PageHeader } from "./ui";
 
 const INTENT: Record<string, string> = { precio: "Precio", compra: "Quiere comprar", reunion: "Pide reunión", informacion: "Información", objecion: "Objeción", queja: "Queja" };
 const when = (iso: string) => new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
@@ -60,12 +61,7 @@ export function WhatsAppView({ onNavigate }: { onNavigate: (v: View) => void }) 
   if (!state) return error ? <p className="notice notice-error" role="alert">{error}</p> : <Loading />;
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h2>WhatsApp Business</h2>
-          <p className="muted">Bandeja de la API oficial de WhatsApp Cloud. Las respuestas son borradores para una persona: el envío está deshabilitado.</p>
-        </div>
-      </div>
+      <PageHeader title="WhatsApp Business" description="Bandeja de la API oficial de WhatsApp Cloud. Las respuestas son borradores para una persona: el envío está deshabilitado." />
       {error ? <p className="notice notice-error" role="alert">{error}</p> : null}
       {note ? <p className="notice notice-info" role="status">{note}</p> : null}
       <section className="panel">

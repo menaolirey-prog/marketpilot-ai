@@ -63,21 +63,20 @@ export function Teleprompter({ takes, onClose }: { takes: PromptTake[]; onClose:
   }, []);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Teleprompter" className="teleprompter"
-      style={{ position: "fixed", inset: 0, zIndex: 1000, background: "#000", color: "#fff", display: "flex", flexDirection: "column", padding: "1rem", gap: "1rem" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+    <div role="dialog" aria-modal="true" aria-label="Teleprompter" className="teleprompter prompter">
+      <div className="prompter-top">
         <span>{take.label ? `${take.label} · ` : ""}Toma {take.n} · {index + 1} de {takes.length} · {ROLE_LABEL[take.role] ?? take.role} · {take.seconds} s</span>
         <button type="button" className="btn" onClick={onClose}>Cerrar</button>
       </div>
-      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", fontSize: "clamp(1.8rem, 7vw, 3.4rem)", lineHeight: 1.25, fontWeight: 600 }} aria-live="polite">
+      <div className="prompter-text" aria-live="polite">
         {take.say}
       </div>
-      <div style={{ textAlign: "center", opacity: 0.8, fontSize: "1rem" }}>
+      <div className="prompter-note">
         {take.framing}. {take.look_at}. En pantalla: «{take.on_screen}»
       </div>
-      <div style={{ display: "flex", gap: "1rem" }}>
-        <button type="button" className="btn" style={{ flex: 1, minHeight: "4rem", fontSize: "1.2rem" }} onClick={prev} disabled={index === 0}>Anterior</button>
-        <button type="button" className="btn" style={{ flex: 2, minHeight: "4rem", fontSize: "1.2rem" }} onClick={next} disabled={index === last}>
+      <div className="prompter-nav">
+        <button type="button" className="btn" onClick={prev} disabled={index === 0}>Anterior</button>
+        <button type="button" className="btn" onClick={next} disabled={index === last}>
           {index === last ? "Última toma" : "Siguiente toma"}
         </button>
       </div>

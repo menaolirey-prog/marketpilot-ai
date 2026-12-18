@@ -1,3 +1,4 @@
+import { PageHeader } from "./ui";
 // Agenda interna: citas y seguimientos del CRM. No crea nada en calendarios externos;
 // el archivo .ics es para que cada persona lo importe en su propio calendario si quiere.
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -96,12 +97,7 @@ export function AgendaView() {
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h2>Agenda</h2>
-          <p className="muted">Citas y seguimientos de los próximos 30 días (y la última semana). Es interna: no se crean reuniones en calendarios externos ni se avisa al cliente.</p>
-        </div>
-      </div>
+      <PageHeader title="Agenda" description="Citas y seguimientos de los próximos 30 días (y la última semana). Es interna: no se crean reuniones en calendarios externos ni se avisa al cliente." />
       {error ? <p className="notice notice-error" role="alert">{error}</p> : null}
       {note ? <p className="notice notice-info" role="status">{note}</p> : null}
       {byDay.size === 0 ? <p className="muted">Sin citas ni seguimientos en este periodo.</p> : null}

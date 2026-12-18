@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { analytics, describeError, type CommercialBoard, type MoneySide, type Ratio } from "./api";
 import { Loading } from "./components";
+import { Meter, PageHeader, StatCard, StatRow } from "./ui";
 import { useSession } from "./session";
 
 const STAGE: Record<string, string> = { nuevo: "Nuevo", calificado: "Calificado", propuesta: "Propuesta", negociacion: "Negociación", ganado: "Ganado" };
@@ -58,20 +59,18 @@ export function AnalyticsView() {
   const top = Math.max(1, f.alcanzaron.nuevo ?? 0);
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h2>Analítica comercial</h2>
-          <p className="muted">Cifras contadas a partir de los registros. No hay pronósticos: una conversión es una proporción de casos reales, y con menos de {data.muestra_minima} casos se marca como muestra pequeña.</p>
-        </div>
-        <div className="row">
+      <PageHeader
+        title="Analítica comercial"
+        description={<>Cifras contadas a partir de los registros. No hay pronósticos: una conversión es una proporción de casos reales, y con menos de {data.muestra_minima} casos se marca como muestra pequeña.</>}
+        actions={<>
           <label className="small">Periodo
             <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
               <option value={30}>30 días</option><option value={90}>90 días</option><option value={365}>12 meses</option>
             </select>
           </label>
           <button type="button" className="btn" onClick={() => void download()}>Exportar oportunidades (CSV)</button>
-        </div>
-      </div>
+        </>}
+      />
       {error ? <p className="notice notice-error" role="alert">{error}</p> : null}
 
       <div className="segmented" role="group" aria-label="Origen de los datos">
@@ -83,14 +82,14 @@ export function AnalyticsView() {
       </div>
       <p className={`notice ${side === "observado" ? "notice-info" : "notice-warn"}`}>{data.leyenda[side]}</p>
 
-      <div className="kpis">
-        <div className="panel kpi"><span className="muted small">Contactos nuevos</span><strong>{leads.total}</strong></div>
-        <div className="panel kpi"><span className="muted small">Oportunidades abiertas</span><strong>{f.abiertas}</strong></div>
-        <div className="panel kpi"><span className="muted small">Valor abierto (sin ponderar)</span><strong>{money(m.abierto)}</strong>{m.sin_valor ? <span className="muted small">{m.sin_valor} sin valor registrado</span> : null}</div>
-        <div className="panel kpi"><span className="muted small">Ganado</span><strong>{money(m.ganado)}</strong></div>
-        <div className="panel kpi"><span className="muted small">Tasa de cierre</span><strong>{pct(f.tasa_cierre)}</strong><RatioNote r={f.tasa_cierre} /></div>
-        <div className="panel kpi"><span className="muted small">Seguimientos vencidos</span><strong>{fu.vencidos}</strong><span className="muted small">{fu.pendientes} pendientes</span></div>
-      </div>
+      <StatRow label="Cifras del periodo">
+        <StatCard value={leads.total} label="Contactos nuevos" />
+        <StatCard value={f.abiertas} label="Oportunidades abiertas" />
+        <StatCard value={money(m.abierto)} label="Valor abierto (sin ponderar)" hint={m.sin_valor ? `${m.sin_valor} sin valor registrado` : undefined} />
+        <StatCard value={money(m.ganado)} label="Ganado" />
+        <StatCard value={pct(f.tasa_cierre)} label="Tasa de cierre" hint={<RatioNote r={f.tasa_cierre} />} />
+        <StatCard value={fu.vencidos} label="Seguimientos vencidos" hint={`${fu.pendientes} pendientes`} tone={fu.vencidos > 0 ? "attention" : undefined} />
+      </StatRow>
 
       <div className="analytics-grid">
         <section className="panel">
@@ -100,7 +99,7 @@ export function AnalyticsView() {
             {Object.entries(f.alcanzaron).map(([stage, n], i) => (
               <li key={stage}>
                 <span className="funnel-label">{STAGE[stage]}</span>
-                <span className="funnel-bar" style={{ width: `${Math.max(2, (100 * n) / top)}%` }} />
+                <Meter value={Math.max(top * 0.02, n)} max={top} />
                 <span className="funnel-n">{n}</span>
                 {i > 0 ? <span className="muted small funnel-conv">{pct(f.conversion[i - 1]!)} desde {STAGE[f.conversion[i - 1]!.de]?.toLowerCase()}</span> : null}
               </li>
@@ -145,10 +144,10 @@ export function AnalyticsView() {
 
       <section className="panel">
         <h3>Campañas</h3>
-        <p className="muted small">Producción y oportunidades observadas por campaña. Las publicaciones en DEMO o en el simulador no salen a ninguna red; alcance e interacciones no están disponibles hasta conectar las cuentas.</p>
+        <p className="muted small">Producción y oportunidades observadas por campaña. Las publicaciones de demostración o del simulador no salen a ninguna red; alcance e interacciones no están disponibles hasta conectar las cuentas.</p>
         <div className="table-wrap">
           <table className="table small">
-            <thead><tr><th>Campaña</th><th>Estado</th><th className="num">Piezas aprobadas</th><th className="num">Reels aprobados</th><th className="num">Publicadas (DEMO o simulador)</th><th className="num">Publicadas (reales)</th><th className="num">Contactos</th><th className="num">Oportunidades</th><th>Valor ganado</th><th>Alcance</th></tr></thead>
+            <thead><tr><th>Campaña</th><th>Estado</th><th className="num">Piezas aprobadas</th><th className="num">Reels aprobados</th><th className="num">Publicadas (demostración o simulador)</th><th className="num">Publicadas (reales)</th><th className="num">Contactos</th><th className="num">Oportunidades</th><th>Valor ganado</th><th>Alcance</th></tr></thead>
             <tbody>
               {data.campanas.map((c) => (
                 <tr key={c.id}>

@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-
 export const ROLE_LABEL: Record<string, string> = {
   owner: "Propietario",
   admin: "Administrador",
@@ -23,27 +21,8 @@ export function RoleBadge({ role }: { role: string }) {
   return <span className={`badge badge-${role}`}>{ROLE_LABEL[role] ?? role}</span>;
 }
 
-type Tone = "info" | "warning" | "danger";
-
-export function StateMessage({
-  title,
-  children,
-  tone = "info",
-  action,
-}: {
-  title: string;
-  children?: ReactNode;
-  tone?: Tone;
-  action?: ReactNode;
-}) {
-  return (
-    <section className={`state state-${tone}`} role={tone === "danger" ? "alert" : "status"}>
-      <h2>{title}</h2>
-      {children ? <p>{children}</p> : null}
-      {action ? <div className="state-action">{action}</div> : null}
-    </section>
-  );
-}
+/** Compatibilidad: las pantallas antiguas usan StateMessage; es el mismo EmptyState de ui/. */
+export { EmptyState as StateMessage } from "./ui";
 
 export function Loading({ label = "Cargando…" }: { label?: string }) {
   return (

@@ -4,6 +4,7 @@ import { describeError, trends, type Opportunity, type TrendFeed } from "./api";
 import { Loading } from "./components";
 import { useSession } from "./session";
 import type { View } from "./views";
+import { PageHeader } from "./ui";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("es", { dateStyle: "medium" });
 
@@ -56,17 +57,17 @@ export function TrendsView({ onNavigate }: { onNavigate: (v: View) => void }) {
   if (!feeds) return error ? <p className="notice notice-error" role="alert">{error}</p> : <Loading />;
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h2>Tendencias</h2>
-          <p className="muted">Lectura real de fuentes públicas. Los hechos son las noticias; la lectura comercial es una hipótesis que decides tú. Se miden dos cosas por separado: la relevancia sale solo de la información autorizada de la empresa (qué ofrece), y la corroboración cuenta cuántos sitios distintos hablan del tema. Que muchos sitios lo mencionen no lo vuelve relevante. El orden sigue la relevancia.</p>
-        </div>
-        {canWrite ? (
-          <button type="button" className="btn btn-primary" disabled={!!busy || feeds.length === 0} onClick={() => void act("refresh", refresh)}>
-            {busy === "refresh" ? "Consultando…" : "Investigar ahora"}
-          </button>
-        ) : null}
-      </div>
+      <PageHeader
+        title="Tendencias"
+        description="Lectura real de fuentes públicas. Los hechos son las noticias; la lectura comercial es una hipótesis que decides tú. Se miden dos cosas por separado: la relevancia sale solo de la información autorizada de la empresa (qué ofrece), y la corroboración cuenta cuántos sitios distintos hablan del tema. Que muchos sitios lo mencionen no lo vuelve relevante. El orden sigue la relevancia."
+        actions={<>
+          {canWrite ? (
+            <button type="button" className="btn btn-primary" disabled={!!busy || feeds.length === 0} onClick={() => void act("refresh", refresh)}>
+              {busy === "refresh" ? "Consultando…" : "Investigar ahora"}
+            </button>
+          ) : null}
+        </>}
+      />
       {error ? <p className="notice notice-error" role="alert">{error}</p> : null}
       {note ? <p className="notice notice-info" role="status">{note}</p> : null}
       {found.length === 0 ? <p className="muted">Todavía no hay oportunidades relacionadas con la información autorizada de la empresa.</p> : null}

@@ -2,7 +2,7 @@ import type { ArtDirection, PhotoSuggestion } from "./api";
 import { Compare } from "./Compare";
 import { ReelJobs } from "./ReelJobs";
 import { ReelVoice, type ReelAudio } from "./ReelVoice";
-import { shortId, VisualLibrary } from "./Library";
+import { VisualLibrary } from "./Library";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   campaigns,
@@ -17,6 +17,7 @@ import {
   type Reel,
 } from "./api";
 import { Loading } from "./components";
+import { MediaGrid, PageHeader, Swatch, Tabs } from "./ui";
 import { AiImages } from "./AiImages";
 import { useSession } from "./session";
 
@@ -26,7 +27,6 @@ const FORMATS: [string, string][] = [
   ["anuncio_horizontal", "Anuncio horizontal (1200×628)"],
   ["carrusel", "Carrusel (5 láminas)"],
 ];
-const SHAPES: Record<string, [number, number]> = { post_cuadrado: [56, 56], post_vertical: [52, 65], anuncio_horizontal: [72, 38], carrusel: [56, 56] };
 const TEMPLATES: [string, string, string][] = [
   ["direccion", "Dirección de arte (automática)", "mini-editorial"],
   ["campana", "Campaña con imagen", "mini-comercial"],
@@ -275,12 +275,7 @@ export function StudioView() {
 
   return (
     <section className="studio" aria-labelledby="studio-title">
-      <header className="page-head">
-        <div>
-          <h2 id="studio-title">Estudio creativo</h2>
-          <p className="muted">Piezas y reels creados solo con contenido aprobado. Nada se publica automáticamente.</p>
-        </div>
-      </header>
+      <PageHeader id="studio-title" title="Estudio creativo" description="Piezas y reels creados solo con contenido aprobado. Nada se publica automáticamente." />
 
       <div aria-live="polite">
         {busy === "png" ? <p className="notice notice-info">Generando imágenes…</p> : null}
@@ -288,11 +283,7 @@ export function StudioView() {
         {notice ? <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.text}</p> : null}
       </div>
 
-      <nav className="tabs" aria-label="Estudio">
-        {([["piezas", "Diseño y galería"], ["marca", "Kit de marca"], ["fotos", "Fotografías"]] as const).map(([key, label]) => (
-          <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)}>{label}</button>
-        ))}
-      </nav>
+      <Tabs label="Estudio" value={tab} onChange={setTab} items={[["piezas", "Diseño y galería"], ["marca", "Kit de marca"], ["fotos", "Fotografías"]]} />
 
       {tab === "marca" ? <article className="panel">
         <h3>Kit de marca</h3>
@@ -301,8 +292,8 @@ export function StudioView() {
         <ul className="list">
           {kits?.filter((k) => k.status !== "reemplazado").map((k) => (
             <li key={k.id}>
-              <span className="swatch" style={{ background: k.background }} /> <span className="swatch" style={{ background: k.text_color }} />{" "}
-              <span className="swatch" style={{ background: k.accent }} /> <strong>{k.brand_name}</strong> · v{k.version_no} · {k.font}
+              <Swatch color={k.background} label="Fondo" /> <Swatch color={k.text_color} label="Texto" />{" "}
+              <Swatch color={k.accent} label="Acento" /> <strong>{k.brand_name}</strong> · v{k.version_no} · {k.font}
               {k.has_logo ? " · con logotipo" : ""} <StatusBadge status={k.status} />{" "}
               {k.status === "borrador" && canApprove && !mine(k.created_by) ? (
                 <button type="button" className="btn" disabled={!!busy} onClick={() => void act("kit", (s) => creative.approveKit(s, k.id), "Kit aprobado.")}>
@@ -390,7 +381,7 @@ export function StudioView() {
               <label key={p.id} className="check">
                 <input type="checkbox" checked={extras.includes(p.id)} disabled={!extras.includes(p.id) && extras.length >= 4}
                   onChange={(e) => setExtras(e.target.checked ? [...extras, p.id] : extras.filter((x) => x !== p.id))} />
-                #{shortId(p.id)} {p.title}
+                {p.title}
               </label>
             ))}
           </fieldset>
@@ -400,7 +391,7 @@ export function StudioView() {
             <button type="button" className="btn small" disabled={!!busy} onClick={() => void suggest()}>Sugerir fotografías</button>
             {suggested ? (suggested.length ? (
               <ul className="plain">{suggested.map((x) => (
-                <li key={x.id}><button type="button" className="btn small" onClick={() => setPhotoId(x.id)}>Usar #{shortId(x.id)}</button> {photos.find((p) => p.id === x.id)?.title} · coincide en: {x.shared_words.join(", ")}{x.already_used ? " · ya es principal en otra pieza" : ""}</li>
+                <li key={x.id}><button type="button" className="btn small" onClick={() => setPhotoId(x.id)}>Usar esta foto</button> {photos.find((p) => p.id === x.id)?.title} · coincide en: {x.shared_words.join(", ")}{x.already_used ? " · ya es principal en otra pieza" : ""}</li>
               ))}</ul>
             ) : <p className="muted">Ninguna foto aprobada comparte temas con el texto. Añade temas al importarlas o elige una a mano.</p>) : null}
           </div>
@@ -411,7 +402,7 @@ export function StudioView() {
             {FORMATS.map(([key, label]) => (
               <label key={key} className="option">
                 <input type="radio" name="formato" value={key} checked={format === key} onChange={() => setFormat(key)} />
-                <span className="shape-box" aria-hidden="true"><span className="shape" style={{ width: SHAPES[key]?.[0], height: SHAPES[key]?.[1] }} /></span>
+                <span className="shape-box" aria-hidden="true"><span className={`shape shape-${key}`} /></span>
                 <span>{label}</span>
               </label>
             ))}
@@ -497,7 +488,7 @@ export function StudioView() {
             return (
               <section key={first.render_id} className="render-group" aria-label={formatLabel(first.format)}>
                 <h4>{formatLabel(first.format)} · {first.piece_ref} · {TEMPLATES.find(([k]) => k === first.template)?.[1] ?? OLD_TEMPLATES[first.template] ?? first.template} <StatusBadge status={first.status} /></h4>
-                <div className="gallery">
+                <MediaGrid size="lg">
                   {group.map((p) => (
                     <figure key={p.id}>
                       <PieceImage piece={p} />
@@ -506,7 +497,7 @@ export function StudioView() {
                       </button>
                     </figure>
                   ))}
-                </div>
+                </MediaGrid>
                 <div className="row wrap">
                   {group.length > 1 ? (
                     <button type="button" className="btn" disabled={!!busy} onClick={() => void download(`${first.format}.zip`, (s) => creative.renderZip(s, first.render_id))}>Descargar ZIP</button>

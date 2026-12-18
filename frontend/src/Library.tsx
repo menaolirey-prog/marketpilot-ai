@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { creative, type BrandPhoto, type PhotoBody } from "./api";
 import { useSession } from "./session";
+import { MediaGrid } from "./ui";
 
 const SOURCES: Record<string, string> = { pexels: "Pexels", unsplash: "Unsplash", pixabay: "Pixabay", propia: "Fotografía propia", otra: "Otra fuente" };
 const STATUS: Record<string, string> = { borrador: "Pendiente", aprobado: "Aprobada", rechazada: "Rechazada", retirada: "Aprobación retirada" };
@@ -73,12 +74,12 @@ export function VisualLibrary({ photos, campaigns, canWrite, canApprove, mine, b
         <label>Campaña<select value={campaign} onChange={(e) => setCampaign(e.target.value)}><option value="">Todas</option>{campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       </div>
       <p className="muted small" role="status">{shown.length} de {photos.length} recursos.</p>
-      <div className="gallery">
+      <MediaGrid label="Fotografías">
         {shown.map((p) => (
           <figure key={p.id} data-photo={shortId(p.id)}>
             <Thumb photo={p} />
             <figcaption className="small">
-              <strong>#{shortId(p.id)}</strong> {p.title} <span className={`badge ${p.status === "aprobado" ? "state-vigente" : p.status === "borrador" ? "" : "state-vencida"}`}>{STATUS[p.status] ?? p.status}</span>
+              <strong>{p.title}</strong> <span className={`badge ${p.status === "aprobado" ? "state-vigente" : p.status === "borrador" ? "" : "state-vencida"}`}>{STATUS[p.status] ?? p.status}</span>
               <br /><span className="muted">{p.width}×{p.height} · usada en {p.used_in ?? 0} diseño(s){p.ai_generated && p.usable && p.status !== "aprobado" ? " · IA: disponible para borradores" : ""}</span>
               <br />
               {p.source ? (
@@ -86,9 +87,9 @@ export function VisualLibrary({ photos, campaigns, canWrite, canApprove, mine, b
                   {p.source_url ? <> · <a href={p.source_url} target="_blank" rel="noreferrer noopener">origen</a></> : null}
                   {p.license_terms ? ` · ${p.license_terms}` : ""}</span>
               ) : <span className="muted">{p.provenance} (sin ficha de licencia)</span>}
-              <br /><span className="muted">Cargada por {shortId(p.created_by)} el {new Date(p.created_at).toLocaleDateString("es")}
-                {p.approved_by && p.approved_at ? ` · aprobada por ${shortId(p.approved_by)} el ${new Date(p.approved_at).toLocaleDateString("es")}` : ""}
-                {p.blocked_by && p.blocked_at ? ` · ${STATUS[p.status]?.toLowerCase()} por ${shortId(p.blocked_by)} el ${new Date(p.blocked_at).toLocaleDateString("es")}: ${p.blocked_reason}` : ""}</span>
+              <br /><span className="muted">Cargada el {new Date(p.created_at).toLocaleDateString("es")}
+                {p.approved_by && p.approved_at ? ` · aprobada el ${new Date(p.approved_at).toLocaleDateString("es")}` : ""}
+                {p.blocked_by && p.blocked_at ? ` · ${STATUS[p.status]?.toLowerCase()} el ${new Date(p.blocked_at).toLocaleDateString("es")}: ${p.blocked_reason}` : ""}</span>
             </figcaption>
             <div className="row wrap">
               {p.status === "borrador" && canApprove && !mine(p.created_by) ? <button type="button" className="btn small" disabled={busy} onClick={() => onApprove(p.id)}>Aprobar</button> : null}
@@ -105,7 +106,7 @@ export function VisualLibrary({ photos, campaigns, canWrite, canApprove, mine, b
             ) : null}
           </figure>
         ))}
-      </div>
+      </MediaGrid>
       {canWrite ? (
         <details>
           <summary>Importar fotografía</summary>
