@@ -4,6 +4,7 @@ import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
 import { Icon } from "./icons";
 import { useSession } from "./session";
+import { PageHeader } from "./ui";
 
 type Kind = "business_profile" | "product" | "service";
 
@@ -294,25 +295,18 @@ function EntryDetail({ entryId, kind, onChanged }: { entryId: string; kind: Kind
 
   return (
     <div className="detail">
-      <header className="page-head">
-        <div>
-          <h3>{latest.fields.title}</h3>
-          <p className="muted">
-            Versión {latest.version_no} · <StatusBadge derived={latest.derived} />
-            {entry.authorized && entry.authorized.id !== latest.id ? (
-              <>
-                {" "}
-                · Vigente: versión {entry.authorized.version_no} ({money(entry.authorized.fields)})
-              </>
-            ) : null}
-          </p>
-        </div>
-        {canWrite && isLatest && !editing && latest.derived !== "en_revision" ? (
-          <button type="button" className="btn" onClick={() => setEditing(true)}>
-            {latest.derived === "borrador" ? "Editar borrador" : "Editar (crea una versión nueva)"}
-          </button>
-        ) : null}
-      </header>
+      <PageHeader
+        title={latest.fields.title}
+        level={3}
+        description={<>Versión {latest.version_no} · <StatusBadge derived={latest.derived} /> {entry.authorized && entry.authorized.id !== latest.id ? ( <> {" "} · Vigente: versión {entry.authorized.version_no} ({money(entry.authorized.fields)}) </> ) : null}</>}
+        actions={<>
+          {canWrite && isLatest && !editing && latest.derived !== "en_revision" ? (
+            <button type="button" className="btn" onClick={() => setEditing(true)}>
+              {latest.derived === "borrador" ? "Editar borrador" : "Editar (crea una versión nueva)"}
+            </button>
+          ) : null}
+        </>}
+      />
       {notice ? (
         <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
           {notice.text}
@@ -631,12 +625,7 @@ export function ProfileView() {
   if (entry === undefined) return <Loading label="Cargando información empresarial…" />;
   return (
     <section aria-labelledby="prof-title">
-      <header className="page-head">
-        <div>
-          <h2 id="prof-title">Información empresarial</h2>
-          <p className="muted">Perfil de la empresa que usarán los agentes una vez aprobado y vigente.</p>
-        </div>
-      </header>
+      <PageHeader id="prof-title" title="Información empresarial" description="Perfil de la empresa que usarán los agentes una vez aprobado y vigente." />
       {entry === null ? (
         canWrite ? (
           <>
@@ -711,22 +700,23 @@ export function CatalogView() {
   );
   return (
     <section aria-labelledby="cat-title">
-      <header className="page-head">
-        <div>
-          <h2 id="cat-title">Productos y servicios</h2>
-          <p className="muted">{canWrite ? "Borradores, en revisión y vigentes." : "Información aprobada y vigente."}</p>
+      <PageHeader
+        id="cat-title"
+        title="Productos y servicios"
+        description={canWrite ? "Borradores, en revisión y vigentes." : "Información aprobada y vigente."}
+        actions={<>
+      {canWrite ? (
+        <div className="row">
+          <button type="button" className="btn btn-primary" onClick={() => setCreating("product")}>
+            Nuevo producto
+          </button>
+          <button type="button" className="btn" onClick={() => setCreating("service")}>
+            Nuevo servicio
+          </button>
         </div>
-        {canWrite ? (
-          <div className="row">
-            <button type="button" className="btn btn-primary" onClick={() => setCreating("product")}>
-              Nuevo producto
-            </button>
-            <button type="button" className="btn" onClick={() => setCreating("service")}>
-              Nuevo servicio
-            </button>
-          </div>
-        ) : null}
-      </header>
+      ) : null}
+        </>}
+      />
       {creating ? (
         <>
           {notice ? <p className="notice notice-error">{notice}</p> : null}
@@ -839,12 +829,7 @@ export function ApprovalsView() {
   if (!entries) return <Loading label="Cargando la bandeja…" />;
   return (
     <section aria-labelledby="apr-title">
-      <header className="page-head">
-        <div>
-          <h2 id="apr-title">Aprobaciones pendientes</h2>
-          <p className="muted">Revisa la evidencia antes de aprobar. Quien creó, editó o envió una versión no puede aprobarla.</p>
-        </div>
-      </header>
+      <PageHeader id="apr-title" title="Aprobaciones pendientes" description="Revisa la evidencia antes de aprobar. Quien creó, editó o envió una versión no puede aprobarla." />
       {entries.length === 0 ? (
         <StateMessage title="Nada pendiente">No hay versiones esperando aprobación.</StateMessage>
       ) : (

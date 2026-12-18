@@ -4,19 +4,21 @@
 // Salida: docs/evidence/ui/<fecha>/<tanda>/<tema>-<escritorio|movil>/<NN>-<pantalla>.png
 // Cambie TANDA ("antes" | "despues") y FECHA antes de ejecutar.
 async (page) => {
-  const FECHA = "2026-12-11";
-  const TANDA = "antes";
+  const FECHA = "2026-12-17";
+  const TANDA = "despues";
   const RAIZ = "C:/Users/Jimena/Desktop/marketing CIIA/MarketPilot-Workspace/marketpilot/docs/evidence/ui";
+  // [nombre en el menú, archivo]. El archivo conserva el nombre de la tanda «antes» para compararlas lado a lado.
   const PANTALLAS = [
-    "Dashboard", "Campañas", "Estudio creativo", "Tendencias", "WhatsApp", "CRM", "Agenda", "Analítica",
-    "Calendario", "Agentes IA", "Información empresarial", "Productos y servicios", "Aprobaciones", "Equipo",
-    "Integraciones", "Configuración",
+    ["Inicio", "dashboard"], ["Campañas", "campanas"], ["Estudio creativo", "estudio-creativo"], ["Tendencias", "tendencias"],
+    ["WhatsApp", "whatsapp"], ["CRM", "crm"], ["Agenda", "agenda"], ["Analítica", "analitica"],
+    ["Calendario", "calendario"], ["Agentes IA", "agentes-ia"], ["Información", "informacion-empresarial"],
+    ["Productos y servicios", "productos-y-servicios"], ["Aprobaciones", "aprobaciones"], ["Equipo", "equipo"],
+    ["Integraciones", "integraciones"], ["Configuración", "configuracion"],
   ];
   const VISTAS = [
     { nombre: "escritorio", ancho: 1440, alto: 900 },
     { nombre: "movil", ancho: 390, alto: 844 },
   ];
-  const slug = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const nav = page.getByRole("navigation", { name: "Secciones" });
   const informe = { guardadas: 0, fallos: [] };
 
@@ -45,17 +47,24 @@ async (page) => {
       await ponerTema(vista, tema);
       // Si el menú móvil quedó abierto tras cambiar de tema, se cierra al elegir una pantalla.
       for (let i = 0; i < PANTALLAS.length; i++) {
-        const nombre = PANTALLAS[i];
+        const [nombre, archivo] = PANTALLAS[i];
         try {
           await abrirMenuSiHaceFalta(vista);
           await nav.getByRole("button", { name: nombre, exact: true }).click();
           await page.waitForLoadState("networkidle").catch(() => {});
           await page.waitForTimeout(700);
+          // En móvil, espera a que el menú lateral termine de cerrarse (el navegador automático anima despacio).
+          if (vista.ancho < 700) {
+            await page.waitForFunction(() => {
+              const s = document.querySelector(".sidebar");
+              return !s || getComputedStyle(s).visibility === "hidden";
+            }, null, { timeout: 5000 }).catch(() => {});
+          }
           const n = String(i + 1).padStart(2, "0");
-          await page.screenshot({
-            path: `${RAIZ}/${FECHA}/${TANDA}/${tema}-${vista.nombre}/${n}-${slug(nombre)}.png`,
-            fullPage: true,
-          });
+          const path = `${RAIZ}/${FECHA}/${TANDA}/${tema}-${vista.nombre}/${n}-${archivo}.png`;
+          // Chrome no captura más de 16 384 px de alto: las páginas más largas se recortan a 16 000.
+          const alto = await page.evaluate(() => document.documentElement.scrollHeight);
+          await page.screenshot(alto > 16000 ? { path, fullPage: true, clip: { x: 0, y: 0, width: vista.ancho, height: 16000 } } : { path, fullPage: true });
           informe.guardadas++;
         } catch (e) {
           informe.fallos.push(`${tema}/${vista.nombre}/${nombre}: ${String(e.message).split("\n")[0]}`);

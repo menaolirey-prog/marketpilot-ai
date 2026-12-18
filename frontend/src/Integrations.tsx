@@ -4,6 +4,7 @@ import { describeError, integrations, type Integration } from "./api";
 import { Loading } from "./components";
 import { useSession } from "./session";
 import { SocialConnections } from "./SocialConnections";
+import { PageHeader } from "./ui";
 
 const LEVEL = ["No implementado", "Implementado localmente", "Validado con simulador", "Conectado a la API real", "Verificado con cuenta real", "Habilitado para producción"];
 
@@ -19,12 +20,7 @@ export function IntegrationsView() {
   const pending = items.flatMap((i) => i.missing.map((m) => `${i.name}: ${m}`));
   return (
     <>
-      <div className="page-head">
-        <div>
-          <h2>Integraciones y activación</h2>
-          <p className="muted">Lo que el servidor puede comprobar ahora mismo. Las credenciales nunca se muestran ni se piden por aquí: se configuran en el servidor o mediante autorización oficial (OAuth) cuando exista.</p>
-        </div>
-      </div>
+      <PageHeader title="Integraciones y activación" description="Lo que el servidor puede comprobar ahora mismo. Las credenciales nunca se muestran ni se piden por aquí: se configuran en el servidor o mediante autorización oficial (OAuth) cuando exista." />
       <div className="integrations">
         {items.map((i) => (
           <article key={i.key} className="panel">

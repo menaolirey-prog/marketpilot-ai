@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { agents, api, campaigns, creative, kb, llm, type AgentRun, type Campaign, type KbEntry, type Workspace } from "./api";
-import { Loading, RoleBadge } from "./components";
+import { Loading, ModeBadge, RoleBadge, RunStatusBadge } from "./components";
+import { Meter, PageHeader, StatCard, StatRow } from "./ui";
 import { ErrorState } from "./Screens";
 import { useSession } from "./session";
 import type { View } from "./views";
@@ -64,8 +65,8 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: View) => void }) 
       if (settings === null) provider = { title: "Sin configurar", detail: "No se envía información a ningún proveedor y no se puede generar contenido." };
       else if (settings) {
         provider = settings.provider === "mock"
-          ? { title: "Simulado (DEMO)", detail: "Las generaciones son de demostración. No salen datos a ningún proveedor externo." }
-          : { title: `${settings.provider} (LIVE)`, detail: `Modelo ${settings.model}. Las generaciones envían información de la empresa a este proveedor.` };
+          ? { title: "IA simulada (demostración)", detail: "Las generaciones son de demostración. No salen datos a ningún proveedor externo." }
+          : { title: `IA real: ${settings.provider}`, detail: `Modelo ${settings.model}. Las generaciones envían información de la empresa a este proveedor.` };
       }
     }
     setData({
@@ -103,36 +104,36 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: View) => void }) 
 
   return (
     <section aria-labelledby="dash-title">
-      <header className="page-head">
-        <div>
-          <h2 id="dash-title">{data.workspace.name}</h2>
-          <p className="muted">
-            Resumen del espacio de trabajo <RoleBadge role={data.workspace.role} />{" "}
-            {data.workspace.is_demo ? <span className="badge state-demo">Demostración</span> : null}
-          </p>
-        </div>
-        <div className="row wrap">
-          {canWrite ? (
-            <button type="button" className="btn btn-primary" onClick={() => onNavigate("campaigns")}>Gestionar campañas</button>
-          ) : null}
-          <button type="button" className="btn" onClick={() => onNavigate("studio")}>Abrir estudio creativo</button>
-        </div>
-      </header>
+      <PageHeader
+        id="dash-title"
+        title={data.workspace.name}
+        description={<>Resumen del espacio de trabajo <RoleBadge role={data.workspace.role} />{" "} {data.workspace.is_demo ? <span className="badge state-demo">Demostración</span> : null}</>}
+        actions={<>
+          <div className="row wrap">
+            {canWrite ? (
+              <button type="button" className="btn btn-primary" onClick={() => onNavigate("campaigns")}>Gestionar campañas</button>
+            ) : null}
+            <button type="button" className="btn" onClick={() => onNavigate("studio")}>Abrir estudio creativo</button>
+          </div>
+        </>}
+      />
 
-      <div className="summary">
-        <button type="button" onClick={() => onNavigate("campaigns")}>
-          <strong>{active}</strong><span>Campañas en curso · {count(["BORRADOR"])} en borrador</span>
-        </button>
-        <button type="button" onClick={() => onNavigate("catalog")}>
-          <strong>{offers.length}</strong><span>Productos y servicios registrados</span>
-        </button>
-        <button type="button" onClick={() => onNavigate(canApprove ? "approvals" : "campaigns")}>
-          <strong>{pending}</strong><span>{canApprove ? "Elementos esperando aprobación" : "Revisiones visibles para tu rol"}</span>
-        </button>
-        <button type="button" onClick={() => onNavigate("studio")}>
-          <strong>{data.pieces}</strong><span>Piezas creativas{data.partialPieces ? ` (${MAX_PIECE_LOOKUPS} campañas más recientes)` : ""}</span>
-        </button>
-      </div>
+      <StatRow label="Resumen">
+        <StatCard value={active} label="Campañas en curso" hint={`${count(["BORRADOR"])} en borrador`} onClick={() => onNavigate("campaigns")} />
+        <StatCard value={offers.length} label="Productos y servicios registrados" onClick={() => onNavigate("catalog")} />
+        <StatCard
+          value={pending}
+          label={canApprove ? "Esperan tu aprobación" : "Revisiones visibles para tu rol"}
+          tone={canApprove && pending > 0 ? "attention" : undefined}
+          onClick={() => onNavigate(canApprove ? "approvals" : "campaigns")}
+        />
+        <StatCard
+          value={data.pieces}
+          label="Piezas creativas"
+          hint={data.partialPieces ? `De las ${MAX_PIECE_LOOKUPS} campañas más recientes` : undefined}
+          onClick={() => onNavigate("studio")}
+        />
+      </StatRow>
 
       <div className="dash">
         <div>
@@ -143,7 +144,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: View) => void }) 
                 {FLOW.map(([key, label, states]) => (
                   <li key={key}>
                     <span>{label}</span>
-                    <span className="track" aria-hidden="true"><i style={{ width: `${(count(states) / max) * 100}%` }} /></span>
+                    <Meter value={count(states)} max={max} />
                     <b>{count(states)}</b>
                   </li>
                 ))}
@@ -156,7 +157,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: View) => void }) 
               <ul className="rows">
                 {data.runs.map((r) => (
                   <li key={r.id}>
-                    <span>{AGENT_NAME[r.agent] ?? r.agent} <span className="badge">{r.mode}</span> <span className="badge">{r.status}</span></span>
+                    <span>{AGENT_NAME[r.agent] ?? r.agent} <ModeBadge mode={r.mode} /> <RunStatusBadge status={r.status} /></span>
                     <span className="muted small">{new Date(r.started_at).toLocaleString("es")}</span>
                   </li>
                 ))}
@@ -178,7 +179,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: View) => void }) 
                 <li><span>{data.creativePending === 1 ? "1 elemento creativo" : `${data.creativePending} elementos creativos`} en borrador</span><button type="button" className="link" onClick={() => onNavigate("studio")}>Abrir</button></li>
               ) : null}
               {campaignReviews > 0 ? (
-                <li><span>{campaignReviews} campaña(s) en revisión</span><button type="button" className="link" onClick={() => onNavigate("campaigns")}>Abrir</button></li>
+                <li><span>{campaignReviews === 1 ? "1 campaña" : `${campaignReviews} campañas`} en revisión</span><button type="button" className="link" onClick={() => onNavigate("campaigns")}>Abrir</button></li>
               ) : null}
               {drafts + data.kbPending + data.creativePending + campaignReviews === 0 ? <li><span className="muted">No hay tareas pendientes.</span></li> : null}
             </ul>

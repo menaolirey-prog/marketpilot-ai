@@ -4,7 +4,7 @@ import { campaigns, describeError, type Artifact, type CampaignDetail, type Clai
 import { useSession } from "./session";
 
 const PROBLEM: Record<string, string> = {
-  afirmacion_no_respaldada: "Afirmación comercial sin respaldo en la información aprobada",
+  afirmacion_no_respaldada: "Dato comercial sin respaldo en la información aprobada",
   cifra_no_sustentada: "Cifra sin respaldo",
   canal_fuera_del_brief: "Canal fuera del brief",
   hecho_sin_fuente_autorizada: "Hecho sin fuente autorizada",

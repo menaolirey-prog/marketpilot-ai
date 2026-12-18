@@ -20,21 +20,41 @@ import { TrendsView } from "./Trends";
 import { WhatsAppView } from "./WhatsApp";
 import type { View } from "./views";
 
-const NAV: [View, string, string, string[] | null][] = [
-  ["dashboard", "Dashboard", "dashboard", null],
-  ["campaigns", "Campañas", "campaigns", null],
-  ["studio", "Estudio creativo", "studio", null],
-  ["trends", "Tendencias", "trends", null],
-  ["whatsapp", "WhatsApp", "whatsapp", null],
-  ["crm", "CRM", "crm", null],
-  ["agenda", "Agenda", "agenda", null],
+type NavItem = [View, string, string, string[] | null];
+
+/** Menú por tareas: crear contenido, vender y mantener la información de la empresa; lo de soporte va abajo. */
+const NAV_GROUPS: { label: string | null; items: NavItem[] }[] = [
+  { label: null, items: [["dashboard", "Inicio", "dashboard", null]] },
+  {
+    label: "Crear",
+    items: [
+      ["campaigns", "Campañas", "campaigns", null],
+      ["studio", "Estudio creativo", "studio", null],
+      ["trends", "Tendencias", "trends", null],
+      ["calendar", "Calendario", "calendar", null],
+    ],
+  },
+  {
+    label: "Vender",
+    items: [
+      ["whatsapp", "WhatsApp", "whatsapp", null],
+      ["crm", "CRM", "crm", null],
+      ["agenda", "Agenda", "agenda", null],
+    ],
+  },
+  {
+    label: "Mi empresa",
+    items: [
+      ["profile", "Información", "company", null],
+      ["catalog", "Productos y servicios", "catalog", null],
+      ["approvals", "Aprobaciones", "approvals", ["owner", "approver"]],
+      ["members", "Equipo", "team", ["owner", "admin"]],
+    ],
+  },
+];
+const NAV_FOOT: NavItem[] = [
   ["analytics", "Analítica", "analytics", null],
-  ["calendar", "Calendario", "calendar", null],
   ["agents", "Agentes IA", "agents", null],
-  ["profile", "Información empresarial", "company", null],
-  ["catalog", "Productos y servicios", "catalog", null],
-  ["approvals", "Aprobaciones", "approvals", ["owner", "approver"]],
-  ["members", "Equipo", "team", ["owner", "admin"]],
   ["integrations", "Integraciones", "integrations", null],
   ["settings", "Configuración", "settings", null],
 ];
@@ -154,7 +174,13 @@ function Workbench(props: ThemeProps) {
     setCollapsed(next);
   }
 
-  const items = NAV.filter(([, , , roles]) => tenant !== null && (!roles || roles.includes(tenant.role)));
+  const allowed = ([, , , roles]: NavItem) => tenant !== null && (!roles || roles.includes(tenant.role));
+  const navButton = ([key, label, icon]: NavItem) => (
+    <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => navigate(key)} title={collapsed ? label : undefined} aria-label={label}>
+      <Icon name={icon} />
+      <span className="nav-label">{label}</span>
+    </button>
+  );
   const collapseLabel = collapsed ? "Expandir el menú lateral" : "Contraer el menú lateral";
 
   return (
@@ -179,17 +205,23 @@ function Workbench(props: ThemeProps) {
           {demo ? <span className="badge state-demo" title="Empresa de demostración con datos sintéticos">Demo: datos ficticios</span> : null}
         </div>
         <nav className="nav" aria-label="Secciones">
-          {items.map(([key, label, icon]) => (
-            <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => navigate(key)} title={collapsed ? label : undefined} aria-label={label}>
-              <Icon name={icon} />
-              <span className="nav-label">{label}</span>
-            </button>
-          ))}
+          {NAV_GROUPS.map((group) => {
+            const visible = group.items.filter(allowed);
+            if (visible.length === 0) return null;
+            return (
+              <div key={group.label ?? "inicio"} className="nav-group" role="group" aria-label={group.label ?? undefined}>
+                {group.label ? <span className="nav-heading" aria-hidden="true">{group.label}</span> : null}
+                {visible.map(navButton)}
+              </div>
+            );
+          })}
+          <div className="nav-group nav-foot" role="group" aria-label="Soporte">
+            {NAV_FOOT.filter(allowed).map(navButton)}
+          </div>
         </nav>
         <div className="side-foot">
           <div className="who">
             {tenant ? <RoleBadge role={tenant.role} /> : null}
-            {me ? <span className="muted small" title={me.user_id}>Usuario {me.user_id.slice(0, 8)}</span> : null}
           </div>
           <div className="side-actions">
             <ThemeButton {...props} />

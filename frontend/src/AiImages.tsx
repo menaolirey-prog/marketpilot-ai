@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { creative, describeError, type AiImages as Data } from "./api";
 import { useSession } from "./session";
+import { MediaGrid } from "./ui";
 
 const VARIANT: Record<string, string> = { a: "Propuesta A · fotografía editorial", b: "Propuesta B · ilustración 3D" };
 
@@ -131,7 +132,7 @@ export function AiImages({ campaignId, pieceRef, pieceRefs, canWrite, canApprove
         </>
       ) : null}
       {mine.length ? (
-        <div className="gallery ai-gallery">
+        <MediaGrid size="lg" label="Imágenes generadas">
           {mine.map((g) => (
             <figure key={g.id}>
               {g.photo_id ? <Thumb photoId={g.photo_id} alt={VARIANT[g.variant] ?? g.variant} onDownload={(b) => save(b, `ia-${g.variant}-${g.id.slice(0, 8)}.jpg`)} /> : null}
@@ -146,7 +147,7 @@ export function AiImages({ campaignId, pieceRef, pieceRefs, canWrite, canApprove
               ) : null}
             </figure>
           ))}
-        </div>
+        </MediaGrid>
       ) : <p className="muted small">Todavía no hay imágenes para esta pieza.</p>}
     </article>
   );

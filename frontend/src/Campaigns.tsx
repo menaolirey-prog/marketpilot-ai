@@ -6,6 +6,7 @@ import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
 import { Icon } from "./icons";
 import { useSession } from "./session";
+import { PageHeader, Stepper } from "./ui";
 
 const STATE_LABEL: Record<string, string> = {
   BORRADOR: "Borrador",
@@ -13,7 +14,7 @@ const STATE_LABEL: Record<string, string> = {
   ESTRATEGIA_EN_REVISION: "Estrategia en revisión",
   ESTRATEGIA_APROBADA: "Estrategia aprobada",
   GENERANDO_CONTENIDO: "Generando contenido",
-  VALIDANDO_AFIRMACIONES: "Validando afirmaciones",
+  VALIDANDO_AFIRMACIONES: "Comprobando datos",
   CONTENIDO_BLOQUEADO: "Contenido bloqueado",
   CONTENIDO_EN_REVISION: "Contenido en revisión",
   CONTENIDO_APROBADO: "Contenido aprobado",
@@ -159,7 +160,7 @@ const emptyBrief = (): CampaignInput => ({ name: "", objective: "", audience: ""
 // Motivos de rechazo de una generación (solo códigos, rutas de campo y categorías: nunca el texto generado).
 const FAILURE_LABEL: Record<string, string> = {
   cifra_no_sustentada: "Cifra sin respaldo en la información autorizada",
-  afirmacion_no_respaldada: "Afirmación comercial sin respaldo (testimonios, garantías, acceso, beneficios, resultados…)",
+  afirmacion_no_respaldada: "Dato comercial sin respaldo (testimonios, garantías, acceso, beneficios, resultados…)",
   canal_fuera_del_brief: "Canal fuera del brief",
   hecho_sin_fuente_autorizada: "Hecho sin fuente autorizada",
   mensaje_con_fuente_no_autorizada: "Mensaje con fuente no autorizada",
@@ -246,20 +247,18 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
 
   return (
     <div className="detail">
-      <header className="page-head">
-        <div>
-          <h3>{c.name}</h3>
-          <p className="muted">
-            <StateBadge state={c.state} /> · versión {c.row_version}
-            {c.needs_revalidation ? <span className="badge state-vencida"> Requiere revalidación</span> : null}
-          </p>
-        </div>
-        {c.state === "BORRADOR" && !editing ? (
-          <button type="button" className="btn" onClick={() => setEditing(true)}>
-            Editar brief
-          </button>
-        ) : null}
-      </header>
+      <PageHeader
+        title={c.name}
+        level={3}
+        description={<><StateBadge state={c.state} /> · versión {c.row_version} {c.needs_revalidation ? <span className="badge state-vencida"> Requiere revalidación</span> : null}</>}
+        actions={<>
+          {c.state === "BORRADOR" && !editing ? (
+            <button type="button" className="btn" onClick={() => setEditing(true)}>
+              Editar brief
+            </button>
+          ) : null}
+        </>}
+      />
       {notice ? (
         <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
           {notice.text}
@@ -285,13 +284,7 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
       {lastFailure ? <FailureNotice code={lastFailure} retries={c.retry_count} resume={c.pending_resume ?? null} /> : null}
       {lastFailure ? <FailureDetail events={c.events} /> : null}
 
-      <ol className="stepper" aria-label="Progreso">
-        {PATH.map((s, i) => (
-          <li key={s} className={i < stepIndex ? "done" : i === stepIndex ? "current" : ""} aria-current={i === stepIndex ? "step" : undefined}>
-            {STATE_LABEL[s]}
-          </li>
-        ))}
-      </ol>
+      <Stepper steps={PATH.map((p) => STATE_LABEL[p] ?? p)} current={stepIndex} />
 
       {editing ? (
         <BriefForm
@@ -391,7 +384,7 @@ function CampaignView({ id, onChanged }: { id: string; onChanged: () => void }) 
               </span>
               {typeof e.payload["feedback"] === "string" ? <div>{e.payload["feedback"]}</div> : null}
               {typeof e.payload["code"] === "string" ? <div className="muted">Código: {e.payload["code"]}</div> : null}
-              {typeof e.payload["findings"] === "number" && e.payload["findings"] > 0 ? <div className="muted">Afirmaciones bloqueadas: {e.payload["findings"]}</div> : null}
+              {typeof e.payload["findings"] === "number" && e.payload["findings"] > 0 ? <div className="muted">Datos sin respaldo: {e.payload["findings"]}</div> : null}
             </li>
           ))}
           {c.events.length === 0 ? <li className="muted">Sin movimientos todavía.</li> : null}
@@ -456,17 +449,18 @@ export function CampaignsView() {
   );
   return (
     <section aria-labelledby="camp-title">
-      <header className="page-head">
-        <div>
-          <h2 id="camp-title">Campañas</h2>
-          <p className="muted">Seguimiento de cada campaña, con aprobación humana en cada paso crítico.</p>
-        </div>
-        {canWrite ? (
-          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-            <Icon name="plus" /> Nueva campaña
-          </button>
-        ) : null}
-      </header>
+      <PageHeader
+        id="camp-title"
+        title="Campañas"
+        description="Seguimiento de cada campaña, con aprobación humana en cada paso crítico."
+        actions={<>
+      {canWrite ? (
+        <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+          <Icon name="plus" /> Nueva campaña
+        </button>
+      ) : null}
+        </>}
+      />
       {creating ? (
         <>
           {notice ? <p className="notice notice-error" role="alert">{notice}</p> : null}

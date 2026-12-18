@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { PageHeader, Tabs } from "./ui";
 import {
   agents,
   describeError,
@@ -9,22 +10,11 @@ import {
   type ResearchReport,
   type ResearchSource,
   type RunDetail,
-  type RunMode,
 } from "./api";
 import { crm } from "./api";
-import { Loading } from "./components";
+import { Loading, ModeBadge, RunStatusBadge, runStatusLabel } from "./components";
 import { useIsDemo } from "./demo";
 import { useSession } from "./session";
-
-// Etiquetas estrictas: LIVE = proveedor real; DEMO = proveedor simulado o datos sintéticos.
-function ModeBadge({ mode }: { mode: RunMode | null | undefined }) {
-  if (!mode) return null;
-  return (
-    <span className={`badge ${mode === "LIVE" ? "state-vigente" : "state-borrador"}`} title={mode === "LIVE" ? "Ejecución con proveedor real" : "Proveedor simulado (demostración)"}>
-      {mode}
-    </span>
-  );
-}
 
 const SAMPLE_MESSAGES = [
   "Hola, ¿qué cursos tienen?",
@@ -124,7 +114,7 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
         ) : (
           <>
             <h3>
-              {open.contact_name} <span className="badge">SINTÉTICO</span> <span className="badge">{open.status}</span>
+              {open.contact_name} <span className="badge">Ficticio</span> <span className="badge">{open.status}</span>
             </h3>
             <button type="button" className="btn small" disabled={busy || !open.messages.some((m) => m.role === "cliente")} onClick={() => void act((s) => crm.fromConversation(s, open.id)).then((r) => r && setCrmNote(r.replayed ? "Conversación actualizada en el CRM." : "Contacto y oportunidad creados en el CRM (simulados)."))}>Registrar en CRM</button>
             {crmNote ? <p className="notice notice-info" role="status">{crmNote}</p> : null}
@@ -135,7 +125,7 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
                   <strong>{m.role}</strong> {m.role === "agente" ? <ModeBadge mode={m.mode} /> : null} {m.body}
                   {m.run_id ? (
                     <button type="button" className="link small" onClick={() => onTrace(m.run_id as string)}>
-                      ver traza
+                      ver el detalle
                     </button>
                   ) : null}
                 </li>
@@ -143,10 +133,10 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
             </ol>
             {open.last_run && open.last_run.status !== "ok" ? (
               <p className="notice notice-error">
-                Ejecución {open.last_run.status}
+                Ejecución {runStatusLabel(open.last_run.status)}
                 {open.last_run.error_code ? ` (${open.last_run.error_code})` : ""}: la respuesta no se envió.{" "}
                 <button type="button" className="link" onClick={() => onTrace(open.last_run!.id)}>
-                  ver traza
+                  ver el detalle
                 </button>
               </p>
             ) : null}
@@ -221,7 +211,7 @@ function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
     if (r && r.body) setReport(r);
     void load();
   }
-  const titleOf = (id: string) => sources?.find((s) => s.id === id)?.title ?? id.slice(0, 8);
+  const titleOf = (id: string) => sources?.find((s) => s.id === id)?.title ?? "Fuente sin título";
 
   return (
     <div className="split">
@@ -261,7 +251,7 @@ function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
               <button type="button" className="link" onClick={() => void act((s) => agents.report(s, r.id)).then((d) => d && setReport(d))}>
                 {r.title}
               </button>{" "}
-              <ModeBadge mode={r.mode} /> <span className="badge">{r.status}</span>
+              <ModeBadge mode={r.mode} /> <RunStatusBadge status={r.status} />
             </li>
           ))}
         </ul>
@@ -273,7 +263,7 @@ function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
         ) : (
           <article>
             <h3>
-              {report.title} <ModeBadge mode={report.mode} /> <span className="badge">{report.status}</span>
+              {report.title} <ModeBadge mode={report.mode} /> <RunStatusBadge status={report.status} />
               {report.body.synthetic_sources ? <span className="badge">FUENTES SINTÉTICAS</span> : null}
             </h3>
             {report.body.validation.problems.length ? (
@@ -299,7 +289,7 @@ function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
             <ul>{report.body.opportunities.map((o, i) => <li key={i}>{o.statement} <span className="muted small">{o.rationale}</span></li>)}</ul>
             <h4>Información faltante</h4>
             <ul>{report.body.missing_information.map((m) => <li key={m}>{m}</li>)}</ul>
-            <button type="button" className="link" onClick={() => onTrace(report.run_id)}>ver traza</button>
+            <button type="button" className="link" onClick={() => onTrace(report.run_id)}>ver el detalle</button>
           </article>
         )}
       </section>
@@ -331,7 +321,7 @@ function TracesPanel({ focus }: { focus: string | null }) {
               <button type="button" className="link" onClick={() => void open(r.id)}>
                 {r.agent}
               </button>{" "}
-              <ModeBadge mode={r.mode} /> <span className="badge">{r.status}</span>{" "}
+              <ModeBadge mode={r.mode} /> <RunStatusBadge status={r.status} />{" "}
               <span className="muted small">{new Date(r.started_at).toLocaleString("es")}</span>
             </li>
           ))}
@@ -339,11 +329,11 @@ function TracesPanel({ focus }: { focus: string | null }) {
       </aside>
       <section className="panel">
         {!detail ? (
-          <p className="muted">Elige una ejecución para ver su traza.</p>
+          <p className="muted">Elige una ejecución para ver su detalle.</p>
         ) : (
           <article>
             <h3>
-              {detail.agent} <ModeBadge mode={detail.mode} /> <span className="badge">{detail.status}</span>
+              {detail.agent} <ModeBadge mode={detail.mode} /> <RunStatusBadge status={detail.status} />
             </h3>
             <p className="muted small">
               {detail.provider}
@@ -387,8 +377,8 @@ function TracesPanel({ focus }: { focus: string | null }) {
 /** Estado real de cada agente: qué funciona, con qué límites y qué todavía no existe. */
 const AGENTS: { id: string; name: string; does: string; limit: string; tab: "sales" | "research" | null }[] = [
   { id: "strategy", name: "Estrategia", does: "Propone la estrategia de una campaña con la información aprobada.", limit: "Se ejecuta desde cada campaña y requiere un proveedor de IA configurado.", tab: null },
-  { id: "content", name: "Contenido", does: "Redacta las piezas de una estrategia aprobada; las afirmaciones se verifican.", limit: "Se ejecuta desde cada campaña y requiere un proveedor de IA configurado.", tab: null },
-  { id: "sales", name: "Ventas", does: "Responde consultas con herramientas y deriva a una persona.", limit: "Solo sandbox: la conexión con WhatsApp, correo u otros canales no está implementada.", tab: "sales" },
+  { id: "content", name: "Contenido", does: "Redacta las piezas de una estrategia aprobada; cada dato comercial se comprueba contra la información aprobada.", limit: "Se ejecuta desde cada campaña y requiere un proveedor de IA configurado.", tab: null },
+  { id: "sales", name: "Ventas", does: "Responde consultas con herramientas y deriva a una persona.", limit: "Solo en modo de prueba: la conexión con WhatsApp, correo u otros canales no está implementada.", tab: "sales" },
   { id: "research", name: "Investigación", does: "Elabora informes a partir de las fuentes que aportes.", limit: "La búsqueda autónoma en internet no está implementada.", tab: "research" },
 ];
 
@@ -413,18 +403,18 @@ function AgentCenter({ onOpen }: { onOpen: (tab: "sales" | "research" | "traces"
             <li key={a.id}>
               <div className="desc">
                 <h3>
-                  {a.name} <span className={`badge ${a.id === "sales" ? "state-en_revision" : "state-vigente"}`}>{a.id === "sales" ? "Solo sandbox" : "Implementado"}</span>
+                  {a.name} <span className={`badge ${a.id === "sales" ? "state-en_revision" : "state-vigente"}`}>{a.id === "sales" ? "Solo de prueba" : "Disponible"}</span>
                 </h3>
                 <p>{a.does}</p>
                 <p className="muted small">{a.limit}</p>
                 {runs ? (
-                  <p className="muted small">{last ? `Última ejecución: ${new Date(last.started_at).toLocaleString("es")} (${last.mode}, ${last.status})` : "Sin ejecuciones recientes."}</p>
+                  <p className="muted small">{last ? `Última ejecución: ${new Date(last.started_at).toLocaleString("es")} (${last.mode === "LIVE" ? "IA real" : "simulada"}, ${runStatusLabel(last.status)})` : "Sin ejecuciones recientes."}</p>
                 ) : null}
               </div>
               {a.tab ? (
                 <button type="button" className="btn" onClick={() => onOpen(a.tab!)}>Abrir {a.name.toLowerCase()}</button>
               ) : (
-                <button type="button" className="btn" onClick={() => onOpen("traces")}>Ver trazas</button>
+                <button type="button" className="btn" onClick={() => onOpen("traces")}>Ver historial</button>
               )}
             </li>
           );
@@ -443,20 +433,9 @@ export function AgentsView() {
   };
   return (
     <section aria-labelledby="agents-title">
-      <header className="page-head">
-        <div>
-          <h2 id="agents-title">Agentes IA</h2>
-          <p className="muted">Agente de ventas con herramientas, investigación con fuentes aportadas y trazas de cada ejecución.</p>
-        </div>
-      </header>
+      <PageHeader id="agents-title" title="Agentes IA" description="Agente de ventas con herramientas, investigación con fuentes aportadas e historial de cada ejecución." />
       <AgentCenter onOpen={setTab} />
-      <nav className="tabs" aria-label="Agentes">
-        {([["sales", "Ventas (sandbox)"], ["research", "Investigación"], ["traces", "Trazas"]] as const).map(([k, label]) => (
-          <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setTab(k)}>
-            {label}
-          </button>
-        ))}
-      </nav>
+      <Tabs label="Agentes" value={tab} onChange={setTab} items={[["sales", "Ventas de prueba"], ["research", "Investigación"], ["traces", "Historial"]]} />
       {tab === "sales" ? <SalesPanel onTrace={showTrace} /> : tab === "research" ? <ResearchPanel onTrace={showTrace} /> : <TracesPanel focus={focus} />}
     </section>
   );

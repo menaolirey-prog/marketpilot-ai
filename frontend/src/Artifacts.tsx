@@ -20,6 +20,7 @@ import {
 } from "./api";
 import { Loading } from "./components";
 import { useSession } from "./session";
+import { Details } from "./ui";
 
 const CHANNEL_LABEL: Record<string, string> = {
   email: "Correo",
@@ -63,7 +64,7 @@ type Refs = CampaignDetail["kb_refs"];
 
 function sourceLabel(refs: Refs, versionId: string): string {
   const r = refs.find((x) => x.version_id === versionId);
-  if (!r) return `fuente ${versionId.slice(0, 8)}`;
+  if (!r) return "fuente ya no disponible";
   const kind = r.kind === "business_profile" ? "Perfil" : r.kind === "service" ? "Servicio" : "Producto";
   return `${kind} «${r.key}» v${r.version_no}`;
 }
@@ -75,18 +76,23 @@ function Sources({ refs, ids }: { refs: Refs; ids: string[] }) {
 
 function GenerationInfo({ a }: { a: Artifact }) {
   return (
-    <p className="muted small">
+    <div className="muted small gen-info">
       Versión {a.version_no} · <span className={`badge state-${a.status === "aprobado" ? "vigente" : a.status === "reemplazado" ? "sustituida" : "borrador"}`}>{STATUS_LABEL[a.status]}</span>{" "}
-      · {a.source === "human_edit" ? `edición humana (usuario ${a.created_by?.slice(0, 8) ?? "—"})` : `generado por ${a.provider ?? "—"} / ${a.model ?? "—"}`}
+      · {a.source === "human_edit" ? "editada por una persona" : "propuesta por la IA"}{" "}
       {a.kind === "strategy" && a.latest_check ? (
         <span className={`badge ${a.latest_check.result === "PASA" ? "state-vigente" : "state-vencida"}`}>
-          Verificador: {a.latest_check.result}
+          {a.latest_check.result === "PASA" ? "Datos comprobados" : "Datos sin respaldo"}
         </span>
       ) : null}
       {a.simulated ? <span className="badge state-demo"> Simulado</span> : null}
-      {a.run ? ` · ${((a.run.tokens_in ?? 0) + (a.run.tokens_out ?? 0)).toLocaleString("es")} tokens · costo estimado ${a.run.cost_estimate ?? "—"} ${a.run.currency ?? ""}` : null}
-      {a.needs_revalidation ? <span className="badge state-vencida"> Requiere revalidación ({a.stale_reasons.map((r) => REASON_LABEL[r] ?? r).join(", ")})</span> : null}
-    </p>
+      {a.needs_revalidation ? <span className="badge state-vencida"> Requiere revisión ({a.stale_reasons.map((r) => REASON_LABEL[r] ?? r).join(", ")})</span> : null}
+      {a.source !== "human_edit" || a.run ? (
+        <Details>
+          {a.source !== "human_edit" ? <>Modelo: {a.provider ?? "—"} / {a.model ?? "—"}. </> : null}
+          {a.run ? <>Consumo: {((a.run.tokens_in ?? 0) + (a.run.tokens_out ?? 0)).toLocaleString("es")} tokens · costo estimado {a.run.cost_estimate ?? "—"} {a.run.currency ?? ""}.</> : null}
+        </Details>
+      ) : null}
+    </div>
   );
 }
 
@@ -231,7 +237,7 @@ function StrategyView({ a, refs, currency }: { a: Artifact; refs: Refs; currency
 function FindingsList({ findings }: { findings: Finding[] }) {
   if (findings.length === 0) return null;
   return (
-    <ul className="findings" aria-label="Afirmaciones bloqueadas">
+    <ul className="findings" aria-label="Datos sin respaldo">
       {findings.map((f, i) => (
         <li key={i}>
           <span className="badge state-vencida">{CATEGORY_LABEL[f.category] ?? f.category}</span> «{f.excerpt}» — {f.reason}
@@ -367,7 +373,7 @@ export function ContentView({ a, refs, selection }: { a: Artifact; refs: Refs; s
       {check ? (
         <p className={`notice ${check.result === "PASA" ? "notice-ok" : "notice-error"}`} role={check.result === "PASA" ? "status" : "alert"}>
           Verificación de afirmaciones ({check.verifier_version}, {check.reason === "approval" ? "al aprobar" : "al generar"}, {new Date(check.checked_at).toLocaleString("es")}):{" "}
-          {check.result === "PASA" ? "todas las afirmaciones comerciales tienen respaldo vigente." : `${check.findings.length} afirmaciones bloqueadas por no tener respaldo en la base de conocimiento.`}
+          {check.result === "PASA" ? "todos los datos comerciales tienen respaldo en la información aprobada." : `${check.findings.length} datos comerciales sin respaldo en la información aprobada.`}
         </p>
       ) : (
         <p className="notice notice-info">Pendiente de verificación.</p>
@@ -530,7 +536,7 @@ function CampaignProgress({ campaign, strategy, content }: { campaign: CampaignD
     { ok: !!plan && (!plan.angles?.length || plan.chosen_angle != null), label: "Ángulo de la campaña elegido", detail: plan?.angles?.length && plan.chosen_angle != null ? plan.angles[plan.chosen_angle]?.name : undefined },
     { ok: strategyApproved, label: "Estrategia aprobada" },
     { ok: pieces.length > 0, label: "Paquete de contenido generado", detail: pieces.length ? `${pieces.length} piezas` : undefined },
-    { ok: check?.result === "PASA", label: "Afirmaciones verificadas", detail: check && check.result !== "PASA" ? `${check.findings.length} bloqueadas` : undefined },
+    { ok: check?.result === "PASA", label: "Datos comerciales comprobados", detail: check && check.result !== "PASA" ? `${check.findings.length} bloqueadas` : undefined },
     { ok: (bundle?.calendar?.length ?? 0) > 0, label: "Calendario sugerido", detail: bundle?.calendar?.length ? `${Math.max(...bundle.calendar.map((e) => e.week))} semanas` : undefined },
     { ok: pieces.length > 0 && links === pieces.length, label: "Enlace de entrada y código en cada pieza", detail: pieces.length ? `${links} de ${pieces.length}` : undefined },
     { ok: contentApproved, label: "Contenido aprobado" },
@@ -538,7 +544,7 @@ function CampaignProgress({ campaign, strategy, content }: { campaign: CampaignD
   const waiting: string[] = [];
   if (s === "ESTRATEGIA_EN_REVISION") waiting.push("Espera su aprobación: la estrategia (elija un ángulo y apruebe).");
   if (s === "CONTENIDO_EN_REVISION") waiting.push("Espera su aprobación: el paquete de contenido (todo o pieza por pieza).");
-  if (s === "CONTENIDO_BLOQUEADO") waiting.push("Hay piezas bloqueadas por afirmaciones sin respaldo: corríjalas o regenere.");
+  if (s === "CONTENIDO_BLOQUEADO") waiting.push("Hay piezas detenidas por datos sin respaldo: corríjalas o vuelva a generarlas.");
   const missing = rows.filter((r) => !r.ok);
   if (s === "BORRADOR") return null;
   return (
@@ -685,8 +691,8 @@ export function ArtifactsPanel({ campaign, onChanged }: { campaign: CampaignDeta
               {items.map((a) => (
                 <li key={a.id}>
                   {a.kind === "strategy" ? "Estrategia" : "Contenido"} v{a.version_no} · {STATUS_LABEL[a.status]} ·{" "}
-                  {a.source === "human_edit" ? `edición humana (usuario ${a.created_by?.slice(0, 8) ?? "—"})` : `${a.provider}/${a.model}`} · {new Date(a.created_at).toLocaleString("es")}
-                  {a.latest_check ? <span className={`badge ${a.latest_check.result === "PASA" ? "state-vigente" : "state-vencida"}`}> {a.latest_check.result}</span> : null}
+                  {a.source === "human_edit" ? "editada por una persona" : "propuesta por la IA"} · {new Date(a.created_at).toLocaleString("es")}
+                  {a.latest_check ? <span className={`badge ${a.latest_check.result === "PASA" ? "state-vigente" : "state-vencida"}`}> {a.latest_check.result === "PASA" ? "Datos comprobados" : "Datos sin respaldo"}</span> : null}
                   {a.needs_revalidation ? <span className="badge state-vencida"> Revalidar</span> : null}
                 </li>
               ))}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { describeError, llm, type LlmBudget, type LlmModel, type LlmRun, type LlmSettings, type LlmUsage, type ProviderStatus } from "./api";
 import { Loading } from "./components";
+import { Meter, PageHeader } from "./ui";
 import { ErrorState } from "./Screens";
 import { useSession } from "./session";
 
@@ -79,7 +80,7 @@ function UsageBar({ budget }: { budget: LlmBudget }) {
       </p>
       {pct !== null ? (
         <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Consumo del presupuesto">
-          <div className={`bar-fill ${pct >= 90 ? "bar-hot" : ""}`} style={{ width: `${pct}%` }} />
+          <Meter value={pct} hot={pct >= 90} />
         </div>
       ) : null}
       <p className="muted">{budget.hard_stop ? "Al agotarse, las ejecuciones se rechazan antes de llamar al proveedor." : "Límite informativo: no bloquea."}</p>
@@ -280,17 +281,18 @@ export function LlmView() {
 
   return (
     <section aria-labelledby="llm-title">
-      <header className="page-head">
-        <div>
-          <h2 id="llm-title">Uso de IA</h2>
-          <p className="muted">Ejecuciones, tokens y costos por empresa. No se guardan prompts ni respuestas.</p>
-        </div>
-        {canManage ? (
-          <button type="button" className="btn" onClick={() => void probe()}>
-            Ejecutar prueba simulada
-          </button>
-        ) : null}
-      </header>
+      <PageHeader
+        id="llm-title"
+        title="Uso de IA"
+        description="Ejecuciones, tokens y costos por empresa. No se guardan prompts ni respuestas."
+        actions={<>
+      {canManage ? (
+        <button type="button" className="btn" onClick={() => void probe()}>
+          Ejecutar prueba simulada
+        </button>
+      ) : null}
+        </>}
+      />
       {notice ? (
         <p className={`notice notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>
           {notice.text}

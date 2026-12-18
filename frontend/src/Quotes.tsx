@@ -106,8 +106,8 @@ export function QuotesPanel({ opportunityId, closed, onChange }: { opportunityId
         <div className="subpanel quote-editor">
           <p className="small muted">{editing.replaces ? "La nueva versión reemplaza a la anterior." : "Se crea en borrador; la aprueba otra persona antes de enviarla."} Los precios del catálogo vienen de la información autorizada y no se pueden cambiar aquí.</p>
           <div className="row wrap">
-            <label className="small">Moneda<input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} style={{ width: "5rem" }} /></label>
-            <label className="small">Impuesto %<input value={tax} inputMode="decimal" placeholder="sin impuesto" onChange={(e) => setTax(e.target.value)} style={{ width: "7rem" }} /></label>
+            <label className="small">Moneda<input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} className="input-xs" /></label>
+            <label className="small">Impuesto %<input value={tax} inputMode="decimal" placeholder="sin impuesto" onChange={(e) => setTax(e.target.value)} className="input-sm" /></label>
             <label className="small">Válida hasta<input type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} /></label>
           </div>
           {lines.map((l, i) => (
@@ -123,10 +123,10 @@ export function QuotesPanel({ opportunityId, closed, onChange }: { opportunityId
               ) : (
                 <>
                   <input value={l.description} maxLength={300} placeholder="Descripción" aria-label="Descripción" onChange={(e) => patch(i, { description: e.target.value })} />
-                  <input value={l.price} inputMode="decimal" placeholder="Precio" aria-label="Precio unitario" style={{ width: "7rem" }} onChange={(e) => patch(i, { price: e.target.value })} />
+                  <input value={l.price} inputMode="decimal" placeholder="Precio" aria-label="Precio unitario" className="input-sm" onChange={(e) => patch(i, { price: e.target.value })} />
                 </>
               )}
-              <input value={l.quantity} inputMode="decimal" aria-label="Cantidad" style={{ width: "5rem" }} onChange={(e) => patch(i, { quantity: e.target.value })} />
+              <input value={l.quantity} inputMode="decimal" aria-label="Cantidad" className="input-xs" onChange={(e) => patch(i, { quantity: e.target.value })} />
               {lines.length > 1 ? <button type="button" className="btn small" onClick={() => setLines((ls) => ls.filter((_, n) => n !== i))}>Quitar</button> : null}
             </div>
           ))}
