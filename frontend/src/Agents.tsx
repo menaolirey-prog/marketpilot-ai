@@ -10,22 +10,11 @@ import {
   type ResearchReport,
   type ResearchSource,
   type RunDetail,
-  type RunMode,
 } from "./api";
 import { crm } from "./api";
-import { Loading } from "./components";
+import { Loading, ModeBadge, RunStatusBadge, runStatusLabel } from "./components";
 import { useIsDemo } from "./demo";
 import { useSession } from "./session";
-
-// Etiquetas estrictas: LIVE = proveedor real; DEMO = proveedor simulado o datos sintéticos.
-function ModeBadge({ mode }: { mode: RunMode | null | undefined }) {
-  if (!mode) return null;
-  return (
-    <span className={`badge ${mode === "LIVE" ? "state-vigente" : "state-borrador"}`} title={mode === "LIVE" ? "Ejecución con proveedor real" : "Proveedor simulado (demostración)"}>
-      {mode === "LIVE" ? "IA real" : "Simulado"}
-    </span>
-  );
-}
 
 const SAMPLE_MESSAGES = [
   "Hola, ¿qué cursos tienen?",
@@ -125,7 +114,7 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
         ) : (
           <>
             <h3>
-              {open.contact_name} <span className="badge">SINTÉTICO</span> <span className="badge">{open.status}</span>
+              {open.contact_name} <span className="badge">Ficticio</span> <span className="badge">{open.status}</span>
             </h3>
             <button type="button" className="btn small" disabled={busy || !open.messages.some((m) => m.role === "cliente")} onClick={() => void act((s) => crm.fromConversation(s, open.id)).then((r) => r && setCrmNote(r.replayed ? "Conversación actualizada en el CRM." : "Contacto y oportunidad creados en el CRM (simulados)."))}>Registrar en CRM</button>
             {crmNote ? <p className="notice notice-info" role="status">{crmNote}</p> : null}
@@ -144,7 +133,7 @@ function SalesPanel({ onTrace }: { onTrace: (id: string) => void }) {
             </ol>
             {open.last_run && open.last_run.status !== "ok" ? (
               <p className="notice notice-error">
-                Ejecución {open.last_run.status}
+                Ejecución {runStatusLabel(open.last_run.status)}
                 {open.last_run.error_code ? ` (${open.last_run.error_code})` : ""}: la respuesta no se envió.{" "}
                 <button type="button" className="link" onClick={() => onTrace(open.last_run!.id)}>
                   ver el detalle
@@ -262,7 +251,7 @@ function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
               <button type="button" className="link" onClick={() => void act((s) => agents.report(s, r.id)).then((d) => d && setReport(d))}>
                 {r.title}
               </button>{" "}
-              <ModeBadge mode={r.mode} /> <span className="badge">{r.status}</span>
+              <ModeBadge mode={r.mode} /> <RunStatusBadge status={r.status} />
             </li>
           ))}
         </ul>
@@ -274,7 +263,7 @@ function ResearchPanel({ onTrace }: { onTrace: (id: string) => void }) {
         ) : (
           <article>
             <h3>
-              {report.title} <ModeBadge mode={report.mode} /> <span className="badge">{report.status}</span>
+              {report.title} <ModeBadge mode={report.mode} /> <RunStatusBadge status={report.status} />
               {report.body.synthetic_sources ? <span className="badge">FUENTES SINTÉTICAS</span> : null}
             </h3>
             {report.body.validation.problems.length ? (
@@ -332,7 +321,7 @@ function TracesPanel({ focus }: { focus: string | null }) {
               <button type="button" className="link" onClick={() => void open(r.id)}>
                 {r.agent}
               </button>{" "}
-              <ModeBadge mode={r.mode} /> <span className="badge">{r.status}</span>{" "}
+              <ModeBadge mode={r.mode} /> <RunStatusBadge status={r.status} />{" "}
               <span className="muted small">{new Date(r.started_at).toLocaleString("es")}</span>
             </li>
           ))}
@@ -344,7 +333,7 @@ function TracesPanel({ focus }: { focus: string | null }) {
         ) : (
           <article>
             <h3>
-              {detail.agent} <ModeBadge mode={detail.mode} /> <span className="badge">{detail.status}</span>
+              {detail.agent} <ModeBadge mode={detail.mode} /> <RunStatusBadge status={detail.status} />
             </h3>
             <p className="muted small">
               {detail.provider}
@@ -419,7 +408,7 @@ function AgentCenter({ onOpen }: { onOpen: (tab: "sales" | "research" | "traces"
                 <p>{a.does}</p>
                 <p className="muted small">{a.limit}</p>
                 {runs ? (
-                  <p className="muted small">{last ? `Última ejecución: ${new Date(last.started_at).toLocaleString("es")} (${last.mode}, ${last.status})` : "Sin ejecuciones recientes."}</p>
+                  <p className="muted small">{last ? `Última ejecución: ${new Date(last.started_at).toLocaleString("es")} (${last.mode === "LIVE" ? "IA real" : "simulada"}, ${runStatusLabel(last.status)})` : "Sin ejecuciones recientes."}</p>
                 ) : null}
               </div>
               {a.tab ? (

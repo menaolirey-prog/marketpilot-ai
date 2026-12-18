@@ -48,7 +48,7 @@ export function SocialConnections() {
           {data.connections.map((c) => (
             <li key={c.id}>
               <span>{KIND[c.kind]} · <strong>{c.display_name}</strong></span>
-              <span className={`badge ${c.mode === "real" ? "state-vencida" : "state-programada"}`}>{c.mode === "real" ? "REAL" : "SIMULADOR"}</span>
+              <span className={`badge ${c.mode === "real" ? "state-vencida" : "state-programada"}`}>{c.mode === "real" ? "Cuenta real" : "Simulador"}</span>
               {c.token_expires_at ? <span className="muted small">autorización hasta {new Date(c.token_expires_at).toLocaleDateString("es")}</span> : null}
               {canManage ? <button type="button" className="btn small" disabled={busy} onClick={() => { if (window.confirm("¿Dejar de usar esta cuenta en MarketPilot?")) void act(() => run((s) => socialApi.revoke(s, c.id)), "Conexión retirada. Si era real, retira también el acceso en la plataforma."); }}>Retirar</button> : null}
             </li>

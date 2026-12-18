@@ -3,7 +3,7 @@ import { describeError, publications, socialApi, type CalendarData, type Publica
 import { Loading, StateMessage } from "./components";
 import { ErrorState } from "./Screens";
 import { useSession } from "./session";
-import { PageHeader } from "./ui";
+import { Details, PageHeader } from "./ui";
 
 const CHANNEL: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn" };
 const KIND_FOR: Record<string, SocialConnection["kind"][]> = { instagram: ["instagram"], facebook: ["facebook_page"], linkedin: ["linkedin_member", "linkedin_organization"] };
@@ -79,7 +79,10 @@ function Row({ item, canWrite, canConfirm, busy, onCancel, onReschedule, onConfi
         <p className="small">{item.confirmed_by ? "Confirmada por una segunda persona." : "Pendiente de confirmación por otra persona: no se enviará hasta entonces."}</p>
       ) : null}
       {item.external_ref ? (
-        <p className="muted small">{item.mode === "REAL" ? "Referencia en la red" : "Referencia simulada"}: <code>{item.external_ref}</code>.{item.mode === "REAL" ? "" : " No se publicó en ninguna red."}</p>
+        <>
+          {item.mode === "REAL" ? null : <p className="muted small">No se publicó en ninguna red.</p>}
+          <Details>{item.mode === "REAL" ? "Referencia en la red" : "Referencia simulada"}: <code>{item.external_ref}</code></Details>
+        </>
       ) : null}
       {problem ? <p className="notice notice-error" role="alert">{problem}</p> : null}
       <div className="row wrap">

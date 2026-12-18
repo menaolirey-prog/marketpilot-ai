@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { agents, api, campaigns, creative, kb, llm, type AgentRun, type Campaign, type KbEntry, type Workspace } from "./api";
-import { Loading, RoleBadge } from "./components";
+import { Loading, ModeBadge, RoleBadge, RunStatusBadge } from "./components";
 import { Meter, PageHeader, StatCard, StatRow } from "./ui";
 import { ErrorState } from "./Screens";
 import { useSession } from "./session";
@@ -157,7 +157,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: View) => void }) 
               <ul className="rows">
                 {data.runs.map((r) => (
                   <li key={r.id}>
-                    <span>{AGENT_NAME[r.agent] ?? r.agent} <span className="badge">{r.mode}</span> <span className="badge">{r.status}</span></span>
+                    <span>{AGENT_NAME[r.agent] ?? r.agent} <ModeBadge mode={r.mode} /> <RunStatusBadge status={r.status} /></span>
                     <span className="muted small">{new Date(r.started_at).toLocaleString("es")}</span>
                   </li>
                 ))}
@@ -179,7 +179,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: View) => void }) 
                 <li><span>{data.creativePending === 1 ? "1 elemento creativo" : `${data.creativePending} elementos creativos`} en borrador</span><button type="button" className="link" onClick={() => onNavigate("studio")}>Abrir</button></li>
               ) : null}
               {campaignReviews > 0 ? (
-                <li><span>{campaignReviews} campaña(s) en revisión</span><button type="button" className="link" onClick={() => onNavigate("campaigns")}>Abrir</button></li>
+                <li><span>{campaignReviews === 1 ? "1 campaña" : `${campaignReviews} campañas`} en revisión</span><button type="button" className="link" onClick={() => onNavigate("campaigns")}>Abrir</button></li>
               ) : null}
               {drafts + data.kbPending + data.creativePending + campaignReviews === 0 ? <li><span className="muted">No hay tareas pendientes.</span></li> : null}
             </ul>

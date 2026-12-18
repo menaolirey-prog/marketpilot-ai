@@ -53,11 +53,18 @@ async (page) => {
           await nav.getByRole("button", { name: nombre, exact: true }).click();
           await page.waitForLoadState("networkidle").catch(() => {});
           await page.waitForTimeout(700);
+          // En móvil, espera a que el menú lateral termine de cerrarse (el navegador automático anima despacio).
+          if (vista.ancho < 700) {
+            await page.waitForFunction(() => {
+              const s = document.querySelector(".sidebar");
+              return !s || getComputedStyle(s).visibility === "hidden";
+            }, null, { timeout: 5000 }).catch(() => {});
+          }
           const n = String(i + 1).padStart(2, "0");
-          await page.screenshot({
-            path: `${RAIZ}/${FECHA}/${TANDA}/${tema}-${vista.nombre}/${n}-${archivo}.png`,
-            fullPage: true,
-          });
+          const path = `${RAIZ}/${FECHA}/${TANDA}/${tema}-${vista.nombre}/${n}-${archivo}.png`;
+          // Chrome no captura más de 16 384 px de alto: las páginas más largas se recortan a 16 000.
+          const alto = await page.evaluate(() => document.documentElement.scrollHeight);
+          await page.screenshot(alto > 16000 ? { path, fullPage: true, clip: { x: 0, y: 0, width: vista.ancho, height: 16000 } } : { path, fullPage: true });
           informe.guardadas++;
         } catch (e) {
           informe.fallos.push(`${tema}/${vista.nombre}/${nombre}: ${String(e.message).split("\n")[0]}`);
