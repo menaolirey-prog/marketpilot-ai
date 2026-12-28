@@ -571,32 +571,39 @@ def preview_render(body: PreviewIn, request: Request, access: Writer) -> Respons
     limiter: AgentLimiter = request.app.state.agent_limiter
     with limiter.slot(access.tenant_id, access.principal.user_id):
         _, piece, kit, photo = _approved_inputs(body, request, access)
-        logo = bytes(kit.logo) if kit.logo is not None else None
-        brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
-        try:
-            slides = R.piece_slides(piece, body.format, body.template)
-            if body.template == "direccion":
-                slides = R.directed(
-                    slides, piece.get("layouts") or [], str(piece.get("visual_concept") or "")
-                )
-            if body.slide > len(slides):
-                raise R.RenderError("slide_out_of_range")
-            if body.template in H.TEMPLATES:
-                png = _html_images(
-                    brand,
-                    slides,
-                    body.format,
-                    body.template,
-                    photo,
-                    body.slide,
-                    PREVIEW_SCALE,
-                    body.mirror,
-                    focal=_focal(body),
-                )[0]
-            else:
-                png = _images(kit, piece, body.format, body.template, photo)[body.slide - 1]
-        except R.RenderError as exc:
-            raise fail(_RENDER_STATUS.get(exc.code, 422), exc.code) from None
+        return preview_response(body, piece, kit, photo)
+
+
+def preview_response(
+    body: PreviewIn, piece: dict[str, Any], kit: Any, photo: list[bytes]
+) -> Response:
+    """One slide at half size. Nothing is stored."""
+    logo = bytes(kit.logo) if kit.logo is not None else None
+    brand = R.Brand(kit.brand_name, kit.background, kit.text_color, kit.accent, kit.font, logo)
+    try:
+        slides = R.piece_slides(piece, body.format, body.template)
+        if body.template == "direccion":
+            slides = R.directed(
+                slides, piece.get("layouts") or [], str(piece.get("visual_concept") or "")
+            )
+        if body.slide > len(slides):
+            raise R.RenderError("slide_out_of_range")
+        if body.template in H.TEMPLATES:
+            png = _html_images(
+                brand,
+                slides,
+                body.format,
+                body.template,
+                photo,
+                body.slide,
+                PREVIEW_SCALE,
+                body.mirror,
+                focal=_focal(body),
+            )[0]
+        else:
+            png = _images(kit, piece, body.format, body.template, photo)[body.slide - 1]
+    except R.RenderError as exc:
+        raise fail(_RENDER_STATUS.get(exc.code, 422), exc.code) from None
     headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
                "X-Slide-Count": str(len(slides))}  # fmt: skip
     return Response(png, media_type="image/png", headers=headers)
@@ -654,7 +661,19 @@ def check_render(body: RenderIn, request: Request, access: Writer) -> dict[str, 
 @router.post("/renders", status_code=201)
 def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str, Any]:
     """Idempotent: same content, kit, format, template and piece return the existing render."""
-    limiter: AgentLimiter = request.app.state.agent_limiter
+    return store_render(body, request, access)
+
+
+def store_render(
+    body: RenderIn,
+    request: Request,
+    access: AccessContext,
+    *,
+    record: bool = True,
+    limiter: AgentLimiter | None = None,
+) -> dict[str, Any]:
+    """`record=False`: the caller audits the action itself."""
+    limiter = limiter or request.app.state.agent_limiter
     engine = engine_of(request)
     with limiter.slot(access.tenant_id, access.principal.user_id):
         artifact, piece, kit, photo = _approved_inputs(body, request, access)
@@ -688,7 +707,8 @@ def create_render(body: RenderIn, request: Request, access: Writer) -> dict[str,
                          "w": width, "h": height, "png": png, "sha": hashlib.sha256(png).hexdigest(),
                          "u": access.principal.user_id},
                     )  # fmt: skip
-                audit(conn, access, request, "creative.rendered", "creative_render", render_id)
+                if record:
+                    audit(conn, access, request, "creative.rendered", "creative_render", render_id)
         except IntegrityError:
             existing = _existing(request, access, key)  # a concurrent identical request won
             if existing:

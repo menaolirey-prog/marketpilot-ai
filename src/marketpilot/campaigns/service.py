@@ -12,7 +12,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
 from typing import Any
@@ -45,7 +45,8 @@ SYSTEM_ACTOR = "system:orchestrator"
 _FEEDBACK_COMMANDS = frozenset({Command.REQUEST_STRATEGY_CHANGES, Command.REQUEST_CONTENT_CHANGES})
 _CAMP_COLS = (
     "id, name, objective, audience, channels, budget_amount, budget_currency, state, previous_state, "
-    "retry_count, row_version, created_by, submitted_by, last_error_code, created_at, updated_at, state_changed_at"
+    "retry_count, row_version, created_by, submitted_by, last_error_code, created_at, updated_at, state_changed_at, "
+    "autopilot, event_date"
 )
 
 _ERRORS: Mapping[str, tuple[int, str]] = MappingProxyType(
@@ -187,9 +188,11 @@ class CampaignService:
 
     # ------------------------------------------------------------------ alta y brief
     def create(
-        self, tenant_id: uuid.UUID, actor: Actor, fields: BriefFields, creation_key: str | None
-    ) -> tuple[uuid.UUID, bool]:
-        """Crea la campaña en BORRADOR. Misma `creation_key` => la misma campaña (idempotente)."""
+        self, tenant_id: uuid.UUID, actor: Actor, fields: BriefFields, creation_key: str | None,
+        *, autopilot: bool = False, event_date: date | None = None,
+    ) -> tuple[uuid.UUID, bool]:  # fmt: skip
+        """Crea la campaña en BORRADOR. Misma `creation_key` => la misma campaña (idempotente).
+        Con `autopilot` la estrategia y el contenido se encadenan y se aprueban juntos al final."""
         try:
             with tenant_transaction(self._engine, tenant_id, actor) as conn:
                 if creation_key:
@@ -203,8 +206,8 @@ class CampaignService:
                 conn.execute(
                     text(
                         "INSERT INTO campaigns (id, tenant_id, name, objective, audience, channels, budget_amount, "
-                        "budget_currency, created_by, creation_key) VALUES (:id, :t, :name, :objective, :audience, "
-                        ":channels, :amount, :currency, :u, :k)"
+                        "budget_currency, created_by, creation_key, autopilot, event_date) VALUES (:id, :t, :name, "
+                        ":objective, :audience, :channels, :amount, :currency, :u, :k, :auto, :event)"
                     ),
                     {
                         **_brief_params(fields),
@@ -212,6 +215,8 @@ class CampaignService:
                         "t": tenant_id,
                         "u": actor.user_id,
                         "k": creation_key,
+                        "auto": autopilot,
+                        "event": event_date,
                     },
                 )
                 return campaign_id, False
@@ -264,8 +269,10 @@ class CampaignService:
         expected_version: int,
         idempotency_key: str | None,
         feedback: str | None,
+        advance: bool = True,
     ) -> bool:
-        """Aplica un comando de persona. Devuelve True si fue una repetición idempotente (sin efecto)."""
+        """Aplica un comando de persona. Devuelve True si fue una repetición idempotente (sin efecto).
+        Con `advance=False` quien llama ejecuta después `advance()` (generación en segundo plano)."""
         try:
             replay = self._apply(
                 tenant_id, actor, campaign_id, command, expected_version, idempotency_key, feedback
@@ -285,7 +292,8 @@ class CampaignService:
         if not replay:
             if command == Command.REOPEN_STRATEGY:
                 self._reopen_strategy_draft(tenant_id, campaign_id)
-            self.advance(tenant_id, campaign_id)
+            if advance:
+                self.advance(tenant_id, campaign_id)
         return replay
 
     def _key_matches(
@@ -389,6 +397,15 @@ class CampaignService:
                         "UPDATE campaign_artifacts SET status = 'aprobado', approved_by = :u WHERE id = :i"
                     ),
                     {"u": actor.user_id, "i": approving.id},
+                )
+            if command == Command.APPROVE_CONTENT and c.autopilot:
+                # Paquete completo: la misma persona aprueba la estrategia que vio junto al contenido.
+                conn.execute(
+                    text(
+                        "UPDATE campaign_artifacts SET status = 'aprobado', approved_by = :u "
+                        "WHERE campaign_id = :c AND kind = 'strategy' AND status = 'borrador'"
+                    ),
+                    {"u": actor.user_id, "c": campaign_id},
                 )
             if command == Command.REOPEN_STRATEGY:
                 conn.execute(
@@ -658,9 +675,10 @@ class CampaignService:
             approved = conn.execute(
                 text(
                     "SELECT body FROM campaign_artifacts WHERE campaign_id = :c AND kind = 'strategy' "
-                    "AND status = 'aprobado' ORDER BY version_no DESC LIMIT 1"
+                    "AND (status = 'aprobado' OR (:auto AND status = 'borrador')) "
+                    "ORDER BY version_no DESC LIMIT 1"
                 ),
-                {"c": c.id},
+                {"c": c.id, "auto": c.autopilot},
             ).scalar_one_or_none()
             strategy = approved
             done = conn.execute(
@@ -769,7 +787,8 @@ class CampaignService:
             with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
                 row = conn.execute(
                     text(
-                        "SELECT state, row_version, submitted_by, created_by FROM campaigns WHERE id = :i"
+                        "SELECT state, row_version, submitted_by, created_by, autopilot FROM campaigns "
+                        "WHERE id = :i"
                     ),
                     {"i": campaign_id},
                 ).one_or_none()
@@ -779,14 +798,36 @@ class CampaignService:
             try:
                 if state == State.VALIDANDO_AFIRMACIONES:
                     self._validate(tenant_id, campaign_id, row.row_version)
+                    if row.autopilot and max_calls != 1:
+                        self._rewrite_blocked(tenant_id, campaign_id, row.row_version + 1)
                     continue
                 if generated and max_calls == 1:
                     return  # el tope de una sola generación ya se usó
                 generated = True
                 if not self._generate(tenant_id, campaign_id, state, row, max_calls):
                     return
+                if state == State.GENERANDO_ESTRATEGIA and row.autopilot and max_calls != 1:
+                    # Solo justo después de generar: una estrategia reabierta espera a una persona.
+                    self._emit(
+                        tenant_id, campaign_id, row.row_version + 1, Command.AUTO_CONTINUE, {}
+                    )
             except CampaignError:
                 return  # otra operación (p. ej. CANCEL) ganó la carrera
+
+    def _rewrite_blocked(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, version: int) -> None:
+        """Campaña en un paso: UN solo reintento automático si el verificador bloqueó el contenido.
+        Si vuelve a bloquearse, decide una persona (la base de datos también impone el tope)."""
+        with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
+            pending = conn.execute(
+                text(
+                    "SELECT 1 FROM campaigns c WHERE c.id = :i AND c.state = 'CONTENIDO_BLOQUEADO' "
+                    "AND NOT EXISTS (SELECT 1 FROM campaign_events e WHERE e.campaign_id = c.id "
+                    "AND e.command = 'AUTO_CONTINUE' AND e.from_state = 'CONTENIDO_BLOQUEADO')"
+                ),
+                {"i": campaign_id},
+            ).scalar_one_or_none()
+        if pending is not None:
+            self._emit(tenant_id, campaign_id, version, Command.AUTO_CONTINUE, {})
 
     def _unchanged(
         self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, state: State, version: int
@@ -859,9 +900,11 @@ class CampaignService:
                        llm_run_id=result.run_id)  # fmt: skip
             try:
                 output = module.parse(result.text or "", ctx)
-                if mode == "DEMO" and isinstance(output, StrategyPlan) and output.angles:
+                pick = mode == "DEMO" or c.autopilot
+                if pick and isinstance(output, StrategyPlan) and output.angles:
                     # Solo con el proveedor simulado: la demostración deja elegido el primer ángulo para
-                    # que el flujo siga. Con un proveedor real la elección es siempre de una persona.
+                    # que el flujo siga. Con un proveedor real elige una persona, salvo en la campaña en un paso,
+                    # donde se propone el primero y la persona lo aprueba o pide cambios al final.
                     output = output.model_copy(update={"chosen_angle": 0})
                 run_id = result.run_id
                 trace.step("validation", "esquema_y_reglas", "ok")

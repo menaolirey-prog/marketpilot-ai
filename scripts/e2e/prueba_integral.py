@@ -41,7 +41,7 @@ with sync_playwright() as p:
             ),
         )
         page.get_by_role("navigation", name="Secciones").get_by_role(
-            "button", name="Campañas"
+            "button", name="Contenido"
         ).click()
         for _ in range(20):
             if token.get("auth"):
@@ -344,14 +344,15 @@ with sync_playwright() as p:
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.get_by_label("Empresa activa").select_option(label="Academia Aurora (demo)")
     nav = page.get_by_role("navigation", name="Secciones")
-    for label, name in (
-        ("Analítica", "analitica"),
-        ("Agenda", "agenda"),
-        ("Calendario", "calendario"),
-        ("Integraciones", "integraciones"),
-        ("CRM", "crm"),
+    for section, label, name in (
+        ("Resultados", "Analítica", "analitica"),
+        ("Clientes", "Agenda", "agenda"),
+        ("Contenido", "Calendario", "calendario"),
+        ("Configuración", "Integraciones", "integraciones"),
+        ("Clientes", "CRM", "crm"),
     ):
-        nav.get_by_role("button", name=label).click()
+        nav.get_by_role("button", name=section).click()
+        page.get_by_role("navigation", name=section).get_by_role("button", name=label).click()
         page.wait_for_timeout(2500)
         page.screenshot(path=str(OUT / f"{name}.png"), full_page=True)
     ok("11. Pantallas sin errores de consola", not errors, str(errors[:3]))

@@ -18,46 +18,31 @@ import { AnalyticsView } from "./Analytics";
 import { IntegrationsView } from "./Integrations";
 import { TrendsView } from "./Trends";
 import { WhatsAppView } from "./WhatsApp";
+import { Tabs } from "./ui";
+import { WeekView } from "./Week";
 import type { View } from "./views";
 
-type NavItem = [View, string, string, string[] | null];
+type Section = { key: string; label: string; icon: string; tabs: [View, string, string[] | null][] };
 
-/** Menú por tareas: crear contenido, vender y mantener la información de la empresa; lo de soporte va abajo. */
-const NAV_GROUPS: { label: string | null; items: NavItem[] }[] = [
-  { label: null, items: [["dashboard", "Inicio", "dashboard", null]] },
+/** Cinco secciones por lo que la persona quiere hacer; las pantallas de cada una son sus pestañas. */
+const SECTIONS: Section[] = [
+  { key: "week", label: "Tu semana", icon: "dashboard", tabs: [["week", "Tu semana", null]] },
   {
-    label: "Crear",
-    items: [
-      ["campaigns", "Campañas", "campaigns", null],
-      ["studio", "Estudio creativo", "studio", null],
-      ["trends", "Tendencias", "trends", null],
-      ["calendar", "Calendario", "calendar", null],
-    ],
+    key: "content", label: "Contenido", icon: "campaigns",
+    tabs: [["campaigns", "Campañas", null], ["studio", "Estudio creativo", null], ["calendar", "Calendario", null], ["trends", "Tendencias", null]],
   },
+  { key: "clients", label: "Clientes", icon: "team", tabs: [["crm", "CRM", null], ["whatsapp", "WhatsApp", null], ["agenda", "Agenda", null]] },
+  { key: "results", label: "Resultados", icon: "analytics", tabs: [["analytics", "Analítica", null], ["dashboard", "Resumen", null]] },
   {
-    label: "Vender",
-    items: [
-      ["whatsapp", "WhatsApp", "whatsapp", null],
-      ["crm", "CRM", "crm", null],
-      ["agenda", "Agenda", "agenda", null],
-    ],
-  },
-  {
-    label: "Mi empresa",
-    items: [
-      ["profile", "Información", "company", null],
-      ["catalog", "Productos y servicios", "catalog", null],
-      ["approvals", "Aprobaciones", "approvals", ["owner", "approver"]],
-      ["members", "Equipo", "team", ["owner", "admin"]],
-    ],
+    key: "company", label: "Mi empresa", icon: "company",
+    tabs: [["profile", "Información", null], ["catalog", "Productos y servicios", null], ["approvals", "Aprobaciones", ["owner", "approver"]]],
   },
 ];
-const NAV_FOOT: NavItem[] = [
-  ["analytics", "Analítica", "analytics", null],
-  ["agents", "Agentes IA", "agents", null],
-  ["integrations", "Integraciones", "integrations", null],
-  ["settings", "Configuración", "settings", null],
-];
+/** Lo técnico, aparte: no hace falta para el trabajo diario. */
+const SETTINGS: Section = {
+  key: "settings", label: "Configuración", icon: "settings",
+  tabs: [["settings", "General e IA", null], ["members", "Equipo", ["owner", "admin"]], ["integrations", "Integraciones", null], ["agents", "Agentes IA", null]],
+};
 const COLLAPSE_KEY = "mp.sidebar";
 
 function readCollapsed(): boolean {
@@ -102,6 +87,8 @@ function SettingsView({ onOpenMembers }: { onOpenMembers: () => void }) {
 
 function Page({ view, onNavigate }: { view: View; onNavigate: (v: View) => void }): ReactNode {
   switch (view) {
+    case "week":
+      return <WeekView onNavigate={onNavigate} />;
     case "dashboard":
       return <Dashboard onNavigate={onNavigate} />;
     case "campaigns":
@@ -140,13 +127,13 @@ function Page({ view, onNavigate }: { view: View; onNavigate: (v: View) => void 
 function Workbench(props: ThemeProps) {
   const { me, tenant, selectTenant, logout } = useSession();
   const demo = useIsDemo();
-  const [view, setView] = useState<View>("dashboard");
+  const [view, setView] = useState<View>("week");
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [open, setOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const selectable = me?.tenants.filter((t) => t.selectable) ?? [];
 
-  useEffect(() => setView("dashboard"), [tenant?.id]);
+  useEffect(() => setView("week"), [tenant?.id]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -174,13 +161,19 @@ function Workbench(props: ThemeProps) {
     setCollapsed(next);
   }
 
-  const allowed = ([, , , roles]: NavItem) => tenant !== null && (!roles || roles.includes(tenant.role));
-  const navButton = ([key, label, icon]: NavItem) => (
-    <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => navigate(key)} title={collapsed ? label : undefined} aria-label={label}>
-      <Icon name={icon} />
-      <span className="nav-label">{label}</span>
-    </button>
-  );
+  const tabsOf = (section: Section) => section.tabs.filter(([, , roles]) => tenant !== null && (!roles || roles.includes(tenant.role)));
+  const active = [...SECTIONS, SETTINGS].find((x) => x.tabs.some(([key]) => key === view));
+  const activeTabs = active ? tabsOf(active) : [];
+  const navButton = (section: Section) => {
+    const first = tabsOf(section)[0];
+    if (!first) return null;
+    return (
+      <button key={section.key} type="button" aria-current={active === section ? "page" : undefined} onClick={() => navigate(first[0])} title={collapsed ? section.label : undefined} aria-label={section.label}>
+        <Icon name={section.icon} />
+        <span className="nav-label">{section.label}</span>
+      </button>
+    );
+  };
   const collapseLabel = collapsed ? "Expandir el menú lateral" : "Contraer el menú lateral";
 
   return (
@@ -205,19 +198,8 @@ function Workbench(props: ThemeProps) {
           {demo ? <span className="badge state-demo" title="Empresa de demostración con datos sintéticos">Demo: datos ficticios</span> : null}
         </div>
         <nav className="nav" aria-label="Secciones">
-          {NAV_GROUPS.map((group) => {
-            const visible = group.items.filter(allowed);
-            if (visible.length === 0) return null;
-            return (
-              <div key={group.label ?? "inicio"} className="nav-group" role="group" aria-label={group.label ?? undefined}>
-                {group.label ? <span className="nav-heading" aria-hidden="true">{group.label}</span> : null}
-                {visible.map(navButton)}
-              </div>
-            );
-          })}
-          <div className="nav-group nav-foot" role="group" aria-label="Soporte">
-            {NAV_FOOT.filter(allowed).map(navButton)}
-          </div>
+          <div className="nav-group">{SECTIONS.map(navButton)}</div>
+          <div className="nav-group nav-foot">{navButton(SETTINGS)}</div>
         </nav>
         <div className="side-foot">
           <div className="who">
@@ -241,6 +223,9 @@ function Workbench(props: ThemeProps) {
         </div>
         {/* la clave descarta todo el estado de la empresa anterior */}
         <main id="contenido" tabIndex={-1} key={tenant?.id ?? "none"}>
+          {tenant && active && activeTabs.length > 1 ? (
+            <Tabs label={active.label} items={activeTabs.map(([key, label]) => [key, label] as const)} value={view} onChange={navigate} />
+          ) : null}
           {tenant ? <Page view={view} onNavigate={navigate} /> : <TenantPicker />}
         </main>
       </div>

@@ -5,7 +5,7 @@ Los artefactos (estrategia y contenido) se leen aquí; nada se publica automáti
 import re
 import uuid
 from dataclasses import asdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -147,6 +147,8 @@ class CampaignOut(BaseModel):
     state_changed_at: datetime
     needs_revalidation: bool
     stale_reasons: list[str]
+    autopilot: bool = False
+    event_date: date | None = None
 
 
 class CampaignDetail(CampaignOut):
@@ -226,7 +228,7 @@ def _key(value: str | None) -> str | None:
 _LIST_SQL = (
     "SELECT c.id, c.name, c.objective, c.audience, c.channels, c.budget_amount, c.budget_currency, c.state, "
     "c.previous_state, c.retry_count, c.row_version, c.created_by, c.submitted_by, c.last_error_code, "
-    "c.created_at, c.updated_at, c.state_changed_at, "
+    "c.created_at, c.updated_at, c.state_changed_at, c.autopilot, c.event_date, "
     "COALESCE((SELECT array_agg(DISTINCT s.reason) FROM campaign_stale_refs s "
     "WHERE s.campaign_id = c.id AND s.reason IS NOT NULL), ARRAY[]::text[]) AS stale_reasons "
     "FROM campaigns c"

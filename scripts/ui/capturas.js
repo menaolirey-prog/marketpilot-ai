@@ -1,4 +1,4 @@
-// Capturas de las 16 pantallas: escritorio (1440 px) y móvil (390 px), tema claro y oscuro.
+// Capturas de todas las pantallas: escritorio (1440 px) y móvil (390 px), tema claro y oscuro.
 // Se ejecuta con Playwright MCP (browser_run_code_unsafe, parámetro `filename`) DENTRO de una sesión ya iniciada
 // en la empresa demo Academia Aurora. No contiene credenciales: el inicio de sesión lo hace la persona o el MCP.
 // Salida: docs/evidence/ui/<fecha>/<tanda>/<tema>-<escritorio|movil>/<NN>-<pantalla>.png
@@ -7,13 +7,14 @@ async (page) => {
   const FECHA = "2026-12-17";
   const TANDA = "despues";
   const RAIZ = "C:/Users/Jimena/Desktop/marketing CIIA/MarketPilot-Workspace/marketpilot/docs/evidence/ui";
-  // [nombre en el menú, archivo]. El archivo conserva el nombre de la tanda «antes» para compararlas lado a lado.
+  // [sección del menú, pestaña, archivo]. El archivo conserva el nombre de la tanda «antes» para compararlas lado a lado.
   const PANTALLAS = [
-    ["Inicio", "dashboard"], ["Campañas", "campanas"], ["Estudio creativo", "estudio-creativo"], ["Tendencias", "tendencias"],
-    ["WhatsApp", "whatsapp"], ["CRM", "crm"], ["Agenda", "agenda"], ["Analítica", "analitica"],
-    ["Calendario", "calendario"], ["Agentes IA", "agentes-ia"], ["Información", "informacion-empresarial"],
-    ["Productos y servicios", "productos-y-servicios"], ["Aprobaciones", "aprobaciones"], ["Equipo", "equipo"],
-    ["Integraciones", "integraciones"], ["Configuración", "configuracion"],
+    ["Tu semana", null, "tu-semana"], ["Resultados", "Resumen", "dashboard"], ["Contenido", "Campañas", "campanas"],
+    ["Contenido", "Estudio creativo", "estudio-creativo"], ["Contenido", "Tendencias", "tendencias"], ["Clientes", "WhatsApp", "whatsapp"],
+    ["Clientes", "CRM", "crm"], ["Clientes", "Agenda", "agenda"], ["Resultados", "Analítica", "analitica"], ["Contenido", "Calendario", "calendario"],
+    ["Configuración", "Agentes IA", "agentes-ia"], ["Mi empresa", "Información", "informacion-empresarial"],
+    ["Mi empresa", "Productos y servicios", "productos-y-servicios"], ["Mi empresa", "Aprobaciones", "aprobaciones"],
+    ["Configuración", "Equipo", "equipo"], ["Configuración", "Integraciones", "integraciones"], ["Configuración", "General e IA", "configuracion"],
   ];
   const VISTAS = [
     { nombre: "escritorio", ancho: 1440, alto: 900 },
@@ -47,10 +48,12 @@ async (page) => {
       await ponerTema(vista, tema);
       // Si el menú móvil quedó abierto tras cambiar de tema, se cierra al elegir una pantalla.
       for (let i = 0; i < PANTALLAS.length; i++) {
-        const [nombre, archivo] = PANTALLAS[i];
+        const [seccion, pestana, archivo] = PANTALLAS[i];
+        const nombre = pestana ?? seccion;
         try {
           await abrirMenuSiHaceFalta(vista);
-          await nav.getByRole("button", { name: nombre, exact: true }).click();
+          await nav.getByRole("button", { name: seccion, exact: true }).click();
+          if (pestana) await page.getByRole("navigation", { name: seccion }).getByRole("button", { name: pestana, exact: true }).click();
           await page.waitForLoadState("networkidle").catch(() => {});
           await page.waitForTimeout(700);
           // En móvil, espera a que el menú lateral termine de cerrarse (el navegador automático anima despacio).

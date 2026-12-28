@@ -18,6 +18,7 @@ from marketpilot.api import (
     integrations,
     kb,
     llm,
+    packages,
     publications,
     reels,
     sales,
@@ -134,6 +135,8 @@ def create_app(
     )
     app.state.settings = resolved
     app.state.agent_limiter = AgentLimiter()
+    # Revisar un paquete pide varias imágenes seguidas: límite propio, sin gastar el de los agentes.
+    app.state.package_limiter = AgentLimiter(per_user=60, per_tenant=120)
     app.state.auth_engine = None
     dev_idp = DevIdp() if resolved.dev_login else None
     app.state.dev_idp = dev_idp
@@ -151,6 +154,7 @@ def create_app(
     app.include_router(kb.router)
     app.include_router(llm.router)
     app.include_router(campaigns.router)
+    app.include_router(packages.router)
     app.include_router(agents.router)
     app.include_router(creative.router)
     app.include_router(reels.router)

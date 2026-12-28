@@ -424,3 +424,25 @@ details.tech > summary { font-weight: var(--fw-medium); color: var(--muted); }
 .is-collapsed .nav-heading { display: block; height: 1px; padding: 0; margin: var(--s1) 0.6rem; background: var(--border); overflow: hidden; color: transparent; }
 @media (max-width: 60rem) { .app.is-collapsed .nav-heading { height: auto; margin: 0; padding: var(--s1) 0.6rem 0.15rem; background: none; color: var(--muted); } }
 .gen-info { margin: 0 0 var(--s3); }
+
+/* Tu semana y revisión del paquete */
+.ask { display: grid; gap: var(--s3); }
+.ask h2 { margin: 0; }
+.ask textarea { width: 100%; font-size: var(--fs-md); min-height: 4.5rem; }
+.ask .facts { margin: 0; }
+.setup { list-style: none; margin: 0; padding: 0; }
+.setup li, .week-list li { display: flex; justify-content: space-between; align-items: center; gap: var(--s4); flex-wrap: wrap; padding: var(--s3) 0; border-top: 1px solid var(--border); }
+.setup li:first-child, .week-list li:first-child { border-top: 0; }
+.week-list { list-style: none; margin: 0; padding: 0; }
+.week-list .what { display: grid; gap: 0.15rem; min-width: 0; flex: 1 1 16rem; }
+.week-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: var(--s4); margin-top: var(--s4); align-items: start; }
+.pack { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: var(--s4); align-items: start; }
+.pack-card { display: grid; gap: var(--s3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: var(--s4); min-width: 0; }
+.pack-card.is-out > :not(.pack-top) { opacity: 0.45; }
+.pack-top { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.pack-card p { margin: 0; white-space: pre-line; }
+.pack-art { min-height: 10rem; display: grid; place-items: center; background: var(--surface-2); border-radius: var(--r-sm); overflow: hidden; padding: 0; }
+.pack-art img { width: 100%; height: auto; display: block; }
+.pack-slides { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); }
+.pack-bar { position: sticky; bottom: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; padding: var(--s3) var(--s4); margin-top: var(--s4); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r); }
+.pack-bar p { margin: 0; }

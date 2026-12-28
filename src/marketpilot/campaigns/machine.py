@@ -43,6 +43,7 @@ class Command(StrEnum):
     VALIDATION_PASSED = "VALIDATION_PASSED"
     VALIDATION_BLOCKED = "VALIDATION_BLOCKED"
     AUTO_RESUME = "AUTO_RESUME"  # reanudación tras un límite TEMPORAL del proveedor
+    AUTO_CONTINUE = "AUTO_CONTINUE"  # campaña en un paso: sigue al contenido sin aprobar nada
 
 
 USER_COMMANDS = frozenset(
@@ -56,6 +57,7 @@ USER_COMMANDS = frozenset(
         Command.VALIDATION_PASSED,
         Command.VALIDATION_BLOCKED,
         Command.AUTO_RESUME,
+        Command.AUTO_CONTINUE,
     }
 )
 SYSTEM_COMMANDS = frozenset(Command) - USER_COMMANDS
@@ -125,6 +127,9 @@ def _rules() -> tuple[Rule, ...]:
     user(C.RETRY, [S.FALLIDA], S.GENERANDO_CONTENIDO, _EDITORS)
     system(C.AUTO_RESUME, [S.FALLIDA], S.GENERANDO_ESTRATEGIA)
     system(C.AUTO_RESUME, [S.FALLIDA], S.GENERANDO_CONTENIDO)
+    system(
+        C.AUTO_CONTINUE, [S.ESTRATEGIA_EN_REVISION, S.CONTENIDO_BLOQUEADO], S.GENERANDO_CONTENIDO
+    )
     user(
         C.CANCEL,
         [s for s in State if s not in TERMINAL_STATES],

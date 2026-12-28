@@ -180,6 +180,8 @@ export type Campaign = {
   state_changed_at: string;
   needs_revalidation: boolean;
   stale_reasons: string[];
+  autopilot: boolean;
+  event_date: string | null;
 };
 
 export type CampaignDetail = Campaign & {
@@ -479,6 +481,27 @@ export const campaigns = {
     request<{ campaign_id: string; artifacts: Artifact[] }>("PUT", `/v1/campaigns/${id}/content`, s, { expected_version: expected, body }),
 };
 
+export type PackagePiece = {
+  ref: string; channel: string; format: string; headline: string | null; subject: string | null; body: string; cta: string; hashtags: string[];
+  script: Record<string, unknown>[]; image_format: string | null; slide_count: number; schedulable: boolean; suggested_at: string; render_id: string | null; produced: boolean;
+  publication: { id: string; status: string; mode: "DEMO" | "SIMULADOR" | "REAL"; scheduled_at: string } | null;
+};
+export type CampaignPackage = {
+  campaign_id: string; name: string; state: string; row_version: number; last_error_code: string | null; resume_at: string | null;
+  can_approve: boolean; can_produce: boolean; needs_revalidation: boolean; simulated: boolean; kit_id: string | null;
+  strategy: StrategyPlan | null; pieces: PackagePiece[];
+};
+export type Readiness = { profile: boolean; offers: number; brand_kit: boolean; ai: "real" | "simulada" | "sin_configurar"; budget: boolean };
+/** Campaña en un paso: una petición la prepara entera y una persona la revisa y aprueba de una vez. */
+export const packages = {
+  readiness: (s: Session) => request<Readiness>("GET", "/v1/packages/readiness", s),
+  prepare: (s: Session, body: CampaignInput & { event_date: string | null }, key: string) => request<CampaignDetail>("POST", "/v1/packages", s, body, key),
+  get: (s: Session, id: string) => request<CampaignPackage>("GET", `/v1/packages/${id}`, s),
+  preview: (s: Session, id: string, ref: string, slide = 1) => requestBlob(`/v1/packages/${id}/pieces/${ref}/preview?slide=${slide}`, s),
+  produce: (s: Session, id: string, ref: string, kit_id: string, scheduled_at: string) =>
+    request<{ render_id: string; publication_id: string | null }>("POST", `/v1/packages/${id}/pieces/${ref}/produce`, s, { kit_id, scheduled_at }),
+};
+
 export type ClaimProblem = { ruta?: string; categoria?: string; termino?: string; cifra?: string };
 
 /** Como `request`, pero conserva el detalle del verificador cuando bloquea una edición. */
@@ -666,6 +689,9 @@ const CREATIVE_MESSAGES: Record<string, string> = {
   photo_not_approved: "La fotografía necesita la aprobación de otra persona.",
   photo_duplicated: "Esa fotografía ya está cargada.",
   logo_too_large: "El logotipo es demasiado grande (máximo 2000 px y 1 MB).",
+  brand_kit_changed: "El kit de marca cambió desde que abriste la revisión. Vuelve a abrirla para ver las imágenes nuevas.",
+  author_without_access: "Quien pidió la campaña ya no tiene acceso a la empresa.",
+  event_date_in_the_past: "La fecha de inicio ya pasó. Escribe una fecha futura.",
   brand_kit_not_approved: "Falta un kit de marca aprobado por otra persona.",
   content_not_approved: "La campaña no tiene contenido aprobado.",
   claims_not_verified: "El contenido ya no supera la verificación de afirmaciones.",
