@@ -155,6 +155,36 @@ def _brief_params(fields: BriefFields) -> dict[str, Any]:
     }
 
 
+_REJECTION_KEYS = ("reasons", "schema_errors", "figure_findings", "claim_findings")
+
+
+def _rejection(payload: dict[str, Any]) -> dict[str, Any]:
+    """Por qué se rechazó una salida (solo rutas, cifras, términos y códigos; nunca el texto)."""
+    kept = payload.get("rejected") or payload
+    return {k: kept[k] for k in _REJECTION_KEYS if kept.get(k)}
+
+
+def _with_correction(prompt: str, rejected: dict[str, Any]) -> str:
+    """El reintento le dice al modelo qué debe corregir: repetir la misma petición repite el error."""
+    if not rejected:
+        return prompt
+    lines = [
+        f'- {f.get("ruta")}: quita la cifra "{f.get("cifra")}" (no está en DATOS_KB ni en el BRIEF con esa unidad).'
+        for f in rejected.get("figure_findings", [])
+    ] + [
+        f'- {f.get("ruta")}: quita "{f.get("termino")}" ({f.get("categoria")}): DATOS_KB no lo respalda.'
+        for f in rejected.get("claim_findings", [])
+    ]
+    lines += [
+        f"- esquema: {json.dumps(e, ensure_ascii=False)}" for e in rejected.get("schema_errors", [])
+    ]
+    lines = lines or [f"- {r}" for r in rejected.get("reasons", [])]
+    return (
+        f"{prompt}\n\nCORRECCION_OBLIGATORIA: tu respuesta anterior fue rechazada por estos motivos. Genera otra "
+        "completa que no los repita en NINGÚN campo:\n" + "\n".join(lines)
+    )
+
+
 def _provider_rejected_schema(exc: LlmError) -> bool:
     """HTTP 400 `json_validate_failed`: el PROVEEDOR rechazó su propia salida por no cumplir el esquema."""
     return isinstance(exc, InvalidOutputError) and exc.provider_code == "json_validate_failed"
@@ -847,6 +877,7 @@ class CampaignService:
             c = self._lock(conn, campaign_id)
             snapshot = self._current_snapshot(conn, campaign_id)
             ctx = self._context(conn, c, snapshot, agent)
+            rejected = self._last_rejection(conn, campaign_id)
         module = strategy_agent if agent == "strategy" else content_agent
         system, prompt = module.build_prompt(ctx)
         output: BaseModel | None = None
@@ -870,7 +901,7 @@ class CampaignService:
             try:
                 result = self._llm.run(
                     tenant_id, row.submitted_by or row.created_by, agent=agent, prompt_template=module.PROMPT_VERSION,
-                    prompt=prompt, system=system, json_schema=module.SCHEMA, schema_name=agent,
+                    prompt=_with_correction(prompt, rejected), system=system, json_schema=module.SCHEMA, schema_name=agent,
                     idempotency_key=f"campaign:{campaign_id}:{row.row_version}:{agent}:{attempt}",
                     campaign_id=campaign_id, context={"agent": agent, "agent_context": ctx},
                     max_calls=max_calls,
@@ -879,6 +910,8 @@ class CampaignService:
                 trace.step("llm", f"{agent}-{attempt}", exc.code, latency_ms=_ms_since(started),
                            detail={"provider_code": exc.provider_code})  # fmt: skip
                 failure = {"code": exc.code}
+                if rejected:  # la reanudación debe saber qué corregir
+                    failure["rejected"] = rejected
                 if getattr(exc, "retry_after", None) is not None:
                     failure["retry_after"] = round(float(exc.retry_after), 1)  # type: ignore[attr-defined]
                 if exc.provider_code:
@@ -915,6 +948,7 @@ class CampaignService:
                 for key in ("schema_errors", "figure_findings", "claim_findings"):
                     if getattr(exc, key, None):
                         failure[key] = list(getattr(exc, key))[:10]
+                rejected = _rejection(failure)
                 trace.step("validation", "esquema_y_reglas", "rechazado",
                            detail={"motivos": failure.get("reasons", []),
                                    "errores_esquema": len(failure.get("schema_errors", []))})  # fmt: skip
@@ -956,6 +990,43 @@ class CampaignService:
         trace.finish("ok")
         return True
 
+    @staticmethod
+    def _last_rejection(conn: Connection, campaign_id: uuid.UUID) -> dict[str, Any]:
+        """Motivos del rechazo inmediatamente anterior, si esta generación lo está corrigiendo."""
+        last = conn.execute(
+            text(
+                "SELECT command, from_state, payload FROM campaign_events WHERE campaign_id = :c "
+                "ORDER BY row_version DESC LIMIT 2"
+            ),
+            {"c": campaign_id},
+        ).all()
+        if len(last) < 2:
+            return {}
+        if last[0].command in (Command.AUTO_RESUME, Command.RETRY):
+            failed = last[1]
+            return (
+                _rejection(failed.payload or {})
+                if failed.command == Command.GENERATION_FAILED
+                else {}
+            )
+        if (last[0].command, last[0].from_state) != (
+            Command.AUTO_CONTINUE, State.CONTENIDO_BLOQUEADO,
+        ):  # fmt: skip
+            return {}
+        found = conn.execute(
+            text(
+                "SELECT k.findings FROM claim_checks k JOIN campaign_artifacts a ON a.id = k.artifact_id "
+                "WHERE a.campaign_id = :c AND a.kind = 'content' ORDER BY a.version_no DESC, k.checked_at DESC LIMIT 1"
+            ),
+            {"c": campaign_id},
+        ).scalar_one_or_none()
+        return {
+            "claim_findings": [
+                {"ruta": f"{f['piece_id']}.{f['field']}", "categoria": f["category"], "termino": f["excerpt"]}
+                for f in (found or [])[:10]
+            ]
+        }  # fmt: skip
+
     def _validate(
         self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, expected_version: int
     ) -> None:
@@ -984,11 +1055,16 @@ class CampaignService:
     def _schedule_resume(self, tenant_id: uuid.UUID, campaign_id: uuid.UUID, failed_version: int,
                          reason: str, retry_after: float | None) -> None:  # fmt: skip
         """A temporary provider limit: resume automatically when the window reopens (never sooner),
-        at most MAX_AUTO_RESUMES times per campaign. Nothing waits inside an HTTP request."""
+        at most MAX_AUTO_RESUMES times per step (a step ends when something other than a failure or a
+        resumption happens). Nothing waits inside an HTTP request."""
         wait = max(MIN_RESUME_WAIT, float(retry_after or MIN_RESUME_WAIT)) + RESUME_MARGIN
         with tenant_transaction(self._engine, tenant_id, Actor.system()) as conn:
             done = conn.execute(
-                text("SELECT count(*) FROM generation_resumes WHERE campaign_id = :c"),
+                text(
+                    "SELECT count(*) FROM generation_resumes WHERE campaign_id = :c AND created_at > "
+                    "(SELECT max(at) FROM campaign_events WHERE campaign_id = :c "
+                    "AND command NOT IN ('GENERATION_FAILED', 'AUTO_RESUME'))"
+                ),
                 {"c": campaign_id},
             ).scalar_one()
             if done >= MAX_AUTO_RESUMES:

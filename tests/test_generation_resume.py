@@ -195,3 +195,71 @@ def test_a_single_call_resumption_makes_exactly_one_request_and_never_reschedule
     assert rows == ["hecha"]  # nothing new was scheduled
     assert resume.run_once(scheduler, service) == 0 and provider.calls == before + 1
     scheduler.dispose()
+
+
+@pytest.mark.integration
+def test_a_resumption_tells_the_model_what_was_rejected_and_each_step_has_its_own_limit(
+    call: Caller,
+    world: Cast,
+    admin: Engine,
+    pg: PgUrls,
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rejected answer + full minute window: the resumed request must carry the reasons (before, it
+    repeated the same request and failed the same way until the resumptions ran out)."""
+    service = client.app.state.campaign_service
+    steps = ["invalid_json", "rate_limited", "rate_limited", "ok"]
+    prompts: list[str] = []
+
+    class Recording(MockProvider):
+        def complete(self, request: Any, *, api_key: str | None, timeout_seconds: float) -> Any:
+            prompts.append(request.prompt)
+            step = steps.pop(0) if steps else "ok"
+            return MockProvider([MockStep(step)]).complete(  # type: ignore[arg-type]
+                request, api_key=api_key, timeout_seconds=timeout_seconds
+            )
+
+    monkeypatch.setattr(service._llm, "_factories", {**service._llm._factories, "mock": Recording})
+    c = new_campaign(call, "editor1", world.t1)
+    failed = cmd(call, "editor1", world.t1, c["id"], "SUBMIT_BRIEF", c["row_version"]).json()
+    assert failed["campaign"]["last_error_code"] == "RATE_LIMITED"
+
+    password = secrets.token_hex(24)
+    bootstrap_roles(*pg.bootstrap_args(), databases=[pg.database], scheduler_password=password)
+    scheduler = create_engine(
+        make_url(pg.app).set(username="mp_scheduler", password=password), poolclass=NullPool
+    )
+
+    def resume_now() -> None:
+        with admin.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE generation_resumes SET resume_at = now() "
+                    "WHERE campaign_id = :c AND status = 'pendiente'"
+                ),
+                {"c": c["id"]},
+            )
+        assert resume.run_once(scheduler, service) == 1
+
+    resume_now()  # limited again: the reasons are still kept
+    resume_now()
+    marked = ["CORRECCION_OBLIGATORIA" in p for p in prompts]
+    assert marked == [False, True, True, True]
+    done = current(call, "viewer1", world.t1, c["id"])
+    assert done["state"] == "ESTRATEGIA_EN_REVISION" and done["retry_count"] == 0
+
+    # The content step starts with its own 3 resumptions (2 were already used by the strategy).
+    prompts.clear()
+    steps.extend(["rate_limited"] * 3)
+    r = cmd(call, "approver1", world.t1, c["id"], "APPROVE_STRATEGY", done["row_version"])
+    assert r.status_code == 200, r.text
+    ready = r.json()["campaign"]["row_version"]
+    r = cmd(call, "editor1", world.t1, c["id"], "START_CONTENT", ready)
+    assert r.json()["campaign"]["state"] == "FALLIDA", r.text
+    resume_now()
+    resume_now()
+    resume_now()
+    assert "CORRECCION_OBLIGATORIA" not in prompts[0]
+    assert len(prompts) == 4 and current(call, "viewer1", world.t1, c["id"])["state"] != "FALLIDA"
+    scheduler.dispose()

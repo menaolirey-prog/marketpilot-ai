@@ -302,7 +302,7 @@ def get_package(campaign_id: uuid.UUID, request: Request, access: Reader) -> Pac
         and access.role in ("approver", "owner")
         and campaign.created_by != access.principal.user_id,
         needs_revalidation=detail.needs_revalidation,
-        simulated=detail.simulated_generation,
+        simulated=detail.generation_provider == "mock",
         kit_id=kit.id if kit else None,
         strategy=None if strategy is None else dict(strategy.body),
         pieces=pieces,

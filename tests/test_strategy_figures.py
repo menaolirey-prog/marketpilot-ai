@@ -6,6 +6,7 @@ repartido en 200 USD por canal (email, instagram, facebook); precio 111.11 USD; 
 
 import dataclasses
 import json
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -300,3 +301,16 @@ def test_unit_mismatch_in_a_kpi_is_reported_as_kpi_category() -> None:
     with pytest.raises(InvalidOutputError) as exc:
         strategy.parse(plan.model_dump_json(), AURORA)
     assert exc.value.reasons == ["cifra_no_sustentada"]  # type: ignore[attr-defined]
+
+
+def test_soles_are_recognised_however_the_source_writes_them() -> None:
+    facts = tuple(
+        dataclasses.replace(f, price_amount=Decimal("2100.00"), price_currency="PEN",
+                            conditions="Inversión total: S/2,100, en 3 cuotas de S/700.")
+        if f.price_amount is not None else f
+        for f in AURORA.facts
+    )  # fmt: skip
+    ctx = dataclasses.replace(AURORA, facts=facts)
+    for text in ("Cuesta 2100 soles.", "Son S/ 2,100 en 3 cuotas de 700 soles.", "Vale 2,100 PEN."):
+        assert {f[1] for f in _figs(text, ctx)} == {"verificada"}, text
+    assert _figs("Son 2100 alumnos.", ctx)[0][1:] == ("bloqueada", "unidad_no_respaldada")

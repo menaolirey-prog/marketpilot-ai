@@ -75,7 +75,7 @@ _NOT_UNITS = frozenset({"y", "o", "e", "u", "de", "del", "en", "a", "al", "para"
                         "cada", "entre", "hasta", "desde", "segun", "mas", "menos", "ni"})  # fmt: skip
 # Alias de moneda (la KB y el brief usan códigos ISO).
 _CURRENCY = {"usd": {"usd", "us", "us$", "dolar", "dolares", "dls"}, "mxn": {"mxn", "peso", "pesos"},
-             "eur": {"eur", "euro", "euros"}}  # fmt: skip
+             "eur": {"eur", "euro", "euros"}, "pen": {"pen", "sol", "soles"}}  # fmt: skip
 
 VERIFICADA, DERIVADA, NO_COMERCIAL, BLOQUEADA = (
     "verificada",
@@ -160,8 +160,11 @@ def _authorized(ctx: AgentContext, plan: StrategyPlan) -> _Authorized:
     corpus = normalize(brief_text + " " + kb_text)
     undated = _DMY_DATE.sub(" ", _ISO_DATE.sub(" ", corpus))
     units: dict[Decimal, set[str | None]] = {}
-    for _, end, v in find_numbers(undated):
-        units.setdefault(v.normalize(), set()).add(_unit_after(undated, end))
+    for start, end, v in find_numbers(undated):
+        # "S/ 700" lleva la moneda delante: la fuente respalda "700 soles".
+        before = undated[:start].rstrip()
+        soles = before.endswith(("s/", "s/."))
+        units.setdefault(v.normalize(), set()).add("pen" if soles else _unit_after(undated, end))
     numbers = set(units)
     budget = {brief.budget_amount.normalize()} if brief.budget_amount is not None else set()
     currency = normalize(brief.budget_currency or "") or None
